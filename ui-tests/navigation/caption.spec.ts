@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import type { Label } from "./helpers";
+import type { Label } from "../helpers";
 
 /**
  * Planet-label lifecycle: the in-scene sprite must vanish the instant a

@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
-import vercel from "../vercel.json" with { type: "json" };
-import { waitForArrival } from "./helpers";
+import vercel from "../../vercel.json" with { type: "json" };
+import { waitForArrival } from "../helpers";
 
 /**
  * Production smoke (the "prod" project): the built bundle under

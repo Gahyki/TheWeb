@@ -1,6 +1,6 @@
 import { expect, type Page, test } from "@playwright/test";
-import type { Pose } from "./helpers";
-import { waitForArrival } from "./helpers";
+import type { Pose } from "../helpers";
+import { waitForArrival } from "../helpers";
 
 /**
  * Tab switches must never show the destination page before the flight:

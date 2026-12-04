@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import type { Perf, Pose } from "./helpers";
+import type { Perf, Pose } from "../helpers";
 
 /**
  * Performance validations built on deterministic invariants — frame-pacing

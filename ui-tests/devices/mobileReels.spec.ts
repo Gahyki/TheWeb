@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
-import type { Pose } from "./helpers";
-import { expectContentShown } from "./helpers";
+import type { Pose } from "../helpers";
+import { expectContentShown } from "../helpers";
 
 /**
  * Phone reels layout: full-screen pages with the caption overlaid above a

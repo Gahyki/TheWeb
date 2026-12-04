@@ -1,10 +1,18 @@
 import { defineConfig } from "@playwright/test";
+import { readUiGroup } from "./ui-tests/groups";
+
+// CI runs one group (a folder under ui-tests/) per job; unset runs every spec.
+const uiGroup = readUiGroup(process.env.UI_GROUP);
+const runsProd = !uiGroup || uiGroup === "production";
 
 export default defineConfig({
   testDir: "./ui-tests",
-  testMatch: "**/*.spec.ts",
+  testMatch: uiGroup ? `ui-tests/${uiGroup}/**/*.spec.ts` : "**/*.spec.ts",
   fullyParallel: true,
   reporter: process.env.CI ? [["list"], ["html", { open: "never" }]] : "list",
+  // A CI job is cancelled at 15 minutes with no report; stop first so the
+  // failure report still uploads.
+  globalTimeout: process.env.CI && uiGroup ? 12 * 60_000 : 0,
   use: {
     baseURL: "http://127.0.0.1:4174",
     browserName: "chromium",
@@ -16,9 +24,11 @@ export default defineConfig({
   },
   projects: [
     // Unnamed, so snapshot file names stay project-free.
-    { testIgnore: "**/prod.spec.ts" },
+    { testIgnore: "ui-tests/production/**" },
     // The built bundle under vercel.json's headers (see vite.config.ts).
-    { name: "prod", testMatch: "**/prod.spec.ts", use: { baseURL: "http://127.0.0.1:4175" } },
+    ...(runsProd
+      ? [{ name: "prod", testMatch: "ui-tests/production/**/*.spec.ts", use: { baseURL: "http://127.0.0.1:4175" } }]
+      : []),
   ],
   // The API runs for real so wiring.spec.ts and prod.spec.ts can exercise
   // the Vite→API proxy path; all other specs stub /api/* with page.route().
@@ -38,12 +48,16 @@ export default defineConfig({
       reuseExistingServer: !process.env.CI,
       timeout: 30_000,
     },
-    {
-      command: "npx vite build && npx vite preview --host 127.0.0.1 --port 4175 --strictPort",
-      url: "http://127.0.0.1:4175",
-      // Never reuse: a leftover preview would serve a stale build.
-      reuseExistingServer: false,
-      timeout: 120_000,
-    },
+    ...(runsProd
+      ? [
+          {
+            command: "npx vite build && npx vite preview --host 127.0.0.1 --port 4175 --strictPort",
+            url: "http://127.0.0.1:4175",
+            // Never reuse: a leftover preview would serve a stale build.
+            reuseExistingServer: false,
+            timeout: 120_000,
+          },
+        ]
+      : []),
   ],
 });

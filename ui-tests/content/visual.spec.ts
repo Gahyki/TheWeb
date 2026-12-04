@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { expect, type Page, test } from "@playwright/test";
-import type { Clip, Label, Pose } from "./helpers";
-import { lightOf } from "./helpers";
+import type { Clip, Label, Pose } from "../helpers";
+import { lightOf } from "../helpers";
 
 /**
  * Visual regression: pixel baselines for the looks the functional tests
@@ -9,7 +9,7 @@ import { lightOf } from "./helpers";
  * brightness. `?det=1` pins all scene randomness (orbital epoch, shader
  * phases, starfield) and freezes the shader clock, so renders are
  * reproducible. Regenerate baselines with:
- *   npx playwright test ui-tests/visual.spec.ts --update-snapshots
+ *   npx playwright test ui-tests/content/visual.spec.ts --update-snapshots
  * Baselines are per-machine-ish: if a new CI runner image renders
  * differently, regenerate from the uploaded playwright-report artifact.
  */

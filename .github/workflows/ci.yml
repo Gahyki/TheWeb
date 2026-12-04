@@ -44,10 +44,19 @@ jobs:
       - run: npm ci
       - run: npm test
 
-  ui-tests:
+  # One job per UI test group (a folder under ui-tests/) keeps each under
+  # the 15-minute limit.
+  ui-tests-group:
+    name: ui-tests (${{ matrix.group }})
     needs: lint-typecheck-build
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [navigation, motion, devices, content, production]
+    env:
+      UI_GROUP: ${{ matrix.group }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -66,12 +75,27 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v7
         with:
-          name: playwright-report
+          name: playwright-report-${{ matrix.group }}
           path: |
             playwright-report/
             test-results/
           retention-days: 7
           if-no-files-found: ignore
+
+  # The required "ui-tests" check: runs even if a group failed, was
+  # cancelled or skipped, and passes only if every group passed.
+  ui-tests:
+    name: ui-tests
+    needs: ui-tests-group
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - env:
+          RESULT: ${{ needs.ui-tests-group.result }}
+        run: |
+          echo "UI test groups: $RESULT"
+          test "$RESULT" = success
 
   docker:
     needs: lint-typecheck-build

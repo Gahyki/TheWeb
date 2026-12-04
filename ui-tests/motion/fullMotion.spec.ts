@@ -1,5 +1,5 @@
 import { expect, type Page, test } from "@playwright/test";
-import { expectContentShown, expectNoPivot, lightOf, waitForArrival } from "./helpers";
+import { expectContentShown, expectNoPivot, lightOf, waitForArrival } from "../helpers";
 
 /**
  * The default desktop experience: full motion with bloom. 960px is still

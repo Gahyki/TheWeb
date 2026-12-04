@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
-import type { Pose } from "./helpers";
-import { wrappedDelta } from "./helpers";
+import type { Pose } from "../helpers";
+import { wrappedDelta } from "../helpers";
 
 /** Phone-sized behavior: reels-style snap scrolling and the wider camera. */
 

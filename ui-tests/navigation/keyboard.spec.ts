@@ -1,5 +1,5 @@
 import { expect, type Page, test } from "@playwright/test";
-import { waitForArrival } from "./helpers";
+import { waitForArrival } from "../helpers";
 
 /** README's keyboard promise: arrows/Enter move between sections. */
 

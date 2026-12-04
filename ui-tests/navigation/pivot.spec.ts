@@ -1,12 +1,12 @@
 import { expect, test } from "@playwright/test";
-import type { Pose } from "./helpers";
+import type { Pose } from "../helpers";
 import {
   expectNoPivot,
   MAX_DRIFT,
   readAzimuth,
   waitForArrival,
   wrappedDelta,
-} from "./helpers";
+} from "../helpers";
 
 /**
  * Sun-pivot regression suite: once a flight lands on a section, the camera

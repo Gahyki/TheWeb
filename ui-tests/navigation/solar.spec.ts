@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { expectContentShown } from "./helpers";
+import { expectContentShown } from "../helpers";
 
 test.describe("solar system navigation", () => {
   test.beforeEach(async ({ page }) => {

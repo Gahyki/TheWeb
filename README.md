@@ -28,6 +28,16 @@ npm run dev
 
 The frontend runs through Vite at `http://localhost:5173`, and the API runs locally at `http://127.0.0.1:3001` (loopback by default; deployment platforms set `HOST`). Vite proxies `/api` requests to the API. Use `npm test` for the API suites in `tests/` and `npm run test:ui` for Playwright browser checks in `ui-tests/`, including a smoke test of the production build (install the browser once with `npx playwright install chromium`). Create a production build with `npm run build`; preview it with `npm run preview`, which serves `vercel.json`'s security headers; start the compiled API with `npm run start:api`. `npm run lint` runs Biome and `npm run typecheck` checks all TypeScript projects.
 
+The Playwright specs sit in one folder per group under `ui-tests/`. CI runs each group as its own job, and the `ui-tests` check passes only when every group passes:
+
+- `navigation/` — tabs, keyboard, deep links, Back/Forward, captions, no page flash on a tab switch, and a camera that holds still after each flight.
+- `motion/` — full-motion flights with bloom, frame pacing, and draw-call budgets.
+- `devices/` — phone layouts and the no-WebGL fallback.
+- `content/` — the contact form, the visual baselines, and the real API behind the Vite proxy.
+- `production/` — the built bundle under `vercel.json`'s headers (the `prod` Playwright project).
+
+Run one group as CI does with `UI_GROUP=<folder> npm run test:ui`; outside `production/` it skips the production build. Put a new spec in the folder that fits it; a new folder also needs its name in the CI matrix (`tests/uiGroups.test.ts` checks both).
+
 ## API
 
 The API exposes `GET /api/health`, `GET /api/age`, `GET /api/github`, and `POST /api/contact`.

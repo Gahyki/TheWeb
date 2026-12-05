@@ -307,32 +307,63 @@ for (const close of ["Escape", "the pill"]) {
   test(`${close} during the flight back from a section hands focus to the wordmark, not the fading section`, async ({
     page,
   }) => {
-    const dialog = await openSignIn(page);
+    test.setTimeout(60_000);
+    await openSignIn(page);
     await page.getByRole("navigation", { name: "Sections" }).getByText("Contact", { exact: true }).click();
     await waitForArrival(page, "sun");
     await page.locator('[data-section="sun"]').getByLabel("Name").focus();
     await page.emulateMedia({ reducedMotion: "no-preference" });
     await page.goBack();
-    await expect(dialog.getByLabel("Email")).toBeFocused();
-    await page.evaluate(() => {
-      const record = () => {
-        const hooks = window as unknown as { __pose?: Pose; __movingAtClose?: boolean };
-        hooks.__movingAtClose = hooks.__pose?.moving;
-      };
-      window.addEventListener("keydown", record, { capture: true, once: true });
-      window.addEventListener("click", record, { capture: true, once: true });
-    });
-    if (close === "Escape") {
-      await page.keyboard.press("Escape");
-    } else {
-      await page.getByRole("button", { name: /to system/ }).click();
-    }
+    const moving = await page.evaluate(
+      (close) =>
+        new Promise<boolean | undefined>((resolve) => {
+          const tick = () => {
+            const active = document.activeElement;
+            if (!(active instanceof HTMLElement) || !active.matches('[role="dialog"] [name="email"]')) {
+              requestAnimationFrame(tick);
+              return;
+            }
+            resolve((window as unknown as { __pose?: Pose }).__pose?.moving);
+            if (close === "Escape") {
+              active.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+            } else {
+              const pill = [...document.querySelectorAll<HTMLElement>("[data-closer]")].find((button) =>
+                button.textContent?.includes("to system"),
+              );
+              pill?.focus();
+              pill?.click();
+            }
+          };
+          requestAnimationFrame(tick);
+        }),
+      close,
+    );
     await expect(page).toHaveURL("/system");
     await expect(page.getByRole("button", { name: "gahyki" })).toBeFocused();
-    const moving = await page.evaluate(() => (window as unknown as { __movingAtClose?: boolean }).__movingAtClose);
     expect(moving, "closed before the flight landed").toBe(true);
   });
 }
+
+test("a control focused during the collapse keeps its focus as the form appears", async ({ page }) => {
+  await openSignIn(page);
+  await page.keyboard.press("Escape");
+  await waitForSunPhase(page, "idle");
+  await clickSun(page);
+  const inertWhenFocused = await page.evaluate(() => {
+    const tab = [...document.querySelectorAll<HTMLElement>("nav button")].find(
+      (button) => button.textContent === "Experience",
+    );
+    tab?.focus();
+    return document.querySelector<HTMLElement>('[role="dialog"]')?.inert;
+  });
+  expect(inertWhenFocused, "focused before the form showed").toBe(true);
+  await waitForSunPhase(page, "formed");
+
+  const dialog = page.getByRole("dialog", { name: "Sign in" });
+  await expect(dialog.getByLabel("Email")).toBeVisible();
+  const tab = page.getByRole("navigation", { name: "Sections" }).getByText("Experience", { exact: true });
+  await expect(tab).toBeFocused();
+});
 
 test("the pill shows while it is open and closes it from the keyboard, handing focus to the wordmark", async ({
   page,
@@ -486,17 +517,21 @@ test.describe("phone", () => {
     await expect(dialog.getByLabel("Email")).toBeFocused();
   });
 
-  test("going Back onto it from a section's open sheet, then closing it while that sheet is still closing, hands focus to the wordmark, not into the sheet", async ({
+  test("going Back onto it from a section's open sheet, then closing it before the hole forms, while that sheet is still closing, hands focus to the wordmark, not into the sheet", async ({
     page,
   }) => {
     await page.clock.install();
-    const dialog = await openSignInThenSheet(page);
+    await openSignInThenSheet(page);
     // Paused, the sheet's close timer never fires, so it stays in the page.
     // pauseAt throws once the page clock passes its time; a minute ahead leaves room for a slow runner.
     await page.clock.pauseAt(await page.evaluate(() => Date.now() + 60_000));
     await page.goBack();
-    await expect(dialog.getByLabel("Email")).toBeFocused();
+    await expect(page).toHaveURL("/void");
     await expect(page.locator("[data-sheet]")).toHaveCount(1);
+    // Nor can the hole form, so the form stays inert and focus stays on the sheet's opener in the section.
+    const form = page.locator('[role="dialog"]:has([name="email"])');
+    expect(await form.evaluate((element) => (element as HTMLElement).inert), "the form is inert").toBe(true);
+    await expect(page.locator('[data-section="saturn"]').getByRole("button", { name: /^all \d+ entries/i })).toBeFocused();
     await page.keyboard.press("Escape");
     await expect(page).toHaveURL("/system");
     await expect(page.getByRole("button", { name: "gahyki" })).toBeFocused();

@@ -98,7 +98,7 @@ async function recordFrames(page: Page) {
 test.describe("phone on its side", () => {
   test.use({ viewport: { width: 844, height: 390 }, isMobile: true, hasTouch: true });
 
-  test("the planets spiral into the black hole, and Escape returns them", async ({
+  test("the planets spiral into the black hole before the sign-in shows, and Escape returns them", async ({
     page,
   }) => {
     test.setTimeout(240_000);
@@ -124,6 +124,7 @@ test.describe("phone on its side", () => {
     }
     expect(fall.filter(([, , earth]) => earth > 1.5 && earth < 6).length, "frames mid-fall").toBeGreaterThanOrEqual(2);
     expect(fall[formed][1], "infall when formed").toBe(1);
+    expect(opening.filter(([, infall, , live]) => live && infall < 1), "sign-in live mid-fall").toEqual([]);
 
     await page.keyboard.press("Escape");
     await waitForSunPhase(page, "idle", FLIGHT_TIMEOUT);
@@ -143,7 +144,7 @@ test.describe("phone on its side", () => {
     expectWithinBand(sunNow, sunLit, "sun");
   });
 
-  test("Escape mid-fall, then Back mid-restore: the planets turn straight around", async ({
+  test("Escape mid-fall, then Back mid-restore: the planets turn straight around, and the sign-in waits for them", async ({
     page,
   }) => {
     test.setTimeout(240_000);
@@ -189,6 +190,7 @@ test.describe("phone on its side", () => {
     const rising = reopen.slice(turn, swallowed + 1);
     const held = rising.filter(([, infall], i) => i > 0 && infall <= rising[i - 1][1]);
     expect(held.length, "frames the infall held after Back").toBe(0);
+    expect(recorded.filter(([, infall, , live]) => live && infall < 1), "sign-in live mid-fall").toEqual([]);
 
     await page.keyboard.press("Escape");
     await waitForSunPhase(page, "idle", FLIGHT_TIMEOUT);

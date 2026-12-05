@@ -1,20 +1,18 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useSiteStore } from "../../state/store";
 import SignInDialog from "./SignInDialog";
 
-function SignInScreen() {
+function SignInScreen({ shown }: { shown: boolean }) {
   const [opener] = useState(() => document.activeElement);
-  const [shown, setShown] = useState(false);
-  useEffect(() => setShown(true), []);
   return <SignInDialog shown={shown} opener={opener} />;
 }
 
-/** The sign-in screen over the black hole; the form appears just after it mounts. */
+/** The sign-in screen over the black hole; the form appears once it forms. */
 export function SignInLayer() {
   const blackHole = useSiteStore((state) => state.blackHole);
   const started = useSiteStore((state) => state.moving || state.blackHole === "formed");
   if (blackHole === "off" || !started) {
     return null;
   }
-  return <SignInScreen />;
+  return <SignInScreen shown={blackHole === "formed"} />;
 }

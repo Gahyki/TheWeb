@@ -6,15 +6,15 @@ The personal website of Jason Kim, a software engineer in Vancouver, Canada — 
 
 - The site is one persistent 3D scene: a slowly orbiting solar system on a pure black background, drawn entirely with thin luminous lines.
 - Each section is a celestial body: Earth = Home, Saturn = Experience, Jupiter = How I Think, Mars = GitHub, Sun = Contact. Mercury, Venus, Uranus, and Neptune are non-interactive scenery.
-- Navigation is tabs-only (top nav), plus keyboard (arrows/Enter to move between sections, Escape to return). Selecting a section flies the camera in a ~270° sweep into the body; its moons and orbit trails fade in on approach. Every section has a real URL and supports deep links and browser history.
-- The owner's sign-in sits at the unlinked `/void`, over the overview. Escape, the pill, the wordmark, a tab, or the phone back button closes it. The sign-in form is not connected to anything yet: every submit says "Sign-in is unavailable." and sends nothing.
+- Navigation is by tabs (top nav), plus keyboard (arrows/Enter to move between sections, Escape to return). Selecting a section flies the camera in a ~270° sweep into the body; its moons and orbit trails fade in on approach. Every section has a real URL and supports deep links and browser history.
+- One hidden entrance: on `/system`, a click or tap on the sun collapses it into a black hole at the unlinked `/void`, beside the owner's sign-in. Escape, the pill, the wordmark, a tab, the phone back button, or Back re-form the sun; the Contact tab and Enter still fly to it as usual. Without WebGL there is no sun to click, and `/void` shows the plain overview. The sign-in form is not connected to anything yet: every submit says "Sign-in is unavailable." and sends nothing.
 - Moon radii are true to the real moon:planet ratios (orbit distances are stylized). Earth carries a glowing marker at Vancouver's coordinates.
 - `prefers-reduced-motion` replaces camera flights with fast fades; mobile gets reduced line density, no bloom, and a bottom-sheet panel layout.
 - Browser support: evergreen Chrome, Edge, Firefox, and Safari/iOS 16.4+ (the 3D scene requires WebGL2). If WebGL is unavailable, the site degrades gracefully: the tab navigation and all section content still work as plain HTML.
 
 ## Code layout
 
-- `src/scene/` — the 3D world. `Scene.tsx` is the canvas and its render loop (frame pacing, adaptive quality); `SolarSystem.tsx` mounts every body and advances the clock; `config.ts` holds all celestial data; `registry.ts` holds the orbit clock and computes body positions; `CameraDirector.tsx` owns every camera transition, using the pure framing math in `cameraMath.ts`; `shaders.ts`/`geometry.ts` build the line-work materials and grids.
+- `src/scene/` — the 3D world. `Scene.tsx` is the canvas and its render loop (frame pacing, adaptive quality); `SolarSystem.tsx` mounts every body and advances the clock; `config.ts` holds all celestial data; `registry.ts` holds the orbit clock and computes body positions; `CameraDirector.tsx` owns every camera transition, using the framing math in `cameraMath.ts`; `shaders.ts`/`geometry.ts` build the line-work materials and grids.
 - `src/ui/` — the HTML overlay: chrome, panel choreography, one component per section under `panels/`, and the owner sign-in under `signIn/`.
 - `src/state/store.ts` — zustand store connecting scene and UI; `src/router.ts` maps views to URLs.
 - `server/` — Express API; `api/` exposes it as Vercel Functions.
@@ -35,6 +35,7 @@ The Playwright specs sit in one folder per group under `ui-tests/`. CI runs each
 - `motion/` — full-motion flights with bloom, frame pacing, and draw-call budgets.
 - `devices/` — phone layouts and the no-WebGL fallback.
 - `content/` — the contact form, the visual baselines, and the real API behind the Vite proxy.
+- `black-hole/` — the sun's collapse into the black hole and back, and `/void`.
 - `sign-in/` — the sign-in form at `/void`: what opens and closes it (keys, the pill, the wordmark, tabs, the phone back button, Back/Forward, including Back from a phone section's open sheet), its title, layout, visibility, focus, forced-colors focus outlines, and messages.
 - `production/` — the built bundle under `vercel.json`'s headers (the `prod` Playwright project).
 

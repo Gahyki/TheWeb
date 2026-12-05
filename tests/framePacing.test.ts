@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { medianPeriod, shouldRender, vsyncsPerRender } from "../src/scene/framePacing.js";
+import {
+  medianPeriod,
+  pacingActive,
+  shouldRender,
+  vsyncsPerRender,
+} from "../src/scene/framePacing.js";
 
 /**
  * Drives the pacing rule over a simulated display (with ±0.3ms timestamp
@@ -61,4 +66,14 @@ test("the period estimate shrugs off dropped frames and jitter", () => {
   );
   assert.ok(Math.abs(medianPeriod(samples, 16.7) - period) < 0.25);
   assert.equal(medianPeriod([], 16.7), 16.7);
+});
+
+test("a scroll pose left mid-gap paces idle once no section is showing", () => {
+  const rest = { moving: false, blackHole: "off", view: "overview" } as const;
+  assert.equal(pacingActive(rest, 0.5), false, "overview");
+  assert.equal(pacingActive({ ...rest, blackHole: "formed" }, 0.5), false, "black hole open");
+  assert.equal(pacingActive({ ...rest, view: "saturn" }, 0.5), true, "scrubbing between sections");
+  assert.equal(pacingActive({ ...rest, view: "saturn" }, 0), false, "holding on a section");
+  assert.equal(pacingActive({ ...rest, moving: true }, 0.5), true, "flight");
+  assert.equal(pacingActive({ ...rest, blackHole: "collapsing" }, 0.5), true, "collapse");
 });

@@ -11,7 +11,7 @@ test("every route's canonical path round-trips through routeFromPath", () => {
 test("trailing slashes resolve to the canonical route", () => {
   assert.equal(routeFromPath("/system/"), "overview");
   assert.equal(routeFromPath("/experience///"), "saturn");
-  assert.equal(routeFromPath("/void/"), "signIn");
+  assert.equal(routeFromPath("/void/"), "blackHole");
 });
 
 test("unknown paths (including the retired /home) fall back to Home", () => {
@@ -28,10 +28,11 @@ test("the overview lives at /system", () => {
   assert.equal(routeFromPath("/system"), "overview");
 });
 
-test("the sign-in lives at /void, over the overview only", () => {
-  assert.equal(ROUTE_PATHS.signIn, "/void");
-  assert.equal(routeOf({ view: "overview", signIn: true }), "signIn");
-  assert.equal(routeOf({ view: "overview", signIn: false }), "overview");
-  assert.equal(routeOf({ view: "sun", signIn: false }), "sun");
-  assert.equal(routeOf({ view: "sun", signIn: true }), "sun");
+test("the black hole lives at /void, over the overview only", () => {
+  assert.equal(ROUTE_PATHS.blackHole, "/void");
+  assert.equal(routeOf({ view: "overview", blackHole: "collapsing" }), "blackHole");
+  assert.equal(routeOf({ view: "overview", blackHole: "formed" }), "blackHole");
+  assert.equal(routeOf({ view: "overview", blackHole: "off" }), "overview");
+  assert.equal(routeOf({ view: "sun", blackHole: "off" }), "sun");
+  assert.equal(routeOf({ view: "sun", blackHole: "formed" }), "sun");
 });

@@ -1,4 +1,5 @@
 import { expect, type Page, type Route, test } from "@playwright/test";
+import { expectNormalLetterSpacing, grayText } from "../helpers";
 
 const MESSAGE = "A thoughtful message with plenty of length to pass validation.";
 const DEFAULT_ERROR = "The contact form is unavailable right now. Please try again later.";
@@ -12,16 +13,16 @@ async function fillContactForm(page: Page, message = MESSAGE) {
   await page.locator('textarea[name="message"]').fill(message);
 }
 
-test.describe("contact form submission", () => {
-  test.beforeEach(async ({ page }) => {
-    // Every section mounts in the continuous page; keep the GitHub panel's
-    // fetch hermetic.
-    await page.route("**/api/github", (route) =>
-      route.fulfill({ json: { repos: [], contributions: null } }),
-    );
-    await page.route("**/api/age", (route) => route.fulfill({ json: { age: 26 } }));
-  });
+test.beforeEach(async ({ page }) => {
+  // Every section mounts in the continuous page; keep the GitHub panel's
+  // fetch hermetic.
+  await page.route("**/api/github", (route) =>
+    route.fulfill({ json: { repos: [], contributions: null } }),
+  );
+  await page.route("**/api/age", (route) => route.fulfill({ json: { age: 26 } }));
+});
 
+test.describe("contact form submission", () => {
   test("an accepted submission shows the success status and clears the form", async ({ page }) => {
     await page.route("**/api/contact", (route) =>
       route.fulfill({
@@ -169,5 +170,42 @@ test.describe("contact form submission", () => {
     await page.getByRole("button", { name: "Send message" }).click();
 
     await expect(page.getByRole("alert")).toHaveText("Contact delivery is not configured yet.");
+  });
+});
+
+test("typed text in the fields has normal letter-spacing, not the label's tracking", async ({ page }) => {
+  await page.goto("/contact");
+  const form = page.locator('[data-section="sun"] form');
+  await expect(form.locator('input[name="name"]')).toBeVisible({ timeout: 15_000 });
+  await expectNormalLetterSpacing(form);
+});
+
+test.describe("the Send button", () => {
+  async function openSend(page: Page) {
+    await page.goto("/contact");
+    const send = page.getByRole("button", { name: "Send message" });
+    await expect(send).toBeVisible({ timeout: 15_000 });
+    return send;
+  }
+
+  test("keeps a focus outline under forced colors", async ({ page }) => {
+    await page.emulateMedia({ forcedColors: "active" });
+    const send = await openSend(page);
+    await send.focus();
+    await expect(send).toHaveCSS("outline-style", "solid");
+  });
+
+  test("dims while disabled, except under forced colors, where its GrayText stays at full strength", async ({
+    page,
+  }) => {
+    const send = await openSend(page);
+    await expect(send).toHaveCSS("opacity", "1");
+    await send.evaluate((button) => button.setAttribute("disabled", ""));
+    await expect(send).toHaveCSS("opacity", "0.4");
+    await page.emulateMedia({ forcedColors: "active" });
+    await expect(send).toHaveCSS("opacity", "1");
+    const gray = await grayText(page);
+    await expect(send).toHaveCSS("color", gray);
+    await expect(send).toHaveCSS("border-top-color", gray);
   });
 });

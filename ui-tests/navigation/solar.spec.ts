@@ -1,29 +1,15 @@
-import { expect, test } from "@playwright/test";
+import { expect } from "@playwright/test";
+import { test } from "../fixtures";
 import { expectContentShown } from "../helpers";
 
 test.describe("solar system navigation", () => {
-  test.beforeEach(async ({ page }) => {
-    // All section panels mount together in the continuous page, so the
-    // GitHub panel fetches on every load; this suite stubs all /api/*
-    // (wiring.spec.ts is the only real-stack exception).
-    await page.route("**/api/github", (route) =>
-      route.fulfill({ json: { repos: [], contributions: null } }),
-    );
-    await page.route("**/api/age", (route) => route.fulfill({ json: { age: 26 } }));
-  });
-
   test("the root path lands on Home with tab navigation and no page errors", async ({ page }) => {
-    const errors: string[] = [];
-    page.on("pageerror", (error) => errors.push(error.message));
-
     await page.goto("/");
     const nav = page.getByRole("navigation", { name: "Sections" });
     await expect(nav.getByText("Home", { exact: true })).toHaveAttribute("aria-current", "page");
     await expect(nav.getByText("Experience", { exact: true })).toBeVisible();
     await expect(page.locator("canvas")).toBeVisible();
     await expect(page.locator('[data-section="earth"]')).toBeInViewport();
-
-    expect(errors.filter((message) => !message.includes("WebSocket"))).toEqual([]);
   });
 
   test("the solar-system overview lives at /system", async ({ page }) => {
@@ -176,20 +162,14 @@ test.describe("solar system navigation", () => {
       .toBe(0);
   });
 
-  test("mobile viewport shows the tab nav", async ({ browser }) => {
-    const context = await browser.newContext({
-      viewport: { width: 390, height: 844 },
-      hasTouch: true,
-      isMobile: true,
+  test.describe("on a phone", () => {
+    test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+
+    test("mobile viewport shows the tab nav", async ({ page }) => {
+      await page.goto("/");
+      await expect(
+        page.getByRole("navigation", { name: "Sections" }).getByText("Contact", { exact: true }),
+      ).toBeVisible();
     });
-    const page = await context.newPage();
-    await page.route("**/api/github", (route) =>
-      route.fulfill({ json: { repos: [], contributions: null } }),
-    );
-    await page.goto("/");
-    await expect(
-      page.getByRole("navigation", { name: "Sections" }).getByText("Contact", { exact: true }),
-    ).toBeVisible();
-    await context.close();
   });
 });

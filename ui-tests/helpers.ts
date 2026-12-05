@@ -1,6 +1,6 @@
 /** Shared shapes, math, and waits for the camera-pose test hooks. */
 
-import { expect, type Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
 
 /** Mirror of the `window.__pose` test hook written by CameraDirector. */
 export type Pose = { azimuth: number; view: string; moving: boolean };
@@ -81,6 +81,79 @@ export async function expectNoPivot(page: Page, landed: number, label: string) {
   expect(Math.abs(wrappedDelta(landed, late)), `late pivot after ${label}`).toBeLessThan(MAX_DRIFT);
 }
 
+/** The opacity `locator` is drawn at: its own times every ancestor's. */
+export async function opacityOf(locator: Locator) {
+  return locator.evaluate((element) => {
+    let opacity = 1;
+    for (let node: Element | null = element; node; node = node.parentElement) {
+      opacity *= Number(getComputedStyle(node).opacity);
+    }
+    return opacity;
+  });
+}
+
+/** Waits until each part is drawn at full opacity: Playwright's visibility checks ignore opacity. */
+export async function expectSeen(...parts: Locator[]) {
+  for (const part of parts) {
+    await expect.poll(() => opacityOf(part), `${part} faded in`).toBeGreaterThan(0.99);
+  }
+}
+
+/** Top edge of the phone tab bar (the "Sections" nav). */
+export async function tabBarTop(page: Page) {
+  const box = await page.getByRole("navigation", { name: "Sections" }).boundingBox();
+  if (!box) {
+    throw new Error("No tab bar is rendered.");
+  }
+  return box.y;
+}
+
+/**
+ * Asserts touch-sized form controls in `container`: 16px+ field text (iOS
+ * Safari zooms into smaller fields on focus) and 44px+ tall fields and buttons.
+ */
+export async function expectTouchSized(container: Locator) {
+  const fields = await container.locator("input, textarea").all();
+  expect(fields.length, "fields").toBeGreaterThan(0);
+  for (const field of fields) {
+    const fontSize = await field.evaluate((element) => Number.parseFloat(getComputedStyle(element).fontSize));
+    expect(fontSize, "16px+ field text").toBeGreaterThanOrEqual(16);
+    expect((await field.boundingBox())?.height ?? 0, "a 44px+ field").toBeGreaterThanOrEqual(44);
+  }
+  for (const button of await container.getByRole("button").all()) {
+    expect((await button.boundingBox())?.height ?? 0, "a 44px+ button").toBeGreaterThanOrEqual(44);
+  }
+}
+
+/**
+ * Asserts the fields in `container` type with normal letter-spacing, not the
+ * tracking they would otherwise inherit from their labels, and that those
+ * labels and the submit button keep their tracking. Compares numbers, since
+ * a zero letter-spacing can compute to "normal" or to a 0px length.
+ */
+export async function expectNormalLetterSpacing(container: Locator) {
+  const spacingOf = (locator: Locator) =>
+    locator.evaluate((element) => Number.parseFloat(getComputedStyle(element).letterSpacing) || 0);
+  const fields = await container.locator("input, textarea").all();
+  expect(fields.length, "fields").toBeGreaterThan(0);
+  for (const field of fields) {
+    expect(await spacingOf(field), "a field's letter-spacing").toBe(0);
+    expect(await spacingOf(field.locator("xpath=ancestor::label[1]")), "its label's tracking").toBeGreaterThan(0);
+  }
+  expect(await spacingOf(container.locator('button[type="submit"]')), "the submit button's tracking").toBeGreaterThan(0);
+}
+
+/** The page's GrayText system color, as computed: what a disabled control shows under forced colors. */
+export async function grayText(page: Page) {
+  return page.evaluate(() => {
+    const probe = document.body.appendChild(document.createElement("span"));
+    probe.style.color = "GrayText";
+    const { color } = getComputedStyle(probe);
+    probe.remove();
+    return color;
+  });
+}
+
 /**
  * Waits for the flight to `id` to land, then asserts its section is really
  * shown: Playwright's visibility and viewport checks ignore opacity and
@@ -92,17 +165,7 @@ export async function expectContentShown(page: Page, id: string) {
   await expect(root).toHaveCSS("opacity", "1");
   await expect(root).toHaveCSS("pointer-events", "auto");
   const heading = page.locator(`[data-section="${id}"]`).locator("h1, h2").first();
-  await expect
-    .poll(() =>
-      heading.evaluate((element) => {
-        let opacity = 1;
-        for (let node: Element | null = element; node; node = node.parentElement) {
-          opacity *= Number(getComputedStyle(node).opacity);
-        }
-        return opacity;
-      }),
-    )
-    .toBeGreaterThan(0.99);
+  await expectSeen(heading);
   // Hit test: fails if anything covers the heading or swallows its clicks.
   await heading.click({ trial: true, timeout: 5_000 });
 }

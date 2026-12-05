@@ -79,6 +79,15 @@ for (const [path, view] of [
   });
 }
 
+// The CSP header is checked on / above; vite preview serves /void the same
+// index.html with the same headers. Here afterEach checks the sign-in for CSP
+// violations and page errors.
+test("/void opens the sign-in under the deployed CSP", async ({ page }) => {
+  await page.goto("/void");
+  await expect(page.getByRole("dialog", { name: "Sign in" }).getByLabel("Email")).toBeFocused();
+  await expect(page).toHaveURL("/void");
+});
+
 test("the contact form's POST reaches the real API through the preview proxy", async ({
   page,
 }) => {

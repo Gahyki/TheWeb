@@ -1,11 +1,8 @@
-import { expect, test } from "@playwright/test";
+import { expect } from "@playwright/test";
+import { test } from "../fixtures";
 
 test.describe("degraded mode without WebGL", () => {
-  test.beforeEach(async ({ context, page }) => {
-    await page.route("**/api/github", (route) =>
-      route.fulfill({ json: { repos: [], contributions: null } }),
-    );
-    await page.route("**/api/age", (route) => route.fulfill({ json: { age: 26 } }));
+  test.beforeEach(async ({ context }) => {
     await context.addInitScript(() => {
       const originalGetContext = HTMLCanvasElement.prototype.getContext;
       HTMLCanvasElement.prototype.getContext = function (contextId: string, options?: unknown) {
@@ -18,9 +15,6 @@ test.describe("degraded mode without WebGL", () => {
   });
 
   test("scene failure is contained and overlay navigation still works", async ({ page }) => {
-    const errors: string[] = [];
-    page.on("pageerror", (error) => errors.push(error.message));
-
     await page.goto("/");
     await expect(
       page.getByText("This browser can’t render the 3D system — the sections above still work."),
@@ -34,8 +28,6 @@ test.describe("degraded mode without WebGL", () => {
 
     await page.keyboard.press("Escape");
     await expect(page).toHaveURL("/system");
-
-    expect(errors.filter((message) => !message.includes("WebSocket"))).toEqual([]);
   });
 
   test("Enter activates the focused tab, not the unseen overview highlight", async ({ page }) => {

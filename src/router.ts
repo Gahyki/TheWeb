@@ -1,6 +1,6 @@
 import type { View } from "./state/store.js";
 
-export const VIEW_PATHS: Record<View, string> = {
+const VIEW_PATHS: Record<View, string> = {
   overview: "/system",
   earth: "/",
   saturn: "/experience",
@@ -9,7 +9,7 @@ export const VIEW_PATHS: Record<View, string> = {
   sun: "/contact",
 };
 
-export const VIEW_TITLES: Record<View, string> = {
+const VIEW_TITLES: Record<View, string> = {
   overview: "Solar System — Jason Kim",
   earth: "Jason Kim — Software Engineer",
   saturn: "Experience — Jason Kim",
@@ -18,14 +18,30 @@ export const VIEW_TITLES: Record<View, string> = {
   sun: "Contact — Jason Kim",
 };
 
-export function viewFromPath(pathname: string): View {
+/** A URL-addressable state: a view, or the overview with the sign-in open. */
+export type Route = View | "signIn";
+
+/** The sign-in's path is unlinked. */
+export const ROUTE_PATHS: Record<Route, string> = { ...VIEW_PATHS, signIn: "/void" };
+
+export const ROUTE_TITLES: Record<Route, string> = {
+  ...VIEW_TITLES,
+  signIn: "Sign in — Jason Kim",
+};
+
+export function routeFromPath(pathname: string): Route {
   const path = pathname.replace(/\/+$/, "") || "/";
-  for (const [view, viewPath] of Object.entries(VIEW_PATHS)) {
-    if (viewPath === path) {
-      return view as View;
+  for (const [route, routePath] of Object.entries(ROUTE_PATHS)) {
+    if (routePath === path) {
+      return route as Route;
     }
   }
   // Unknown paths (including the retired /home) land on Home; main.tsx
   // then canonicalizes the URL to "/".
   return "earth";
+}
+
+/** The route a store state shows. */
+export function routeOf(state: { view: View; signIn: boolean }): Route {
+  return state.view === "overview" && state.signIn ? "signIn" : state.view;
 }

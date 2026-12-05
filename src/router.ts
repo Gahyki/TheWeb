@@ -1,4 +1,4 @@
-import type { View } from "./state/store.js";
+import type { BlackHole, View } from "./state/store.js";
 
 const VIEW_PATHS: Record<View, string> = {
   overview: "/system",
@@ -18,15 +18,15 @@ const VIEW_TITLES: Record<View, string> = {
   sun: "Contact — Jason Kim",
 };
 
-/** A URL-addressable state: a view, or the overview with the sign-in open. */
-export type Route = View | "signIn";
+/** A URL-addressable state: a view, or the overview with the sun collapsed. */
+export type Route = View | "blackHole";
 
-/** The sign-in's path is unlinked. */
-export const ROUTE_PATHS: Record<Route, string> = { ...VIEW_PATHS, signIn: "/void" };
+/** The black hole's path is unlinked; only the sun click leads there. */
+export const ROUTE_PATHS: Record<Route, string> = { ...VIEW_PATHS, blackHole: "/void" };
 
 export const ROUTE_TITLES: Record<Route, string> = {
   ...VIEW_TITLES,
-  signIn: "Sign in — Jason Kim",
+  blackHole: "Sign in — Jason Kim",
 };
 
 export function routeFromPath(pathname: string): Route {
@@ -42,6 +42,6 @@ export function routeFromPath(pathname: string): Route {
 }
 
 /** The route a store state shows. */
-export function routeOf(state: { view: View; signIn: boolean }): Route {
-  return state.view === "overview" && state.signIn ? "signIn" : state.view;
+export function routeOf(state: { view: View; blackHole: BlackHole }): Route {
+  return state.view === "overview" && state.blackHole !== "off" ? "blackHole" : state.view;
 }

@@ -54,7 +54,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: [navigation, motion, devices, content, sign-in, production]
+        group: [navigation, motion, devices, content, black-hole, sign-in, production]
     env:
       UI_GROUP: ${{ matrix.group }}
     steps:

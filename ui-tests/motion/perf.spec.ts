@@ -1,5 +1,7 @@
-import { expect, test } from "@playwright/test";
-import type { Perf, Pose } from "../helpers";
+import { expect, type Page } from "@playwright/test";
+import { test } from "../pageErrors";
+import type { Hole, Perf, Pose } from "../helpers";
+import { clickSun, tapSun, waitForSunPhase } from "../helpers";
 
 /**
  * Performance validations built on deterministic invariants — frame-pacing
@@ -15,6 +17,7 @@ import type { Perf, Pose } from "../helpers";
  */
 
 const readPerf = () => (window as unknown as { __perf?: Perf }).__perf;
+const readHole = () => (window as unknown as { __hole?: Hole }).__hole;
 
 test.beforeEach(async ({ page }) => {
   await page.route("**/api/github", (route) =>
@@ -23,14 +26,14 @@ test.beforeEach(async ({ page }) => {
   await page.route("**/api/age", (route) => route.fulfill({ json: { age: 26 } }));
 });
 
-async function waitForView(page: import("@playwright/test").Page, view: string) {
+async function waitForView(page: Page, view: string, timeout = 30_000) {
   await page.waitForFunction(
     (target) => {
       const pose = (window as unknown as { __pose?: Pose }).__pose;
       return pose !== undefined && pose.view === target && !pose.moving;
     },
     view,
-    { timeout: 30_000 },
+    { timeout },
   );
 }
 
@@ -100,6 +103,49 @@ test("the render loop paces on whole vsyncs and slows down when settled", async 
       { timeout: 10_000 },
     )
     .toBe(true);
+});
+
+async function expectIdlePacing(page: Page, label: string) {
+  await expect
+    .poll(
+      async () => {
+        const perf = (await page.evaluate(readPerf)) as Perf;
+        const vsyncs = Math.round(perf.interval / perf.period);
+        return !perf.active && vsyncs === expectedVsyncs(perf, false);
+      },
+      { message: `${label}: idle pacing`, timeout: 10_000 },
+    )
+    .toBe(true);
+  expectWholeVsyncs((await page.evaluate(readPerf)) as Perf, false, label);
+}
+
+test("a scroll left between two sections stops counting once they close", async ({ page }) => {
+  test.setTimeout(60_000);
+  await page.goto("/experience");
+  await waitForView(page, "saturn");
+  await page.evaluate(() => {
+    const root = document.querySelector("[data-scroll-root]") as HTMLElement;
+    const from = document.querySelector('[data-section="saturn"]') as HTMLElement;
+    const to = document.querySelector('[data-section="jupiter"]') as HTMLElement;
+    root.scrollTop = (from.offsetTop + to.offsetTop) / 2;
+  });
+  await page.waitForFunction(
+    () => {
+      const pose = (window as unknown as { __pose?: Pose }).__pose;
+      const perf = (window as unknown as { __perf?: Perf }).__perf;
+      return pose?.view === "saturn" && !pose.moving && perf?.active === true;
+    },
+    undefined,
+    { timeout: 10_000 },
+  );
+
+  await page.keyboard.press("Escape");
+  await waitForView(page, "overview");
+  await expectIdlePacing(page, "overview");
+
+  await clickSun(page);
+  await waitForSunPhase(page, "formed");
+  await expectIdlePacing(page, "black hole open");
 });
 
 test("every view stays inside the draw-call budget", async ({ page }) => {
@@ -188,6 +234,137 @@ test("repeat visits leak no GPU resources, JS heap, DOM nodes, or listeners", as
   expect(secondProcess.listeners, "event listeners after second tour").toBeLessThanOrEqual(
     firstProcess.listeners,
   );
+});
+
+test("black hole cycles leak no GPU resources or listeners and stay in budget", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("Performance.enable");
+  await cdp.send("HeapProfiler.enable");
+  const snapshot = async () => {
+    await cdp.send("HeapProfiler.collectGarbage");
+    const { metrics } = await cdp.send("Performance.getMetrics");
+    const metric = (name: string) => metrics.find((m) => m.name === name)?.value ?? Number.NaN;
+    return { nodes: metric("Nodes"), listeners: metric("JSEventListeners") };
+  };
+
+  await page.goto("/system?det=1");
+  await waitForView(page, "overview");
+  await page.waitForTimeout(500);
+  const rest = ((await page.evaluate(readPerf)) as Perf).calls;
+  expect(await page.evaluate(readHole), "black hole drawn at rest").toMatchObject({ ring: false, disk: false });
+
+  const cycle = async () => {
+    await clickSun(page);
+    await waitForSunPhase(page, "formed");
+    await page.waitForTimeout(500);
+    const open = (await page.evaluate(readPerf)) as Perf;
+    expect(await page.evaluate(readHole), "black hole drawn when open").toMatchObject({ ring: true, disk: true });
+    expect(open.calls, "draw calls with the black hole open").toBeGreaterThanOrEqual(9);
+    expect(open.calls, "draw calls with the black hole open").toBeLessThanOrEqual(11);
+    await page.keyboard.press("Escape");
+    await waitForSunPhase(page, "idle");
+    await page.waitForTimeout(500);
+    const closed = (await page.evaluate(readPerf)) as Perf;
+    expect(closed.calls, "draw calls at rest after a close").toBe(rest);
+    expect(await page.evaluate(readHole), "black hole drawn after a close").toMatchObject({ ring: false, disk: false });
+    return closed;
+  };
+
+  const first = await cycle();
+  const firstProcess = await snapshot();
+  await cycle();
+  const second = await cycle();
+  const secondProcess = await snapshot();
+
+  expect(second.geometries, "geometries after more cycles").toBeLessThanOrEqual(first.geometries);
+  expect(second.textures, "textures after more cycles").toBeLessThanOrEqual(first.textures);
+  expect(secondProcess.nodes, "DOM nodes after more cycles").toBeLessThanOrEqual(
+    firstProcess.nodes,
+  );
+  expect(secondProcess.listeners, "event listeners after more cycles").toBeLessThanOrEqual(
+    firstProcess.listeners,
+  );
+});
+
+async function expectNoProgramsBuiltByFirstCollapse(
+  page: Page,
+  open: (page: Page) => Promise<void>,
+) {
+  await page.goto("/system?det=1");
+  await waitForView(page, "overview", 90_000);
+  await page.waitForFunction(
+    () => (window as unknown as { __hole?: Hole }).__hole?.warm === true,
+    undefined,
+    { timeout: 30_000 },
+  );
+  await page.evaluate(() => {
+    const seen: number[] = [];
+    (window as unknown as { __programsSeen: number[] }).__programsSeen = seen;
+    let last: Perf | undefined;
+    const tick = () => {
+      const perf = (window as unknown as { __perf?: Perf }).__perf;
+      if (perf && perf !== last) {
+        last = perf;
+        seen.push(perf.programs);
+      }
+      requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  });
+  const warm = ((await page.evaluate(readPerf)) as Perf).programs;
+  expect(warm, "programs before the collapse").toBeGreaterThan(0);
+
+  await open(page);
+  await waitForSunPhase(page, "formed", 90_000);
+  await page.waitForFunction(() => {
+    const hole = (window as unknown as { __hole?: Hole }).__hole;
+    return hole?.ring === true && hole.disk === true;
+  });
+  const drawn = await page.evaluate(
+    () => (window as unknown as { __programsSeen: number[] }).__programsSeen.length,
+  );
+  await page.waitForFunction(
+    (count) =>
+      (window as unknown as { __programsSeen: number[] }).__programsSeen.length >= count + 3,
+    drawn,
+  );
+  const seen = await page.evaluate(
+    () => (window as unknown as { __programsSeen: number[] }).__programsSeen,
+  );
+  expect(Math.max(...seen), "programs once the black hole has drawn").toBe(warm);
+}
+
+test.describe("the first collapse finds the black hole's programs already built", () => {
+  test.describe("with bloom", () => {
+    test.use({ reducedMotion: "no-preference", viewport: { width: 960, height: 600 } });
+
+    test("on a desktop in full motion", async ({ page }) => {
+      test.setTimeout(240_000);
+      await expectNoProgramsBuiltByFirstCollapse(page, clickSun);
+    });
+  });
+
+  test("without bloom, under reduced motion", async ({ page }) => {
+    test.setTimeout(60_000);
+    await expectNoProgramsBuiltByFirstCollapse(page, clickSun);
+  });
+
+  test.describe("without bloom, on a phone", () => {
+    test.use({
+      reducedMotion: "no-preference",
+      viewport: { width: 390, height: 844 },
+      isMobile: true,
+      hasTouch: true,
+    });
+
+    test("in full motion", async ({ page }) => {
+      test.setTimeout(240_000);
+      await expectNoProgramsBuiltByFirstCollapse(page, tapSun);
+    });
+  });
 });
 
 test("the canvas backing store respects the pixel budget", async ({ browser }) => {

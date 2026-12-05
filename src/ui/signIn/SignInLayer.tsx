@@ -9,10 +9,11 @@ function SignInScreen() {
   return <SignInDialog shown={shown} opener={opener} />;
 }
 
-/** The sign-in screen at /void, over the overview; the form appears just after it mounts. */
+/** The sign-in screen over the black hole; the form appears just after it mounts. */
 export function SignInLayer() {
-  const signIn = useSiteStore((state) => state.signIn);
-  if (!signIn) {
+  const blackHole = useSiteStore((state) => state.blackHole);
+  const started = useSiteStore((state) => state.moving || state.blackHole === "formed");
+  if (blackHole === "off" || !started) {
     return null;
   }
   return <SignInScreen />;

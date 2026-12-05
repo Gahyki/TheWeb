@@ -1,6 +1,9 @@
 import type { Vector3 } from "three";
-import type { SceneBodyId } from "./config";
-import { BODY_MAP } from "./config";
+import { useSiteStore } from "../state/store.js";
+import type { BodyDef, SceneBodyId } from "./config.js";
+import { BODY_MAP } from "./config.js";
+import type { Infall } from "./infall.js";
+import { infallOf } from "./infall.js";
 
 /**
  * Visual-regression determinism: loading any route with `?det=1` pins all
@@ -33,11 +36,15 @@ export const sim = { t: DETERMINISTIC ? 120 : sceneRandom() * 400, speed: 1 };
 /** Shader clock shared by every scene material (one uniform object). */
 export const uTime = { value: 0 };
 
-/**
- * Computes a body's live world position analytically from the sim clock,
- * so the camera and the meshes can never disagree about where a planet is.
- */
-export function computeBodyPosition(id: SceneBodyId, out: Vector3): Vector3 {
+const fall: Infall = { radius: 0, turn: 0, scale: 1, opacity: 1 };
+
+/** A body's place in the black hole's infall right now; identity at rest. */
+export function infallNow(def: BodyDef, out: Infall = fall): Infall {
+  return infallOf(def.orbitRadius, singularity.infall.value, useSiteStore.getState().reducedMotion, out);
+}
+
+/** A body's live place on its orbit, from the sim clock alone. The camera frames this. */
+export function orbitPosition(id: SceneBodyId, out: Vector3): Vector3 {
   const def = BODY_MAP[id];
   const angle = def.phase + sim.t * def.orbitSpeed;
   return out.set(
@@ -45,6 +52,17 @@ export function computeBodyPosition(id: SceneBodyId, out: Vector3): Vector3 {
     0,
     Math.sin(angle) * def.orbitRadius,
   );
+}
+
+/** Where a body's mesh is: its orbit position with the infall applied. */
+export function computeBodyPosition(id: SceneBodyId, out: Vector3): Vector3 {
+  if (singularity.infall.value > 0) {
+    const def = BODY_MAP[id];
+    const angle = def.phase + sim.t * def.orbitSpeed;
+    const { radius, turn } = infallNow(def);
+    return out.set(Math.cos(angle + turn) * radius, 0, Math.sin(angle + turn) * radius);
+  }
+  return orbitPosition(id, out);
 }
 
 export type RevealRef = { value: number };
@@ -60,4 +78,17 @@ export function revealOf(id: SceneBodyId): BodyReveals {
     reveals.set(id, entry);
   }
   return entry;
+}
+
+/** The black hole as refs CameraDirector tweens and the scene reads; all zero at rest. */
+export const singularity = {
+  collapse: { value: 0 },
+  horizon: { value: 0 },
+  disk: { value: 0 },
+  infall: { value: 0 },
+};
+
+/** True while every singularity ref is at rest. */
+export function singularityAtRest(): boolean {
+  return Object.values(singularity).every((ref) => ref.value === 0);
 }

@@ -1,6 +1,7 @@
+import { API_BASE_URL } from "./api";
+
 const AGE_CACHE_KEY = "profile-age";
 const AGE_CACHE_TTL_MS = 60 * 60 * 1000;
-const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || "").replace(/\/+$/, "");
 
 type AgeCache = {
   age: number;

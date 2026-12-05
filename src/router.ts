@@ -41,6 +41,12 @@ export function routeFromPath(pathname: string): Route {
   return "earth";
 }
 
+/** The route a page load opens: without Supabase the black hole's URL is the plain overview. */
+export function initialRoute(pathname: string, signInConfigured: boolean): Route {
+  const route = routeFromPath(pathname);
+  return route === "blackHole" && !signInConfigured ? "overview" : route;
+}
+
 /** The route a store state shows. */
 export function routeOf(state: { view: View; blackHole: BlackHole }): Route {
   return state.view === "overview" && state.blackHole !== "off" ? "blackHole" : state.view;

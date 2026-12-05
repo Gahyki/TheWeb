@@ -1,25 +1,35 @@
-import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import { GoTrueClient } from "@supabase/auth-js";
+import { version } from "@supabase/auth-js/package.json";
+import { isSupabaseConfigured, supabasePublishableKey, supabaseUrl } from "./config";
 
-const url: string = import.meta.env.VITE_SUPABASE_URL || "";
-const publishableKey: string = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY || "";
-
-let client: SupabaseClient | undefined;
-
-/** True when the build carries Supabase credentials. Auth UI should not render without them. */
-export function isSupabaseConfigured(): boolean {
-  return Boolean(url && publishableKey);
-}
+let client: { auth: GoTrueClient } | undefined;
 
 /**
  * Browser Supabase client, created on first use so builds without credentials
- * still load. Uses the publishable key only; data access is governed by RLS.
+ * still load. Uses the publishable key only, and holds just the auth client.
  */
-export function getSupabase(): SupabaseClient {
+export function getSupabase(): { auth: GoTrueClient } {
   if (!isSupabaseConfigured()) {
     throw new Error(
       "Supabase is not configured: set VITE_SUPABASE_URL and VITE_SUPABASE_PUBLISHABLE_KEY.",
     );
   }
-  client ??= createClient(url, publishableKey);
+  if (!client) {
+    const base = new URL(supabaseUrl.trim().replace(/\/?$/, "/"));
+    client = {
+      auth: new GoTrueClient({
+        url: new URL("auth/v1", base).href,
+        headers: {
+          Authorization: `Bearer ${supabasePublishableKey}`,
+          apikey: supabasePublishableKey,
+          "X-Client-Info": `gotrue-js/${version}`,
+        },
+        storageKey: `sb-${base.hostname.split(".")[0]}-auth-token`,
+        persistSession: true,
+        autoRefreshToken: true,
+        detectSessionInUrl: false,
+      }),
+    };
+  }
   return client;
 }

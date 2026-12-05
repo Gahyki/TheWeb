@@ -1,10 +1,8 @@
 import { expect, type Locator, type Page } from "@playwright/test";
-import { test } from "../pageErrors";
+import { OWNER, test } from "../authStubs";
 import { clickSun, readSun, tapSun, waitForArrival, waitForSunPhase } from "../helpers";
 
-const UNAVAILABLE = "Sign-in is unavailable.";
-const EMAIL = "owner@example.com";
-const PASSWORD = "correct horse battery staple";
+const REFUSED = "Sign-in failed.";
 
 test.beforeEach(async ({ page }) => {
   await page.route("**/api/github", (route) =>
@@ -24,8 +22,8 @@ async function openSignIn(page: Page) {
   return dialog;
 }
 
-async function fillCredentials(dialog: Locator, password = PASSWORD) {
-  await dialog.getByLabel("Email").fill(EMAIL);
+async function fillCredentials(dialog: Locator, password = OWNER.password) {
+  await dialog.getByLabel("Email").fill(OWNER.email);
   await dialog.getByLabel("Password").fill(password);
 }
 
@@ -84,37 +82,6 @@ test("password managers may fill and save the email and the password", async ({ 
   ]);
 });
 
-test("Sign in says sign-in is unavailable, sends nothing, keeps what was typed, and leaves focus where it was", async ({
-  page,
-}) => {
-  const dialog = await openSignIn(page);
-  const requests: string[] = [];
-  page.on("request", (request) => requests.push(`${request.method()} ${request.url()}`));
-  await fillCredentials(dialog);
-  const email = dialog.getByLabel("Email");
-  const password = dialog.getByLabel("Password");
-  const submit = dialog.getByRole("button", { name: "Sign in" });
-  await submit.click();
-
-  await expect(dialog.getByRole("alert")).toHaveText(UNAVAILABLE);
-  await expect(dialog.getByRole("status")).toHaveText("");
-  await expect(email).toHaveValue(EMAIL);
-  await expect(password).toHaveValue(PASSWORD);
-  await expect(password).not.toHaveAttribute("aria-invalid", "true");
-  await expect(submit).toBeEnabled();
-  await expect(submit).toBeFocused();
-  for (const control of [email, password, submit]) {
-    await expect(control).toHaveAccessibleDescription(UNAVAILABLE);
-  }
-
-  await password.press("Enter");
-  await expect(dialog.getByRole("alert")).toHaveText(UNAVAILABLE);
-  await expect(password).toBeFocused();
-  await expect(submit).toBeEnabled();
-  await expect(page).toHaveURL("/void");
-  expect(requests).toEqual([]);
-});
-
 test("Escape inside a field closes it and gives focus back to the tab that had it", async ({ page }) => {
   const dialog = await openSignIn(page);
   await page.goBack();
@@ -124,7 +91,7 @@ test("Escape inside a field closes it and gives focus back to the tab that had i
   await page.goForward();
   await waitForSunPhase(page, "formed");
   await expect(dialog.getByLabel("Email")).toBeFocused();
-  await dialog.getByLabel("Email").fill(EMAIL);
+  await dialog.getByLabel("Email").fill(OWNER.email);
   await page.keyboard.press("Escape");
 
   await expect(page).toHaveURL("/system");
@@ -163,17 +130,28 @@ test("the pill closes it from the keyboard and hands focus to the wordmark", asy
   await expect(page.getByRole("button", { name: "gahyki" })).toBeFocused();
 });
 
-test("an aria-disabled (busy) button dims, except under forced colors, where its GrayText stays at full strength", async ({
+test("a busy button dims, except under forced colors, where its GrayText stays at full strength", async ({
   page,
+  auth,
 }) => {
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  auth.token = async () => {
+    await held;
+    return undefined;
+  };
   const dialog = await openSignIn(page);
+  await fillCredentials(dialog);
   const submit = dialog.getByRole("button", { name: "Sign in" });
-  await expect(submit).toHaveCSS("opacity", "1");
-  await submit.evaluate((button) => button.setAttribute("aria-disabled", "true"));
+  await submit.click();
   await expect(submit).toBeDisabled();
   await expect(submit).toHaveCSS("opacity", "0.4");
   await page.emulateMedia({ forcedColors: "active" });
   await expect(submit).toHaveCSS("opacity", "1");
+  release();
+  await expect(dialog.getByRole("button", { name: "Sign out" })).toBeFocused();
 });
 
 test("fields and buttons keep a focus outline under forced colors", async ({ page }) => {
@@ -187,7 +165,7 @@ test("fields and buttons keep a focus outline under forced colors", async ({ pag
 test.describe("phone", () => {
   test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
 
-  test("the sign-in uses 16px fields with 44px+ targets, error line included", async ({ page }) => {
+  test("the sign-in uses 16px fields with 44px+ targets, and so does Sign out", async ({ page }) => {
     await page.goto("/system");
     await waitForArrival(page, "overview");
     await tapSun(page);
@@ -214,7 +192,7 @@ test.describe("phone", () => {
 
     await fillCredentials(dialog);
     await dialog.getByRole("button", { name: "Sign in" }).tap();
-    await expect(dialog.getByRole("alert")).toHaveText(UNAVAILABLE);
+    await expect(dialog.getByRole("button", { name: "Sign out" })).toBeFocused();
     await expectPhoneSized();
   });
 });
@@ -222,7 +200,7 @@ test.describe("phone", () => {
 test.describe("phone on its side", () => {
   test.use({ viewport: { width: 844, height: 390 }, isMobile: true, hasTouch: true });
 
-  test("the sign-in fits beside the black hole, error line included", async ({ page }) => {
+  test("the sign-in fits beside the black hole, error line included", async ({ page, auth }) => {
     await page.goto("/system");
     await waitForArrival(page, "overview");
     await tapSun(page);
@@ -232,7 +210,8 @@ test.describe("phone on its side", () => {
     const hole = await readSun(page);
     await fillCredentials(dialog, "not the password");
     await dialog.getByRole("button", { name: "Sign in" }).tap();
-    await expect(dialog.getByRole("alert")).toHaveText(UNAVAILABLE);
+    await expect(dialog.getByRole("alert")).toHaveText(REFUSED);
+    expect(auth.me).toEqual([]);
 
     const bar = await page.getByRole("navigation", { name: "Sections" }).boundingBox();
     const back = await page.getByRole("button", { name: "Back to the solar system" }).boundingBox();
@@ -249,7 +228,7 @@ test.describe("phone on its side", () => {
     }
   });
 
-  test("on a shorter screen a drag scrolls the error line into view", async ({ page }) => {
+  test("on a shorter screen a drag scrolls the error line into view", async ({ page, auth }) => {
     await page.setViewportSize({ width: 667, height: 320 });
     await page.goto("/system");
     await waitForArrival(page, "overview");
@@ -260,7 +239,8 @@ test.describe("phone on its side", () => {
     await fillCredentials(dialog, "not the password");
     await dialog.getByRole("button", { name: "Sign in" }).tap();
     const alert = dialog.getByRole("alert");
-    await expect(alert).toHaveText(UNAVAILABLE);
+    await expect(alert).toHaveText(REFUSED);
+    expect(auth.me).toEqual([]);
 
     const bar = (await page.getByRole("navigation", { name: "Sections" }).boundingBox())?.y ?? 0;
     const alertBottom = async () => {
@@ -319,6 +299,7 @@ test.describe("a short, narrow window, like a desktop zoomed to 300-400%", () =>
 
       test("stacks the sign-in under the black hole, every field fits, and the error line scrolls into view", async ({
         page,
+        auth,
       }) => {
         const dialog = await openSignIn(page);
         await expectStacked(page, dialog);
@@ -327,7 +308,8 @@ test.describe("a short, narrow window, like a desktop zoomed to 300-400%", () =>
 
         await dialog.getByRole("button", { name: "Sign in" }).click();
         const alert = dialog.getByRole("alert");
-        await expect(alert).toHaveText(UNAVAILABLE);
+        await expect(alert).toHaveText(REFUSED);
+        expect(auth.me).toEqual([]);
         const bar = (await page.getByRole("navigation", { name: "Sections" }).boundingBox())?.y ?? 0;
         const alertBottom = async () => {
           const box = await alert.boundingBox();
@@ -341,6 +323,10 @@ test.describe("a short, narrow window, like a desktop zoomed to 300-400%", () =>
             return alertBottom();
           }, "scrolled above the tab bar")
           .toBeLessThanOrEqual(bar);
+
+        await dialog.getByLabel("Password").fill(OWNER.password);
+        await dialog.getByRole("button", { name: "Sign in" }).click();
+        await expect(dialog.getByRole("button", { name: "Sign out" })).toBeFocused();
         expect(await overflowing(dialog)).toEqual([]);
       });
     });

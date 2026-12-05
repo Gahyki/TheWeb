@@ -38,9 +38,18 @@ test.describe("degraded mode without WebGL", () => {
     expect(errors.filter((message) => !message.includes("WebSocket"))).toEqual([]);
   });
 
-  test("the black hole's URL lands on the plain overview, without history or the sign-in", async ({ page }) => {
+  test("the black hole's URL lands on the plain overview, without history or Supabase Auth", async ({
+    page,
+  }) => {
     await page.goto("/system");
     const entries = await page.evaluate(() => history.length);
+    const signIn: string[] = [];
+    page.on("request", (request) => {
+      const { hostname, pathname } = new URL(request.url());
+      if (hostname.endsWith(".supabase.co") || /SignInDialog|supabase/.test(pathname)) {
+        signIn.push(`${hostname}${pathname}`);
+      }
+    });
     await page.goto("/void");
     await expect(page.locator("canvas")).toHaveCount(0);
     await expect(page).toHaveURL("/system");
@@ -49,6 +58,7 @@ test.describe("degraded mode without WebGL", () => {
     await expect(page.getByRole("button", { name: /to system/ })).toHaveCSS("pointer-events", "none");
     await page.waitForLoadState("networkidle");
     await expect(page.getByRole("dialog")).toHaveCount(0);
+    expect(signIn).toEqual([]);
   });
 
   test("Back onto the black hole's URL corrects it to the overview", async ({ page }) => {

@@ -1,5 +1,5 @@
 import { expect, type Page } from "@playwright/test";
-import { test } from "../pageErrors";
+import { test } from "../authStubs";
 import type { Clip, Label, Pose, Sun } from "../helpers";
 import {
   around,

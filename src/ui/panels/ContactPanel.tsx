@@ -1,9 +1,9 @@
 import { useState, type FormEvent } from "react";
 import { publicContactEmail } from "../../data/contact";
+import { API_BASE_URL } from "../../utils/api";
 import { FIELD_BASE } from "../fields";
 import { Eyebrow, Reveal } from "../Reveal";
 
-const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || "").replace(/\/+$/, "");
 const DEFAULT_ERROR = "The contact form is unavailable right now. Please try again later.";
 
 /**

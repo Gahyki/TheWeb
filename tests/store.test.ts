@@ -5,7 +5,7 @@ import { signInBeside, sunArmed, useSiteStore } from "../src/state/store.js";
 const initial = useSiteStore.getState();
 
 beforeEach(() => {
-  useSiteStore.setState(initial, true);
+  useSiteStore.setState({ ...initial, signInAvailable: true }, true);
 });
 
 const store = () => useSiteStore.getState();
@@ -18,7 +18,11 @@ function onSection() {
   useSiteStore.setState({ view: "saturn", focused: "saturn", moving: false, uiVisible: true, seq: 3 });
 }
 
-test("the sun is armed only on the resting overview, black hole off", () => {
+test("the sign-in is unavailable until main.tsx finds Supabase settings", () => {
+  assert.equal(initial.signInAvailable, false);
+});
+
+test("the sun is armed only on the resting overview, black hole off, with Supabase", () => {
   resting();
   assert.equal(sunArmed(store()), true);
   for (const [label, change] of [
@@ -30,6 +34,7 @@ test("the sun is armed only on the resting overview, black hole off", () => {
   ] as const) {
     assert.equal(sunArmed({ ...store(), ...change }), false, label);
   }
+  assert.equal(sunArmed({ ...store(), signInAvailable: false }), false, "no Supabase");
 });
 
 test("a sun click opens the black hole once", () => {
@@ -134,6 +139,21 @@ test("scrolling never changes the view under the black hole", () => {
   useSiteStore.setState(initial, true);
   store().setViewFromScroll("saturn");
   assert.equal(store().view, "saturn");
+});
+
+test("without Supabase the sun is inert and history lands on the overview", () => {
+  useSiteStore.setState({ signInAvailable: false });
+  resting();
+  store().openBlackHole("sun");
+  assert.equal(store().blackHole, "off");
+  assert.equal(store().seq, 3);
+
+  onSection();
+  store().openBlackHole("history");
+  assert.equal(store().view, "overview");
+  assert.equal(store().blackHole, "off");
+  assert.equal(store().moving, true);
+  assert.equal(store().seq, 4);
 });
 
 test("the sign-in sits beside the black hole except on upright phones", () => {

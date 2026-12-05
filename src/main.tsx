@@ -2,19 +2,21 @@ import gsap from "gsap";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import App from "./App";
+import { isSupabaseConfigured } from "./auth/config";
 import {
   MOBILE_MEDIA_QUERY,
   REDUCED_MOTION_MEDIA_QUERY,
   SHORT_LANDSCAPE_MEDIA_QUERY,
 } from "./mediaQueries";
-import { ROUTE_PATHS, routeFromPath } from "./router";
+import { initialRoute, ROUTE_PATHS } from "./router";
 import { useSiteStore } from "./state/store";
 import "./style.css";
 
 // Resolve the deep-linked view and device flags before the first render so
 // the camera starts in the right place and geometry builds at the right
 // density.
-const route = routeFromPath(window.location.pathname);
+const signInAvailable = isSupabaseConfigured();
+const route = initialRoute(window.location.pathname, signInAvailable);
 
 // A GSAP frame gap over 100 ms (a stall: shader compiles, mount commits)
 // counts as 50 ms, the per-frame cap the glides and orbit clock use. With
@@ -35,6 +37,7 @@ useSiteStore.setState({
   isMobile: window.matchMedia(MOBILE_MEDIA_QUERY).matches,
   shortLandscape: window.matchMedia(SHORT_LANDSCAPE_MEDIA_QUERY).matches,
   reducedMotion: window.matchMedia(REDUCED_MOTION_MEDIA_QUERY).matches,
+  signInAvailable,
 });
 
 const rootElement = document.getElementById("root");

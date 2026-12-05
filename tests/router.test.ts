@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ROUTE_PATHS, routeFromPath, routeOf } from "../src/router.js";
+import { initialRoute, ROUTE_PATHS, routeFromPath, routeOf } from "../src/router.js";
 
 test("every route's canonical path round-trips through routeFromPath", () => {
   for (const [route, path] of Object.entries(ROUTE_PATHS)) {
@@ -34,4 +34,19 @@ test("the black hole lives at /void, over the overview only", () => {
   assert.equal(routeOf({ view: "overview", blackHole: "formed" }), "blackHole");
   assert.equal(routeOf({ view: "overview", blackHole: "off" }), "overview");
   assert.equal(routeOf({ view: "sun", blackHole: "off" }), "sun");
+});
+
+test("a load of /void opens the black hole only in a build with Supabase", () => {
+  assert.equal(initialRoute("/void", true), "blackHole");
+  assert.equal(initialRoute("/void/", true), "blackHole");
+  assert.equal(initialRoute("/void", false), "overview");
+  assert.equal(initialRoute("/void/", false), "overview");
+});
+
+test("other loads ignore whether Supabase is configured", () => {
+  for (const configured of [true, false]) {
+    assert.equal(initialRoute("/system", configured), "overview");
+    assert.equal(initialRoute("/contact/", configured), "sun");
+    assert.equal(initialRoute("/nope", configured), "earth");
+  }
 });

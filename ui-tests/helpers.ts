@@ -74,7 +74,7 @@ export async function waitForSunPhase(page: Page, phase: Sun["phase"], timeout =
 export async function waitForArmedSun(page: Page): Promise<Sun> {
   await expect
     .poll(async () => (await readSun(page)).armed, {
-      message: "sun never armed",
+      message: "sun never armed: is a reused dev server missing VITE_SUPABASE_URL?",
       timeout: 30_000,
     })
     .toBe(true);
@@ -91,6 +91,22 @@ export async function clickSun(page: Page, dx = 0) {
 export async function tapSun(page: Page, dx = 0) {
   const sun = await waitForArmedSun(page);
   await page.touchscreen.tap(sun.x + dx, sun.y);
+}
+
+/** Paths the main frame loads as documents, in order: one per navigation or reload. */
+export function recordPageLoads(page: Page): string[] {
+  const loads: string[] = [];
+  page.on("request", (request) => {
+    if (request.isNavigationRequest() && request.frame() === page.mainFrame()) {
+      loads.push(new URL(request.url()).pathname);
+    }
+  });
+  return loads;
+}
+
+/** The page's sessionStorage as a plain object. */
+export async function sessionItems(page: Page): Promise<Record<string, string>> {
+  return page.evaluate(() => Object.fromEntries(Object.entries(sessionStorage)));
 }
 
 /** Shortest signed angular distance from one azimuth to another. */

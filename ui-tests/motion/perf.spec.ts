@@ -1,5 +1,5 @@
 import { expect, type Page } from "@playwright/test";
-import { test } from "../pageErrors";
+import { test } from "../authStubs";
 import type { Hole, Perf, Pose } from "../helpers";
 import { clickSun, tapSun, waitForSunPhase } from "../helpers";
 
@@ -18,6 +18,8 @@ import { clickSun, tapSun, waitForSunPhase } from "../helpers";
 
 const readPerf = () => (window as unknown as { __perf?: Perf }).__perf;
 const readHole = () => (window as unknown as { __hole?: Hole }).__hole;
+const readAuthListeners = () =>
+  (window as unknown as { __auth?: { listeners: number } }).__auth?.listeners ?? null;
 
 test.beforeEach(async ({ page }) => {
   await page.route("**/api/github", (route) =>
@@ -249,6 +251,7 @@ test("black hole cycles leak no GPU resources or listeners and stay in budget", 
     const metric = (name: string) => metrics.find((m) => m.name === name)?.value ?? Number.NaN;
     return { nodes: metric("Nodes"), listeners: metric("JSEventListeners") };
   };
+  const authListeners = () => page.evaluate(readAuthListeners);
 
   await page.goto("/system?det=1");
   await waitForView(page, "overview");
@@ -264,12 +267,14 @@ test("black hole cycles leak no GPU resources or listeners and stay in budget", 
     expect(await page.evaluate(readHole), "black hole drawn when open").toMatchObject({ ring: true, disk: true });
     expect(open.calls, "draw calls with the black hole open").toBeGreaterThanOrEqual(9);
     expect(open.calls, "draw calls with the black hole open").toBeLessThanOrEqual(11);
+    expect(await authListeners(), "auth listeners while open").toBe(1);
     await page.keyboard.press("Escape");
     await waitForSunPhase(page, "idle");
     await page.waitForTimeout(500);
     const closed = (await page.evaluate(readPerf)) as Perf;
     expect(closed.calls, "draw calls at rest after a close").toBe(rest);
     expect(await page.evaluate(readHole), "black hole drawn after a close").toMatchObject({ ring: false, disk: false });
+    expect(await authListeners(), "auth listeners after a close").toBe(0);
     return closed;
   };
 

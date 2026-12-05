@@ -1,5 +1,5 @@
 import { expect, type Page } from "@playwright/test";
-import { test } from "../pageErrors";
+import { test } from "../authStubs";
 import { clickSun, waitForArrival, waitForSunPhase } from "../helpers";
 
 /** README's keyboard promise: arrows/Enter move between sections. */

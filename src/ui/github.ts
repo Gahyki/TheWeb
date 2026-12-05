@@ -1,5 +1,6 @@
 // Wire types come from the server, the other end of this contract.
 import type { FeaturedRepo, GithubSnapshot } from "../../server/getGithubApi";
+import { API_BASE_URL } from "../utils/api";
 
 export type {
   ContributionCalendar,
@@ -7,7 +8,6 @@ export type {
   GithubSnapshot,
 } from "../../server/getGithubApi";
 
-const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || "").replace(/\/+$/, "");
 const CACHE_KEY = "gh-snapshot-v2";
 const CACHE_TTL_MS = 30 * 60 * 1000;
 

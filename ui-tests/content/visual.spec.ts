@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { expect, type Page } from "@playwright/test";
-import { test } from "../pageErrors";
+import { test } from "../authStubs";
 import type { Clip, Label, Pose } from "../helpers";
 import { LIT_BAND, LIT_LUMA, lightOf } from "../helpers";
 

@@ -1,18 +1,54 @@
-import { useState } from "react";
+import { Component, type LazyExoticComponent, lazy, type ReactNode, Suspense, useState } from "react";
 import { useSiteStore } from "../../state/store";
-import SignInDialog from "./SignInDialog";
+import { loadOrReloadOnce } from "./chunkReload";
+import type SignInDialog from "./SignInDialog";
 
-function SignInScreen({ shown }: { shown: boolean }) {
+let signInDialog: LazyExoticComponent<typeof SignInDialog> | undefined;
+
+function signInDialogForThisOpen() {
+  signInDialog ??= lazy(() =>
+    loadOrReloadOnce(
+      () => import("./SignInDialog"),
+      () => useSiteStore.getState().blackHole !== "off",
+    ).catch((error: unknown) => {
+      signInDialog = undefined;
+      throw error;
+    }),
+  );
+  return signInDialog;
+}
+
+class ChunkBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+  state = { failed: false };
+
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+
+  render() {
+    return this.state.failed ? null : this.props.children;
+  }
+}
+
+function SignInChunk({ shown }: { shown: boolean }) {
+  const [Dialog] = useState(signInDialogForThisOpen);
   const [opener] = useState(() => document.activeElement);
-  return <SignInDialog shown={shown} opener={opener} />;
+  return (
+    <ChunkBoundary>
+      <Suspense fallback={null}>
+        <Dialog shown={shown} opener={opener} />
+      </Suspense>
+    </ChunkBoundary>
+  );
 }
 
 /** The sign-in screen over the black hole; the form appears once it forms. */
 export function SignInLayer() {
   const blackHole = useSiteStore((state) => state.blackHole);
   const started = useSiteStore((state) => state.moving || state.blackHole === "formed");
-  if (blackHole === "off" || !started) {
+  const available = useSiteStore((state) => state.signInAvailable);
+  if (blackHole === "off" || !started || !available) {
     return null;
   }
-  return <SignInScreen shown={blackHole === "formed"} />;
+  return <SignInChunk shown={blackHole === "formed"} />;
 }

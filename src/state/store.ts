@@ -27,6 +27,7 @@ type SiteState = {
   reducedMotion: boolean;
   /** True when WebGL failed: no scene, overlay-only navigation. */
   degraded: boolean;
+  signInAvailable: boolean;
   blackHole: BlackHole;
   navigate: (view: View) => void;
   /** View change originated by the scroller crossing a section boundary. */
@@ -53,8 +54,16 @@ export function bloomOn(state: Pick<SiteState, "isMobile" | "reducedMotion">) {
 }
 
 /** True while a click on the sun opens the black hole. */
-export function sunArmed(state: Pick<SiteState, "view" | "moving" | "degraded" | "blackHole">) {
-  return state.view === "overview" && !state.moving && !state.degraded && state.blackHole === "off";
+export function sunArmed(
+  state: Pick<SiteState, "view" | "moving" | "degraded" | "blackHole" | "signInAvailable">,
+) {
+  return (
+    state.view === "overview" &&
+    !state.moving &&
+    !state.degraded &&
+    state.blackHole === "off" &&
+    state.signInAvailable
+  );
 }
 
 export const useSiteStore = create<SiteState>((set, get) => ({
@@ -70,6 +79,7 @@ export const useSiteStore = create<SiteState>((set, get) => ({
   shortLandscape: false,
   reducedMotion: false,
   degraded: false,
+  signInAvailable: false,
   blackHole: "off",
   navigate: (view) => {
     const state = get();
@@ -132,7 +142,7 @@ export const useSiteStore = create<SiteState>((set, get) => ({
     if (source === "sun" ? !sunArmed(state) : state.blackHole !== "off") {
       return;
     }
-    if (state.degraded) {
+    if (state.degraded || !state.signInAvailable) {
       state.navigate("overview");
       return;
     }

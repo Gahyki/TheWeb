@@ -1,4 +1,5 @@
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
+import { test } from "../authStubs";
 import type { Perf, Sun } from "../helpers";
 import {
   around,
@@ -27,19 +28,11 @@ const FLIGHT_TIMEOUT = 90_000;
 /** Min mean-luma gain from bloom. Measured: 3.8× with bloom, 0.97× without. */
 const BLOOM_GAIN = 1.5;
 
-let errors: string[] = [];
-
 test.beforeEach(async ({ page }) => {
-  errors = [];
-  page.on("pageerror", (error) => errors.push(error.message));
   await page.route("**/api/github", (route) =>
     route.fulfill({ json: { repos: [], contributions: null } }),
   );
   await page.route("**/api/age", (route) => route.fulfill({ json: { age: 26 } }));
-});
-
-test.afterEach(() => {
-  expect(errors.filter((message) => !message.includes("WebSocket")), "page errors").toEqual([]);
 });
 
 test("the overview sweep lands still with content, and Escape pulls back", async ({ page }) => {

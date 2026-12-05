@@ -1,6 +1,11 @@
 import { defineConfig } from "@playwright/test";
 import { readUiGroup } from "./ui-tests/groups";
 
+const SUPABASE_TEST_ENV = {
+  VITE_SUPABASE_URL: "https://test-project.supabase.co",
+  VITE_SUPABASE_PUBLISHABLE_KEY: "sb_publishable_test",
+};
+
 // CI runs one group (a folder under ui-tests/) per job; unset runs every spec.
 const uiGroup = readUiGroup(process.env.UI_GROUP);
 const runsProd = !uiGroup || uiGroup === "production";
@@ -45,6 +50,7 @@ export default defineConfig({
     {
       command: "npm run dev:web -- --host 127.0.0.1 --port 4174",
       url: "http://127.0.0.1:4174",
+      env: SUPABASE_TEST_ENV,
       reuseExistingServer: !process.env.CI,
       timeout: 30_000,
     },
@@ -53,6 +59,7 @@ export default defineConfig({
           {
             command: "npx vite build && npx vite preview --host 127.0.0.1 --port 4175 --strictPort",
             url: "http://127.0.0.1:4175",
+            env: SUPABASE_TEST_ENV,
             // Never reuse: a leftover preview would serve a stale build.
             reuseExistingServer: false,
             timeout: 120_000,

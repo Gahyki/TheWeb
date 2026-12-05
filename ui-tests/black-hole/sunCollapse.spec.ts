@@ -394,12 +394,36 @@ test("/void loads straight into the black hole", async ({ page }) => {
   await waitForArmedSun(page);
 });
 
-test("Escape mid-collapse re-forms the sun", async ({ page }) => {
+test("the form stays inert until the hole forms, and Escape mid-collapse re-forms the sun", async ({
+  page,
+}) => {
   test.setTimeout(60_000);
   await openOverview(page);
   const before = await waitForArmedSun(page);
   const sunClip = around(page, before.x, before.y, before.r * 1.3);
   const [sunLit] = await litIn(page, sunClip);
+  const email = page.getByRole("dialog", { name: "Sign in" }).getByLabel("Email");
+
+  await clickSun(page);
+  await waitForSunPhase(page, "formed");
+  await page.keyboard.press("Escape");
+  await waitForSunPhase(page, "idle");
+  const frames = await recordSun(page);
+  await clickSun(page);
+  await waitForSunPhase(page, "formed");
+  await expect(email).toBeFocused();
+  const recorded = await frames();
+  const formed = recorded.findIndex(([phase]) => phase === "formed");
+  const collapsing = recorded.slice(0, formed - 1);
+  expect(collapsing.filter(([, , form]) => form === "live"), "live before formed").toEqual([]);
+  const early = recorded.filter(
+    ([, , form, infall], index) => index !== formed - 1 && form === "live" && infall < 1,
+  );
+  expect(early, "live before the planets are gone").toEqual([]);
+  const inert = collapsing.filter(([, , form]) => form === "inert").length;
+  expect(inert, "mounted while collapsing").toBeGreaterThan(0);
+  await page.keyboard.press("Escape");
+  await waitForSunPhase(page, "idle");
 
   await page.evaluate(() => {
     const tick = () => {

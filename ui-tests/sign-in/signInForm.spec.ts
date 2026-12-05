@@ -133,6 +133,27 @@ test("Escape inside a field closes it and gives focus back to the tab that had i
   await expect(tab).toBeFocused();
 });
 
+test("a control focused during the collapse keeps its focus as the form appears", async ({ page }) => {
+  await openSignIn(page);
+  await page.keyboard.press("Escape");
+  await waitForSunPhase(page, "idle");
+  await clickSun(page);
+  const inertWhenFocused = await page.evaluate(() => {
+    const tab = [...document.querySelectorAll<HTMLElement>("nav button")].find(
+      (button) => button.textContent === "Experience",
+    );
+    tab?.focus();
+    return document.querySelector<HTMLElement>('[role="dialog"]')?.inert;
+  });
+  expect(inertWhenFocused, "focused before the form showed").toBe(true);
+  await waitForSunPhase(page, "formed");
+
+  const dialog = page.getByRole("dialog", { name: "Sign in" });
+  await expect(dialog.getByLabel("Email")).toBeVisible();
+  const tab = page.getByRole("navigation", { name: "Sections" }).getByText("Experience", { exact: true });
+  await expect(tab).toBeFocused();
+});
+
 test("the pill closes it from the keyboard and hands focus to the wordmark", async ({ page }) => {
   await openSignIn(page);
   await page.getByRole("button", { name: /to system/ }).focus();

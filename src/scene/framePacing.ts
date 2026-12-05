@@ -1,3 +1,5 @@
+import type { BlackHole, View } from "../state/store.js";
+
 /**
  * Frame pacing: render every Nth vsync, never at a fractional rate. A cap
  * that isn't a whole divisor of the refresh rate (90fps on 144Hz)
@@ -25,4 +27,16 @@ export function medianPeriod(samples: readonly number[], fallback: number): numb
     return fallback;
   }
   return [...samples].sort((a, b) => a - b)[samples.length >> 1];
+}
+
+/** Whether FrameCap paces at its active rate; the scroll pose counts only while a section shows. */
+export function pacingActive(
+  { moving, blackHole, view }: { moving: boolean; blackHole: BlackHole; view: View },
+  scrollProgress: number,
+): boolean {
+  return (
+    moving ||
+    blackHole === "collapsing" ||
+    (view !== "overview" && scrollProgress > 0.001 && scrollProgress < 0.999)
+  );
 }

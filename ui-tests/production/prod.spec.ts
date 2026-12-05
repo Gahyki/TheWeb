@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import vercel from "../../vercel.json" with { type: "json" };
-import { waitForArrival } from "../helpers";
+import { waitForArrival, waitForSunPhase } from "../helpers";
 
 /**
  * Production smoke (the "prod" project): the built bundle under
@@ -82,6 +82,7 @@ for (const [path, view] of [
 test("/void opens the sign-in under the deployed CSP", async ({ page }) => {
   const response = await page.goto("/void");
   expect(response?.headers()["content-security-policy"]).toBe(DEPLOYED_CSP);
+  await waitForSunPhase(page, "formed");
   await expect(page.getByRole("dialog", { name: "Sign in" }).getByLabel("Email")).toBeFocused();
   await expect(page).toHaveURL("/void");
 });

@@ -5,6 +5,9 @@ export type View = "overview" | BodyId;
 
 export type ViewSource = "user" | "scroll";
 
+/** The sun collapsing into the black hole, formed, or not shown. */
+export type BlackHole = "off" | "collapsing" | "formed";
+
 type SiteState = {
   /** Desired view. The camera director animates toward it. */
   view: View;
@@ -24,23 +27,34 @@ type SiteState = {
   reducedMotion: boolean;
   /** True when WebGL failed: no scene, overlay-only navigation. */
   degraded: boolean;
-  signIn: boolean;
+  blackHole: BlackHole;
   navigate: (view: View) => void;
   /** View change originated by the scroller crossing a section boundary. */
   setViewFromScroll: (view: BodyId) => void;
   enterDegradedMode: () => void;
   setHighlight: (id: BodyId | null) => void;
-  openSignIn: () => void;
-  closeSignIn: () => void;
+  openBlackHole: (source: "sun" | "history") => void;
+  blackHoleFormed: () => void;
+  closeBlackHole: () => void;
   arrived: (id: BodyId | null) => void;
   setMoving: (moving: boolean) => void;
   setUiVisible: (visible: boolean) => void;
   setFlags: (flags: { isMobile?: boolean; shortLandscape?: boolean; reducedMotion?: boolean }) => void;
 };
 
-/** The sign-in sits at the side, as on desktop, rather than at the bottom. */
+/** The sign-in sits beside the black hole, as on desktop, rather than under it. */
 export function signInBeside(state: Pick<SiteState, "isMobile" | "shortLandscape">) {
   return !state.isMobile || state.shortLandscape;
+}
+
+/** True when the scene draws through the bloom composer. */
+export function bloomOn(state: Pick<SiteState, "isMobile" | "reducedMotion">) {
+  return !state.isMobile && !state.reducedMotion;
+}
+
+/** True while a click on the sun opens the black hole. */
+export function sunArmed(state: Pick<SiteState, "view" | "moving" | "degraded" | "blackHole">) {
+  return state.view === "overview" && !state.moving && !state.degraded && state.blackHole === "off";
 }
 
 export const useSiteStore = create<SiteState>((set, get) => ({
@@ -56,13 +70,13 @@ export const useSiteStore = create<SiteState>((set, get) => ({
   shortLandscape: false,
   reducedMotion: false,
   degraded: false,
-  signIn: false,
+  blackHole: "off",
   navigate: (view) => {
     const state = get();
-    // Re-selecting the current destination only closes the sign-in —
+    // Re-selecting the current destination only closes the black hole —
     // prevents re-click from restarting an in-flight transition with extra rotation.
     if (view === state.view) {
-      state.closeSignIn();
+      state.closeBlackHole();
       return;
     }
     if (state.degraded) {
@@ -75,7 +89,7 @@ export const useSiteStore = create<SiteState>((set, get) => ({
         moving: false,
         focused: view === "overview" ? null : view,
         uiVisible: view !== "overview",
-        signIn: false,
+        blackHole: "off",
       });
       return;
     }
@@ -91,12 +105,12 @@ export const useSiteStore = create<SiteState>((set, get) => ({
       highlight: null,
       moving: true,
       uiVisible: false,
-      signIn: false,
+      blackHole: "off",
     });
   },
   setViewFromScroll: (view) => {
     const state = get();
-    if (view === state.view || state.signIn) {
+    if (view === state.view || state.blackHole !== "off") {
       return;
     }
     const visited = { ...state.visited, [view]: true };
@@ -109,21 +123,40 @@ export const useSiteStore = create<SiteState>((set, get) => ({
       moving: false,
       focused: view === "overview" ? null : view,
       uiVisible: view !== "overview",
+      blackHole: "off",
     });
   },
   setHighlight: (id) => set({ highlight: id }),
-  openSignIn: () => {
+  openBlackHole: (source) => {
     const state = get();
-    if (state.signIn) {
+    if (source === "sun" ? !sunArmed(state) : state.blackHole !== "off") {
       return;
     }
-    state.navigate("overview");
-    set({ signIn: true });
-  },
-  closeSignIn: () => {
-    if (get().signIn) {
-      set({ signIn: false });
+    if (state.degraded) {
+      state.navigate("overview");
+      return;
     }
+    set({
+      view: "overview",
+      viewSource: "user",
+      seq: state.seq + 1,
+      highlight: null,
+      moving: true,
+      uiVisible: false,
+      blackHole: "collapsing",
+    });
+  },
+  blackHoleFormed: () => {
+    if (get().blackHole === "collapsing") {
+      set({ blackHole: "formed" });
+    }
+  },
+  closeBlackHole: () => {
+    const state = get();
+    if (state.blackHole === "off") {
+      return;
+    }
+    set({ viewSource: "user", seq: state.seq + 1, moving: true, uiVisible: false, blackHole: "off" });
   },
   arrived: (id) => {
     const visited = { ...get().visited };

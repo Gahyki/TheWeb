@@ -1,7 +1,8 @@
 import { readFileSync } from "node:fs";
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
+import { test } from "../pageErrors";
 import type { Clip, Label, Pose } from "../helpers";
-import { lightOf } from "../helpers";
+import { LIT_BAND, LIT_LUMA, lightOf } from "../helpers";
 
 /**
  * Visual regression: pixel baselines for the looks the functional tests
@@ -28,13 +29,6 @@ const SHOT = {
   maxDiffPixelRatio: 0.02,
   threshold: 0.3,
 } as const;
-
-/** Lit-pixel tolerance vs the baseline, over scene-only regions. Measured:
- * clean runs within 0.8%; hidden canvas −100%; Saturn without rings −10%
- * (focused) and −16% (sheet). */
-const LIT_BAND = 0.03;
-/** Luma (0–255) above which a pixel counts as lit. */
-const LIT_LUMA = 16;
 
 /**
  * SHOT's tolerance also passes an all-black canvas, so the frame's
@@ -89,6 +83,13 @@ test("a focused section matches its baseline", async ({ page }) => {
   await page.waitForTimeout(500);
   // Saturn and its moons: below the nav, left of the panel, above the caption.
   await expectBaseline(page, "focused-saturn.png", { x: 0, y: 64, width: 730, height: 376 });
+});
+
+test("the black hole matches its baseline", async ({ page }) => {
+  await page.goto("/void?det=1");
+  await waitSettled(page);
+  await page.waitForTimeout(500);
+  await expectBaseline(page, "black-hole.png", { x: 0, y: 64, width: 700, height: 590 });
 });
 
 test.describe("phone reels", () => {

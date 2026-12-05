@@ -13,8 +13,8 @@ export const TAB_BAR_PX = 56;
 export function MobileChrome() {
   const view = useSiteStore((state) => state.view);
   const navigate = useSiteStore((state) => state.navigate);
-  const signIn = useSiteStore((state) => state.signIn);
-  const showBack = view !== "overview" || signIn;
+  const blackHole = useSiteStore((state) => state.blackHole !== "off");
+  const showBack = view !== "overview" || blackHole;
 
   return (
     <>

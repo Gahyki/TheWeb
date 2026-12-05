@@ -11,13 +11,15 @@ export function Chrome() {
 function DesktopChrome() {
   const view = useSiteStore((state) => state.view);
   const navigate = useSiteStore((state) => state.navigate);
-  const showBack = view !== "overview";
+  const signIn = useSiteStore((state) => state.signIn);
+  const showBack = view !== "overview" || signIn;
 
   return (
     <>
       <header className="pointer-events-none fixed inset-x-0 top-0 z-30 flex items-start justify-between p-5 sm:p-7">
         <button
           type="button"
+          data-wordmark
           onClick={() => navigate("overview")}
           className="pointer-events-auto font-mono text-xs uppercase tracking-[0.45em] text-white/80 transition-colors hover:text-white focus:outline-none focus-visible:ring-1 focus-visible:ring-white/60"
         >
@@ -49,6 +51,7 @@ function DesktopChrome() {
       >
         <button
           type="button"
+          data-closer
           onClick={() => navigate("overview")}
           tabIndex={showBack ? 0 : -1}
           className={`rounded-full border border-white/15 bg-black/70 px-5 py-2 text-[10px] uppercase tracking-[0.3em] text-white/60 backdrop-blur-sm transition hover:border-white/40 hover:text-white focus:outline-none focus-visible:ring-1 focus-visible:ring-white/60 ${

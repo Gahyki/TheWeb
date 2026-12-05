@@ -79,6 +79,13 @@ for (const [path, view] of [
   });
 }
 
+test("/void opens the sign-in under the deployed CSP", async ({ page }) => {
+  const response = await page.goto("/void");
+  expect(response?.headers()["content-security-policy"]).toBe(DEPLOYED_CSP);
+  await expect(page.getByRole("dialog", { name: "Sign in" }).getByLabel("Email")).toBeFocused();
+  await expect(page).toHaveURL("/void");
+});
+
 test("the contact form's POST reaches the real API through the preview proxy", async ({
   page,
 }) => {

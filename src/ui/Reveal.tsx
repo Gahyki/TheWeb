@@ -15,13 +15,16 @@ export const PANEL_EXIT_MS = MAX_STAGGER_INDEX * EXIT_STAGGER_MS + EXIT_DURATION
 export function Reveal({
   i = 0,
   className = "",
+  show,
   children,
 }: {
   i?: number;
   className?: string;
+  show?: boolean;
   children: ReactNode;
 }) {
-  const on = useSiteStore((state) => state.uiVisible);
+  const uiVisible = useSiteStore((state) => state.uiVisible);
+  const on = show ?? uiVisible;
   const reducedMotion = useSiteStore((state) => state.reducedMotion);
   return (
     <div
@@ -41,8 +44,18 @@ export function Reveal({
   );
 }
 
-export function Eyebrow({ children }: { children: ReactNode }) {
+export function Eyebrow({
+  as: Tag = "p",
+  id,
+  children,
+}: {
+  as?: "p" | "h2";
+  id?: string;
+  children: ReactNode;
+}) {
   return (
-    <p className="font-mono text-[10px] uppercase tracking-[0.4em] text-cyan-100/50">{children}</p>
+    <Tag id={id} className="font-mono text-[10px] uppercase tracking-[0.4em] text-cyan-100/50">
+      {children}
+    </Tag>
   );
 }

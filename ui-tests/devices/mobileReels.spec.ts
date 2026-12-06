@@ -1,6 +1,6 @@
-import { expect, test } from "@playwright/test";
-import type { Pose } from "../helpers";
-import { expectContentShown } from "../helpers";
+import { expect, type Page } from "@playwright/test";
+import { test } from "../fixtures";
+import { expectContentShown, expectNormalLetterSpacing, expectTouchSized, type Pose, tabBarTop } from "../helpers";
 
 /**
  * Phone reels layout: full-screen pages with the caption overlaid above a
@@ -30,10 +30,9 @@ test.beforeEach(async ({ page }) => {
       },
     }),
   );
-  await page.route("**/api/age", (route) => route.fulfill({ json: { age: 26 } }));
 });
 
-async function settled(page: import("@playwright/test").Page, view: string) {
+async function settled(page: Page, view: string) {
   await page.waitForFunction(
     (target) => {
       const pose = (window as unknown as { __pose?: Pose }).__pose;
@@ -66,7 +65,7 @@ test("each tab lands on its reel with the caption clear of the tab bar", async (
   await page.goto("/");
   await settled(page, "earth");
   const nav = page.getByRole("navigation", { name: "Sections" });
-  const navTop = (await nav.boundingBox())?.y ?? 0;
+  const navTop = await tabBarTop(page);
   for (const [label, id, path] of TABS) {
     await nav.getByRole("button", { name: label, exact: true }).click();
     await expect(page).toHaveURL(path);
@@ -117,7 +116,7 @@ test("a sheet opens the full content, locks the reels, and Escape only closes it
   await expect(page.locator("[data-scroll-root]")).toHaveCSS("overflow-y", "auto");
 });
 
-test("the contact sheet uses 16px fields with 44px+ targets (no iOS focus zoom)", async ({
+test("the contact sheet uses 16px fields with 44px+ targets (no iOS focus zoom), typed with normal letter-spacing", async ({
   page,
 }) => {
   await page.goto("/contact");
@@ -125,13 +124,9 @@ test("the contact sheet uses 16px fields with 44px+ targets (no iOS focus zoom)"
   await page.locator('[data-section="sun"]').getByRole("button", { name: "Send a message" }).click();
   const dialog = page.getByRole("dialog", { name: "Contact" });
   await expect(dialog).toBeVisible();
-  for (const field of await dialog.locator("input, textarea").all()) {
-    const fontSize = await field.evaluate((element) => Number.parseFloat(getComputedStyle(element).fontSize));
-    expect(fontSize).toBeGreaterThanOrEqual(16);
-    expect((await field.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(44);
-  }
-  const submit = dialog.getByRole("button", { name: /send message/i });
-  expect((await submit.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(44);
+  await expect(dialog.getByRole("button", { name: /send message/i })).toBeVisible();
+  await expectTouchSized(dialog);
+  await expectNormalLetterSpacing(dialog);
 });
 
 test("the GitHub reel summarizes live contributions as weekly bars", async ({ page }) => {
@@ -186,25 +181,20 @@ test("Home leads with the role and current employer", async ({ page }) => {
   await expect(home.getByText(/English · French · Korean/)).toHaveCount(0);
 });
 
-test("the location caption stays on one line on the narrowest phones", async ({ browser }) => {
-  const context = await browser.newContext({
-    viewport: { width: 320, height: 568 },
-    isMobile: true,
-    hasTouch: true,
+test.describe("the narrowest phones", () => {
+  test.use({ viewport: { width: 320, height: 568 } });
+
+  test("the location caption stays on one line on the narrowest phones", async ({ page }) => {
+    await page.goto("/");
+    const caption = page.locator('[data-section="earth"]').getByText("Vancouver · 49.28° N 123.12° W");
+    await expect(caption).toBeVisible();
+    const fits = await caption.evaluate((element) => {
+      const lineHeight = Number.parseFloat(getComputedStyle(element).lineHeight);
+      const rect = element.getBoundingClientRect();
+      return rect.height < lineHeight * 1.5 && rect.left + element.scrollWidth <= window.innerWidth;
+    });
+    expect(fits, "single line, fully on screen at 320px").toBe(true);
   });
-  const page = await context.newPage();
-  await page.route("**/api/github", (route) => route.fulfill({ json: { repos: [], contributions: null } }));
-  await page.route("**/api/age", (route) => route.fulfill({ json: { age: 26 } }));
-  await page.goto("/");
-  const caption = page.locator('[data-section="earth"]').getByText("Vancouver · 49.28° N 123.12° W");
-  await expect(caption).toBeVisible();
-  const fits = await caption.evaluate((element) => {
-    const lineHeight = Number.parseFloat(getComputedStyle(element).lineHeight);
-    const rect = element.getBoundingClientRect();
-    return rect.height < lineHeight * 1.5 && rect.left + element.scrollWidth <= window.innerWidth;
-  });
-  expect(fits, "single line, fully on screen at 320px").toBe(true);
-  await context.close();
 });
 
 test("the back button is spaced from the top edge and hidden on the overview", async ({ page }) => {

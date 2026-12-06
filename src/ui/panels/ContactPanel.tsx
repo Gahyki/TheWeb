@@ -1,12 +1,10 @@
 import { useState, type FormEvent } from "react";
 import { publicContactEmail } from "../../data/contact";
+import { fieldClasses, labelClasses, submitClasses } from "../fields";
 import { Eyebrow, Reveal } from "../Reveal";
 
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || "").replace(/\/+$/, "");
 const DEFAULT_ERROR = "The contact form is unavailable right now. Please try again later.";
-
-const FIELD_BASE =
-  "w-full border border-white/15 bg-transparent font-light text-white placeholder-white/30 transition-colors focus:border-white/50 focus:outline-none";
 
 /**
  * Large is the touch variant: 16px text (iOS Safari zooms into anything
@@ -71,18 +69,13 @@ export function ContactForm({ large = false }: { large?: boolean }) {
     }
   }
 
-  const fieldClasses = `${FIELD_BASE} ${large ? "px-4 py-3 text-base" : "px-3 py-2 text-sm"}`;
-  const labelClasses = `flex flex-col uppercase text-white/50 ${
-    large ? "gap-2 text-xs tracking-[0.25em]" : "gap-1 text-[10px] tracking-[0.3em]"
-  }`;
-
   return (
     <form
       className={`flex flex-col ${large ? "gap-4" : "gap-3"}`}
       autoComplete="off"
       onSubmit={submitContactForm}
     >
-      <label className={labelClasses}>
+      <label className={labelClasses(large)}>
         Name
         <input
           name="name"
@@ -90,10 +83,10 @@ export function ContactForm({ large = false }: { large?: boolean }) {
           maxLength={100}
           required
           aria-invalid={invalidField === "name" || undefined}
-          className={fieldClasses}
+          className={fieldClasses(large)}
         />
       </label>
-      <label className={labelClasses}>
+      <label className={labelClasses(large)}>
         Email
         <input
           name="email"
@@ -103,10 +96,10 @@ export function ContactForm({ large = false }: { large?: boolean }) {
           maxLength={254}
           required
           aria-invalid={invalidField === "email" || undefined}
-          className={fieldClasses}
+          className={fieldClasses(large)}
         />
       </label>
-      <label className={labelClasses}>
+      <label className={labelClasses(large)}>
         Message
         <textarea
           name="message"
@@ -116,17 +109,13 @@ export function ContactForm({ large = false }: { large?: boolean }) {
           maxLength={5000}
           required
           aria-invalid={invalidField === "message" || undefined}
-          className={fieldClasses}
+          className={fieldClasses(large)}
         />
       </label>
       <button
         type="submit"
         disabled={status === "sending"}
-        className={`rounded-full border border-white/20 uppercase text-white/80 transition hover:border-white/50 hover:text-white disabled:opacity-40 focus:outline-none focus-visible:ring-1 focus-visible:ring-white/60 ${
-          large
-            ? "h-12 w-full text-xs tracking-[0.3em]"
-            : "self-start px-6 py-2 text-[10px] tracking-[0.3em]"
-        }`}
+        className={submitClasses(large)}
       >
         {status === "sending" ? "Sending…" : "Send message"}
       </button>

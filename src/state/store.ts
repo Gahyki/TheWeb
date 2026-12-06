@@ -20,19 +20,28 @@ type SiteState = {
   highlight: BodyId | null;
   visited: Partial<Record<BodyId, boolean>>;
   isMobile: boolean;
+  shortLandscape: boolean;
   reducedMotion: boolean;
   /** True when WebGL failed: no scene, overlay-only navigation. */
   degraded: boolean;
+  signIn: boolean;
   navigate: (view: View) => void;
   /** View change originated by the scroller crossing a section boundary. */
   setViewFromScroll: (view: BodyId) => void;
   enterDegradedMode: () => void;
   setHighlight: (id: BodyId | null) => void;
+  openSignIn: () => void;
+  closeSignIn: () => void;
   arrived: (id: BodyId | null) => void;
   setMoving: (moving: boolean) => void;
   setUiVisible: (visible: boolean) => void;
-  setFlags: (flags: { isMobile?: boolean; reducedMotion?: boolean }) => void;
+  setFlags: (flags: { isMobile?: boolean; shortLandscape?: boolean; reducedMotion?: boolean }) => void;
 };
+
+/** The sign-in sits at the side, as on desktop, rather than at the bottom. */
+export function signInBeside(state: Pick<SiteState, "isMobile" | "shortLandscape">) {
+  return !state.isMobile || state.shortLandscape;
+}
 
 export const useSiteStore = create<SiteState>((set, get) => ({
   view: "overview",
@@ -44,13 +53,16 @@ export const useSiteStore = create<SiteState>((set, get) => ({
   highlight: null,
   visited: {},
   isMobile: false,
+  shortLandscape: false,
   reducedMotion: false,
   degraded: false,
+  signIn: false,
   navigate: (view) => {
     const state = get();
-    // Re-selecting the current destination is a no-op — prevents re-click
-    // from restarting an in-flight transition with extra rotation.
+    // Re-selecting the current destination only closes the sign-in —
+    // prevents re-click from restarting an in-flight transition with extra rotation.
     if (view === state.view) {
+      state.closeSignIn();
       return;
     }
     if (state.degraded) {
@@ -63,6 +75,7 @@ export const useSiteStore = create<SiteState>((set, get) => ({
         moving: false,
         focused: view === "overview" ? null : view,
         uiVisible: view !== "overview",
+        signIn: false,
       });
       return;
     }
@@ -78,11 +91,12 @@ export const useSiteStore = create<SiteState>((set, get) => ({
       highlight: null,
       moving: true,
       uiVisible: false,
+      signIn: false,
     });
   },
   setViewFromScroll: (view) => {
     const state = get();
-    if (view === state.view) {
+    if (view === state.view || state.signIn) {
       return;
     }
     const visited = { ...state.visited, [view]: true };
@@ -98,6 +112,19 @@ export const useSiteStore = create<SiteState>((set, get) => ({
     });
   },
   setHighlight: (id) => set({ highlight: id }),
+  openSignIn: () => {
+    const state = get();
+    if (state.signIn) {
+      return;
+    }
+    state.navigate("overview");
+    set({ signIn: true });
+  },
+  closeSignIn: () => {
+    if (get().signIn) {
+      set({ signIn: false });
+    }
+  },
   arrived: (id) => {
     const visited = { ...get().visited };
     if (id) {

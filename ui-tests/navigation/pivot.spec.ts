@@ -14,8 +14,8 @@ import {
  * as the sun pivoting into place behind the planet.
  *
  * Runs reduced-motion like the rest of the suite (software-rendered frames
- * plus GSAP lag smoothing stretch full-motion flights ~15× past every
- * timeout). The invariant is motion-independent: any post-arrival
+ * plus GSAP lag smoothing play full-motion flights several times slow).
+ * The invariant is motion-independent: any post-arrival
  * re-centering glide — the pivot's mechanism — drifts the azimuth and
  * fails the assertion regardless of how the flight itself was animated.
  */

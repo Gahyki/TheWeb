@@ -16,11 +16,12 @@ import "./style.css";
 // density.
 const route = routeFromPath(window.location.pathname);
 
-// Rebase GSAP time across main-thread stalls >100ms (shader compiles,
-// mount commits): with smoothing off, a stall teleports every tween ahead
-// by the full gap in one frame — the long-standing "settle, twist" jump.
-// Steady-slow frames (CI software rendering) still progress normally.
-gsap.ticker.lagSmoothing(100, 16);
+// A GSAP frame gap over 100 ms (a stall: shader compiles, mount commits)
+// counts as 50 ms, the per-frame cap the glides and orbit clock use. With
+// smoothing off, a stall teleports every tween ahead by the full gap in one
+// frame — the long-standing "settle, twist" jump. CI's software-rendered
+// frames (~300 ms) play flights about 6× slow as a result.
+gsap.ticker.lagSmoothing(100, 50);
 
 // Canonicalize non-canonical deep links (e.g. trailing slash) so history
 // entries always carry the canonical path.
@@ -29,8 +30,8 @@ if (window.location.pathname !== ROUTE_PATHS[route]) {
 }
 
 useSiteStore.setState({
-  view: route === "signIn" ? "overview" : route,
-  signIn: route === "signIn",
+  view: route === "blackHole" ? "overview" : route,
+  blackHole: route === "blackHole" ? "collapsing" : "off",
   isMobile: window.matchMedia(MOBILE_MEDIA_QUERY).matches,
   shortLandscape: window.matchMedia(SHORT_LANDSCAPE_MEDIA_QUERY).matches,
   reducedMotion: window.matchMedia(REDUCED_MOTION_MEDIA_QUERY).matches,

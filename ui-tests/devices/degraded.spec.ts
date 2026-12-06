@@ -30,6 +30,37 @@ test.describe("degraded mode without WebGL", () => {
     await expect(page).toHaveURL("/system");
   });
 
+  test("the black hole's URL lands on the plain overview, without history or the sign-in", async ({ page }) => {
+    await page.goto("/system");
+    const entries = await page.evaluate(() => history.length);
+    await page.goto("/void");
+    await expect(page.locator("canvas")).toHaveCount(0);
+    await expect(page).toHaveURL("/system");
+    await expect(page).toHaveTitle("Solar System — Jason Kim");
+    expect(await page.evaluate(() => history.length)).toBe(entries + 1);
+    await expect(page.getByRole("button", { name: /to system/ })).toHaveCSS("pointer-events", "none");
+    await page.waitForLoadState("networkidle");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+  });
+
+  test("Back onto the black hole's URL corrects it to the overview", async ({ page }) => {
+    await page.goto("/system");
+    await expect(page.locator("canvas")).toHaveCount(0);
+    await page.evaluate(() => {
+      history.pushState({}, "", "/void");
+      history.pushState({}, "", "/system");
+    });
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve) => {
+          window.addEventListener("popstate", () => resolve(), { once: true });
+          history.back();
+        }),
+    );
+    await expect(page).toHaveURL("/system");
+    await expect(page).toHaveTitle("Solar System — Jason Kim");
+  });
+
   test("Enter activates the focused tab, not the unseen overview highlight", async ({ page }) => {
     await page.goto("/system");
     await expect(page.locator("canvas")).toHaveCount(0);

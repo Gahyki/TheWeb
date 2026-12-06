@@ -24,7 +24,11 @@ function useRouterSync() {
         if (routeFromPath(window.location.pathname) !== route) {
           // Scrolling through sections rewrites the URL without flooding
           // history; clicks and keys still create real entries.
-          if (state.viewSource === "scroll" || traversing) {
+          if (
+            state.viewSource === "scroll" ||
+            traversing ||
+            (state.degraded && !previous.degraded)
+          ) {
             window.history.replaceState({}, "", ROUTE_PATHS[route]);
           } else {
             window.history.pushState({}, "", ROUTE_PATHS[route]);
@@ -37,12 +41,16 @@ function useRouterSync() {
       const route = routeFromPath(window.location.pathname);
       const state = useSiteStore.getState();
       traversing = true;
-      if (route === "signIn") {
-        state.openSignIn();
+      if (route === "blackHole") {
+        state.openBlackHole("history");
       } else {
         state.navigate(route);
       }
       traversing = false;
+      const shown = routeOf(useSiteStore.getState());
+      if (routeFromPath(window.location.pathname) !== shown) {
+        window.history.replaceState({}, "", ROUTE_PATHS[shown]);
+      }
     };
     window.addEventListener("popstate", onPopState);
     document.title = ROUTE_TITLES[routeOf(useSiteStore.getState())];
@@ -81,10 +89,10 @@ function useKeyboardNavigation() {
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       const state = useSiteStore.getState();
-      if (state.signIn) {
+      if (state.blackHole !== "off") {
         if (event.key === "Escape" && !event.isComposing) {
           event.preventDefault();
-          state.closeSignIn();
+          state.closeBlackHole();
         }
         return;
       }

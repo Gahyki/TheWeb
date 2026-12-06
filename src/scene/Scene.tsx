@@ -3,7 +3,7 @@ import gsap from "gsap";
 import { useEffect, useRef } from "react";
 import { MOBILE_MEDIA_QUERY } from "../mediaQueries";
 import { useSiteStore } from "../state/store";
-import { medianPeriod, shouldRender, vsyncsPerRender } from "./framePacing";
+import { medianPeriod, pacingActive, shouldRender, vsyncsPerRender } from "./framePacing";
 import { perfState } from "./perfBridge";
 import { dprLevels, maxDprFor } from "./renderScale";
 import { DETERMINISTIC } from "./registry";
@@ -42,11 +42,11 @@ function FrameCap({ activeFps, idleFps }: { activeFps: number; idleFps: number }
         }
         period = medianPeriod(samples, period);
       }
-      const active =
-        useSiteStore.getState().moving || (scrollPose.p > 0.001 && scrollPose.p < 0.999);
+      const active = pacingActive(useSiteStore.getState(), scrollPose.p);
       const vsyncs = vsyncsPerRender(period, active ? activeFps : idleFps, active);
       perfState.interval = vsyncs * period;
       perfState.period = period;
+      perfState.active = active;
       if (shouldRender(time - lastRender, vsyncs, period)) {
         lastRender = time;
         // Sample animation state at the render's own timestamp. Manual
@@ -153,16 +153,20 @@ function PerfProbe() {
           calls: number;
           geometries: number;
           textures: number;
+          programs: number;
           interval: number;
           period: number;
+          active: boolean;
         };
       }
     ).__perf = {
       calls: gl.info.render.calls,
       geometries: gl.info.memory.geometries,
       textures: gl.info.memory.textures,
+      programs: gl.info.programs?.length ?? 0,
       interval: perfState.interval,
       period: perfState.period,
+      active: perfState.active,
     };
   });
   return null;
@@ -176,6 +180,7 @@ export function Scene() {
       camera={{ fov: 50, near: 0.1, far: 500, position: [0, 28, 20] }}
       gl={{ antialias: true }}
       frameloop="never"
+      style={{ touchAction: "manipulation" }}
       onCreated={({ gl }) => {
         gl.setClearColor("#000000");
       }}

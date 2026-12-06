@@ -1,13 +1,17 @@
 import { expect, type Locator, type Page } from "@playwright/test";
 import { test } from "../fixtures";
 import {
+  clickSun,
   expectNormalLetterSpacing,
   expectSeen,
   expectTouchSized,
   grayText,
   type Pose,
+  readSun,
   tabBarTop,
+  tapSun,
   waitForArrival,
+  waitForSunPhase,
 } from "../helpers";
 
 const UNAVAILABLE = "Sign-in is unavailable.";
@@ -19,9 +23,12 @@ const PASSWORD = "correct horse 42";
 const SIGN_IN_TITLE = "Sign in — Jason Kim";
 const SYSTEM_TITLE = "Solar System — Jason Kim";
 
-async function openSignIn(page: Page) {
-  await page.goto("/void");
+/** Opens the sign-in as a visitor does: a click on the overview's sun, or a tap with `tap`. */
+async function openSignIn(page: Page, { tap = false } = {}) {
+  await page.goto("/system");
   await waitForArrival(page, "overview");
+  await (tap ? tapSun(page) : clickSun(page));
+  await waitForSunPhase(page, "formed");
   const dialog = page.getByRole("dialog", { name: "Sign in" });
   await expect(dialog.getByLabel("Email")).toBeFocused();
   await expect(page).toHaveURL("/void");
@@ -35,7 +42,10 @@ async function fillCredentials(dialog: Locator, email = EMAIL) {
   await dialog.getByLabel("Password").fill(PASSWORD);
 }
 
-/** Full width and across the bottom. A classic scrollbar (headed runs) belongs to the scroller, not the form. */
+/**
+ * Full width and across the bottom, under the centered black hole. A classic
+ * scrollbar (headed runs) belongs to the scroller, not the form.
+ */
 async function expectStacked(page: Page, dialog: Locator) {
   const { width, height } = page.viewportSize() ?? { width: 0, height: 0 };
   await expect
@@ -50,6 +60,10 @@ async function expectStacked(page: Page, dialog: Locator) {
     )
     .toEqual([0, width]);
   expect(await bottomOf(dialog), "at the bottom").toBeGreaterThanOrEqual(height - 1);
+  await expect
+    .poll(async () => Math.abs((await readSun(page)).x - width / 2), { message: "centered", timeout: 15_000 })
+    .toBeLessThan(2);
+  expect((await readSun(page)).y, "above the form").toBeLessThan(height * 0.4);
 }
 
 async function bottomOf(locator: Locator) {
@@ -129,6 +143,9 @@ test("on desktop it sits in the right-hand half", async ({ page }) => {
   const box = await dialog.boundingBox();
   expect(box?.x ?? Number.NaN, "right of the middle").toBeGreaterThanOrEqual(width / 2);
   expect((box?.x ?? Number.NaN) + (box?.width ?? 0), "inside the right edge").toBeLessThanOrEqual(width);
+  const hole = await readSun(page);
+  const email = await dialog.getByLabel("Email").boundingBox();
+  expect(email?.x ?? 0, "right of the disk").toBeGreaterThan(hole.x + hole.r * (3.2 / 2.3));
 });
 
 test("Sign in says sign-in is unavailable, sends nothing, keeps what was typed, and leaves focus where it was", async ({
@@ -178,12 +195,15 @@ test("while it is open, an IME Escape and the site's arrow and Enter keys do not
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
   await page.keyboard.press("ArrowRight");
   await page.keyboard.press("Enter");
+  await page.waitForTimeout(500);
   await expect(page).toHaveURL("/void");
   await expect(dialog.getByLabel("Email")).toBeVisible();
+  expect((await readSun(page)).phase, "the hole stays formed").toBe("formed");
 
   await page.keyboard.press("Escape");
   await expect(page).toHaveURL("/system");
   await expect(dialog).toHaveCount(0);
+  await waitForSunPhase(page, "idle");
 });
 
 test("Back reopens it and Forward closes it again, and the title follows", async ({ page }) => {
@@ -192,8 +212,10 @@ test("Back reopens it and Forward closes it again, and the title follows", async
   await expect(page).toHaveURL("/system");
   await expect(dialog).toHaveCount(0);
   await expect(page).toHaveTitle(SYSTEM_TITLE);
+  await waitForSunPhase(page, "idle");
 
   await page.goBack();
+  await waitForSunPhase(page, "formed");
   await expect(dialog.getByLabel("Email")).toBeFocused();
   await expect(page).toHaveURL("/void");
   await expect(page).toHaveTitle(SIGN_IN_TITLE);
@@ -215,6 +237,7 @@ test("Back onto /void from a section goes to the overview and reopens it, and Fo
 
   await page.goBack();
   await expect(page).toHaveURL("/void");
+  await waitForSunPhase(page, "formed");
   await expect(dialog.getByLabel("Email")).toBeFocused();
   await waitForArrival(page, "overview");
 
@@ -227,28 +250,36 @@ test("Escape inside a field closes it and gives focus back to the tab that had i
   const dialog = await openSignIn(page);
   await page.keyboard.press("Escape");
   await expect(page).toHaveURL("/system");
+  await waitForSunPhase(page, "idle");
   const tab = page.getByRole("navigation", { name: "Sections" }).getByText("Experience", { exact: true });
   await tab.focus();
   await page.goBack();
+  await waitForSunPhase(page, "formed");
   await expect(dialog.getByLabel("Email")).toBeFocused();
   await dialog.getByLabel("Email").fill(EMAIL);
   await page.keyboard.press("Escape");
 
   await expect(page).toHaveURL("/system");
   await expect(dialog).toHaveCount(0);
+  await waitForSunPhase(page, "idle");
   await expect(tab).toBeFocused();
 });
 
 test("after a /void load, closing it from a field hands focus to the wordmark, not the page", async ({ page }) => {
-  const dialog = await openSignIn(page);
+  await page.goto("/void");
+  await waitForSunPhase(page, "formed");
+  const dialog = page.getByRole("dialog", { name: "Sign in" });
+  await expect(dialog.getByLabel("Email")).toBeFocused();
   const wordmark = page.getByRole("button", { name: "gahyki" });
   await dialog.getByLabel("Password").focus();
   await page.keyboard.press("Escape");
   await expect(page).toHaveURL("/system");
   await expect(wordmark).toBeFocused();
 
+  await waitForSunPhase(page, "idle");
   await wordmark.blur();
   await page.goBack();
+  await waitForSunPhase(page, "formed");
   await expect(dialog.getByLabel("Email")).toBeFocused();
   await page.goForward();
   await expect(page).toHaveURL("/system");
@@ -259,9 +290,11 @@ test("after a /void load, closing it from a field hands focus to the wordmark, n
 test("a tab closes it and keeps focus on that tab, not the one that opened it", async ({ page }) => {
   const dialog = await openSignIn(page);
   await page.keyboard.press("Escape");
+  await waitForSunPhase(page, "idle");
   const nav = page.getByRole("navigation", { name: "Sections" });
   await nav.getByText("Experience", { exact: true }).focus();
   await page.goBack();
+  await waitForSunPhase(page, "formed");
   await expect(dialog.getByLabel("Email")).toBeFocused();
   const github = nav.getByText("GitHub", { exact: true });
   await github.click();
@@ -281,6 +314,14 @@ for (const close of ["Escape", "the pill"]) {
     await page.emulateMedia({ reducedMotion: "no-preference" });
     await page.goBack();
     await expect(dialog.getByLabel("Email")).toBeFocused();
+    await page.evaluate(() => {
+      const record = () => {
+        const hooks = window as unknown as { __pose?: Pose; __movingAtClose?: boolean };
+        hooks.__movingAtClose = hooks.__pose?.moving;
+      };
+      window.addEventListener("keydown", record, { capture: true, once: true });
+      window.addEventListener("click", record, { capture: true, once: true });
+    });
     if (close === "Escape") {
       await page.keyboard.press("Escape");
     } else {
@@ -288,7 +329,7 @@ for (const close of ["Escape", "the pill"]) {
     }
     await expect(page).toHaveURL("/system");
     await expect(page.getByRole("button", { name: "gahyki" })).toBeFocused();
-    const moving = await page.evaluate(() => (window as unknown as { __pose?: Pose }).__pose?.moving);
+    const moving = await page.evaluate(() => (window as unknown as { __movingAtClose?: boolean }).__movingAtClose);
     expect(moving, "closed before the flight landed").toBe(true);
   });
 }
@@ -303,6 +344,7 @@ test("the pill shows while it is open and closes it from the keyboard, handing f
   await expect(pill).toHaveCSS("pointer-events", "auto");
   await pill.focus();
   await page.keyboard.press("Enter");
+  await waitForSunPhase(page, "idle");
   await expect(page).toHaveURL("/system");
   await expect(dialog).toHaveCount(0);
   await expect(page.getByRole("button", { name: "gahyki" })).toBeFocused();
@@ -384,10 +426,10 @@ test("fields, buttons, the pill, the wordmark it hands focus to, and a tab keep 
 test.describe("phone", () => {
   test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
 
-  test("the sign-in sits across the bottom with 16px fields and 44px+ targets, error line included", async ({
+  test("the sign-in sits across the bottom, under the black hole, with 16px fields and 44px+ targets, error line included", async ({
     page,
   }) => {
-    const dialog = await openSignIn(page);
+    const dialog = await openSignIn(page, { tap: true });
     await expectStacked(page, dialog);
     const bar = await tabBarTop(page);
     const expectPhoneSized = async () => {
@@ -405,11 +447,11 @@ test.describe("phone", () => {
   });
 
   test("typed text in the fields has normal letter-spacing, not the label's tracking", async ({ page }) => {
-    await expectNormalLetterSpacing(await openSignIn(page));
+    await expectNormalLetterSpacing(await openSignIn(page, { tap: true }));
   });
 
   test("the back button shows, and a tap on it closes the sign-in", async ({ page }) => {
-    const dialog = await openSignIn(page);
+    const dialog = await openSignIn(page, { tap: true });
     const back = page.getByRole("button", { name: "Back to the solar system" });
     await expectSeen(back);
     await back.tap({ timeout: 5_000 });
@@ -421,14 +463,14 @@ test.describe("phone", () => {
     page,
   }) => {
     await page.emulateMedia({ forcedColors: "active" });
-    await openSignIn(page);
+    await openSignIn(page, { tap: true });
     await expectChromeOutlines(page, page.getByRole("button", { name: "Back to the solar system" }));
     expect(await outlinesOffScreen(page.getByRole("navigation", { name: "Sections" }).getByRole("button"))).toEqual([]);
   });
 
   /** Opens the sign-in, leaves it for a section, and opens that section's "more" sheet. */
   async function openSignInThenSheet(page: Page) {
-    const dialog = await openSignIn(page);
+    const dialog = await openSignIn(page, { tap: true });
     await page.getByRole("navigation", { name: "Sections" }).getByRole("button", { name: "Experience", exact: true }).click();
     await waitForArrival(page, "saturn");
     await page.locator('[data-section="saturn"]').getByRole("button", { name: /^all \d+ entries/i }).click();
@@ -440,6 +482,7 @@ test.describe("phone", () => {
     const dialog = await openSignInThenSheet(page);
     await page.goBack();
     await expect(page).toHaveURL("/void");
+    await waitForSunPhase(page, "formed");
     await expect(dialog.getByLabel("Email")).toBeFocused();
   });
 
@@ -463,8 +506,9 @@ test.describe("phone", () => {
 test.describe("phone on its side", () => {
   test.use({ viewport: { width: 844, height: 390 }, isMobile: true, hasTouch: true });
 
-  test("the sign-in fits at the side, error line included", async ({ page }) => {
-    const dialog = await openSignIn(page);
+  test("the sign-in fits beside the black hole, error line included", async ({ page }) => {
+    const dialog = await openSignIn(page, { tap: true });
+    const hole = await readSun(page);
     await fillCredentials(dialog);
     await dialog.getByRole("button", { name: "Sign in" }).tap();
     await expect(dialog.getByRole("alert")).toHaveText(UNAVAILABLE);
@@ -480,6 +524,7 @@ test.describe("phone on its side", () => {
       expect(part.top, "below the top edge").toBeGreaterThanOrEqual(0);
       expect(part.bottom, "above the tab bar").toBeLessThanOrEqual(bar);
       expect(part.right, "left of the back button").toBeLessThanOrEqual(back?.x ?? 0);
+      expect(part.left, "right of the disk").toBeGreaterThan(hole.x + hole.r * (3.2 / 2.3));
     }
   });
 
@@ -487,7 +532,7 @@ test.describe("phone on its side", () => {
     page,
   }) => {
     await page.setViewportSize({ width: 667, height: 320 });
-    const dialog = await openSignIn(page);
+    const dialog = await openSignIn(page, { tap: true });
     expect(await headingTop(dialog), "the top is on screen").toBeGreaterThanOrEqual(0);
 
     const bar = await tabBarTop(page);
@@ -515,14 +560,19 @@ test.describe("phone on its side", () => {
     await expect.poll(() => headingTop(dialog), "scrolled back to the top").toBeGreaterThanOrEqual(0);
   });
 
-  test("at 568x320, the smallest phone on its side, the sign-in still sits in the right-hand column; narrower, it stacks", async ({
+  test("at 568x320, the smallest phone on its side, the sign-in still sits in the right-hand column, beside the black hole; narrower, it stacks", async ({
     page,
   }) => {
     await page.setViewportSize({ width: 568, height: 320 });
-    const dialog = await openSignIn(page);
+    const dialog = await openSignIn(page, { tap: true });
+    const hole = await readSun(page);
+    expect(hole.x, "left of center").toBeLessThan(568 * 0.4);
+    expect(Math.abs(hole.y - 160), "mid-height").toBeLessThan(2);
     const box = await dialog.boundingBox();
     expect(box?.width ?? Number.NaN, "a column, not the full width").toBeLessThan(568 * 0.5);
     expect(box?.x ?? Number.NaN, "on the right").toBeGreaterThanOrEqual(568 * 0.5);
+    const email = await dialog.getByLabel("Email").boundingBox();
+    expect(email?.x ?? 0, "right of the disk").toBeGreaterThan(hole.x + hole.r * (3.2 / 2.3));
     expect(await overflowing(dialog)).toEqual([]);
 
     await page.setViewportSize({ width: 455, height: 256 });
@@ -530,12 +580,12 @@ test.describe("phone on its side", () => {
   });
 
   test("typed text in the fields has normal letter-spacing, not the label's tracking", async ({ page }) => {
-    await expectNormalLetterSpacing(await openSignIn(page));
+    await expectNormalLetterSpacing(await openSignIn(page, { tap: true }));
   });
 
   // The typed-fit checks below depend on the test browser's font; this one doesn't.
   test("the column pads 16px on the left and its fields 12px a side", async ({ page }) => {
-    const dialog = await openSignIn(page);
+    const dialog = await openSignIn(page, { tap: true });
     await expect(dialog).toHaveCSS("padding-left", "16px");
     const fields = await dialog.locator("input").all();
     expect(fields.length).toBe(2);
@@ -551,11 +601,17 @@ test.describe("phone on its side", () => {
     { width: 740, height: 360 },
     { width: 812, height: 375 },
   ]) {
-    test(`at ${viewport.width}x${viewport.height} a 19-character email and the password fit their fields once typed`, async ({
+    test(`at ${viewport.width}x${viewport.height} the form stays right of the black hole's disk, and a 19-character email and the password fit their fields once typed`, async ({
       page,
     }) => {
       await page.setViewportSize(viewport);
-      const dialog = await openSignIn(page);
+      const dialog = await openSignIn(page, { tap: true });
+      const hole = await readSun(page);
+      const lefts = await dialog
+        .locator("h2, label, input, button")
+        .evaluateAll((elements) => elements.map((element) => element.getBoundingClientRect().left));
+      expect(lefts.length).toBe(6);
+      expect(Math.min(...lefts), "right of the disk").toBeGreaterThan(hole.x + hole.r * (3.2 / 2.3));
       await fillCredentials(dialog, LONGER_EMAIL);
       expect(await overflowing(dialog)).toEqual([]);
     });
@@ -569,7 +625,7 @@ test.describe("phone on its side", () => {
     page,
   }) => {
     await page.setViewportSize({ width: 568, height: 320 });
-    const dialog = await openSignIn(page);
+    const dialog = await openSignIn(page, { tap: true });
     await fillCredentials(dialog, LONGER_EMAIL);
     expect(await overflowing(dialog)).toEqual(["email"]);
   });
@@ -583,7 +639,7 @@ test.describe("a short, narrow window, like a desktop zoomed to 300-400%", () =>
     test.describe(`${viewport.width}x${viewport.height}`, () => {
       test.use({ viewport });
 
-      test("stacks the sign-in, fits every field, keeps focus and the error line above the tab bar, and a wheel scrolls back up", async ({
+      test("stacks the sign-in under the black hole, fits every field, keeps focus and the error line above the tab bar, and a wheel scrolls back up", async ({
         page,
       }) => {
         const dialog = await openSignIn(page);

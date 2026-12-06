@@ -7,7 +7,7 @@
     "dev:web": "vite",
     "dev:api": "tsx watch server/index.ts",
     "lint": "biome lint .",
-    "typecheck": "tsc --noEmit && tsc -p tsconfig.server.json && tsc -p tsconfig.api.json && tsc -p tsconfig.tests.json",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.server.json && tsc -p tsconfig.api.json && tsc -p tsconfig.tests.json && tsc -p tsconfig.ui-tests.json",
     "test": "tsx --test tests/*.test.ts",
     "test:ui": "playwright test",
     "build:server": "tsc -p tsconfig.server.json --noEmit false --outDir build/server",

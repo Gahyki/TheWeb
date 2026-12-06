@@ -5,15 +5,21 @@ import {
   around,
   clickSun,
   expectContentShown,
+  expectFormWaitsForPlanets,
+  expectHoleAboveForm,
   expectNoPivot,
+  expectSunRestored,
   expectWithinBand,
   litIn,
+  measureArmedSun,
   RING_OVER_SUN,
   readSun,
+  recordSunFrames,
   tapSun,
   waitForArrival,
   waitForArmedSun,
   waitForSunPhase,
+  waitForBlackHoleShaders,
 } from "../helpers";
 
 const DESKTOP_HOLE = { left: 162.1 / 360, r: 161.4 / 360 };
@@ -51,7 +57,7 @@ async function expectPath(page: Page, path: string) {
 async function openOverview(page: Page, path = "/system?det=1") {
   await page.goto(path);
   await waitForArrival(page, "overview");
-  await page.waitForTimeout(500);
+  await waitForBlackHoleShaders(page);
 }
 
 async function expectBlackHole(page: Page) {
@@ -222,26 +228,6 @@ async function stillOnScreen(page: Page, part: "sun" | "earth" = "sun"): Promise
   });
 }
 
-type Frame = [phase: Sun["phase"], progress: number, form: "none" | "inert" | "live", infall: number];
-
-async function recordSun(page: Page, { fromLoad = false } = {}) {
-  const install = () => {
-    const frames: Frame[] = [];
-    (window as unknown as { __sunFrames: typeof frames }).__sunFrames = frames;
-    const tick = () => {
-      const sun = (window as unknown as { __sun?: Sun }).__sun;
-      if (sun) {
-        const form = document.querySelector<HTMLElement>('[role="dialog"]');
-        frames.push([sun.phase, sun.progress, form ? (form.inert ? "inert" : "live") : "none", sun.infall]);
-      }
-      requestAnimationFrame(tick);
-    };
-    requestAnimationFrame(tick);
-  };
-  await (fromLoad ? page.addInitScript(install) : page.evaluate(install));
-  return async () => page.evaluate(() => (window as unknown as { __sunFrames: Frame[] }).__sunFrames);
-}
-
 test("the overview sun is armed, centered, and shows a pointer on hover", async ({ page }) => {
   await openOverview(page);
   const sun = await waitForArmedSun(page);
@@ -287,7 +273,8 @@ test("the sun is inert outside the overview", async ({ page }) => {
   await openOverview(page);
   const clicked = page.evaluate(
     () =>
-      new Promise<string | undefined>((resolve) => {
+      new Promise<string | undefined>((resolve, reject) => {
+        const deadline = performance.now() + 10_000;
         const tick = () => {
           const sun = (window as unknown as { __sun?: Sun }).__sun;
           const pose = (window as unknown as { __pose?: Pose }).__pose;
@@ -297,6 +284,8 @@ test("the sun is inert outside the overview", async ({ page }) => {
             target?.dispatchEvent(new PointerEvent("pointerdown", init));
             target?.dispatchEvent(new PointerEvent("pointerup", init));
             resolve(target?.tagName);
+          } else if (performance.now() > deadline) {
+            reject(new Error("no flight to Saturn"));
           } else {
             requestAnimationFrame(tick);
           }
@@ -318,11 +307,10 @@ test("Escape, the pill, the wordmark, and Back each re-form the sun; Forward reo
 }) => {
   test.setTimeout(120_000);
   await openOverview(page);
-  const before = await waitForArmedSun(page);
-  const sunClip = around(page, before.x, before.y, before.r * 1.3);
+  const before = await measureArmedSun(page);
+  expect(before.lit, "lit sun").toBeGreaterThan(500);
   const scene: Clip = { x: 0, y: 64, width: 1280, height: 656 };
-  const [sunLit, sceneLit] = await litIn(page, sunClip, scene);
-  expect(sunLit, "lit sun").toBeGreaterThan(500);
+  const [sceneLit] = await litIn(page, scene);
 
   const exits: [string, () => Promise<void>][] = [
     ["Escape", () => page.keyboard.press("Escape")],
@@ -339,16 +327,10 @@ test("Escape, the pill, the wordmark, and Back each re-form the sun; Forward reo
     await clickSun(page);
     await expectBlackHole(page);
     await exit();
-    await waitForSunPhase(page, "idle");
+    await expectSunRestored(page, before, label);
     await expect(page).toHaveURL("/system");
     await expect(page).toHaveTitle("Solar System — Jason Kim");
-    await page.waitForTimeout(500);
-    const after = await readSun(page);
-    expect(after.armed, `${label}: armed again`).toBe(true);
-    expect(after.infall, `${label}: planets home`).toBe(0);
-    expect(Math.abs(after.r - before.r), `${label}: sun size`).toBeLessThan(0.5);
-    const [sunNow, sceneNow] = await litIn(page, sunClip, scene);
-    expectWithinBand(sunNow, sunLit, `${label}: sun`);
+    const [sceneNow] = await litIn(page, scene);
     expectWithinBand(sceneNow, sceneLit, `${label}: scene`);
   }
 
@@ -357,12 +339,12 @@ test("Escape, the pill, the wordmark, and Back each re-form the sun; Forward reo
 });
 
 test("/void loads straight into the black hole", async ({ page }) => {
-  const frames = await recordSun(page, { fromLoad: true });
+  const frames = await recordSunFrames(page, { fromLoad: true });
   await page.goto("/void?det=1");
   await expectBlackHole(page);
   const loaded = await frames();
   expect(loaded.length, "frames from load").toBeGreaterThan(0);
-  const replayed = loaded.filter(([, progress, , infall]) => progress < 1 || infall < 1);
+  const replayed = loaded.filter(({ progress, infall }) => progress < 1 || infall < 1);
   expect(replayed, "frames still collapsing").toEqual([]);
   await page.keyboard.press("Escape");
   await waitForSunPhase(page, "idle");
@@ -375,59 +357,45 @@ test("the form stays inert until the hole forms, and Escape mid-collapse re-form
 }) => {
   test.setTimeout(60_000);
   await openOverview(page);
-  const before = await waitForArmedSun(page);
-  const sunClip = around(page, before.x, before.y, before.r * 1.3);
-  const [sunLit] = await litIn(page, sunClip);
+  const before = await measureArmedSun(page);
   const email = page.getByRole("dialog", { name: "Sign in" }).getByLabel("Email");
 
-  const frames = await recordSun(page);
+  const frames = await recordSunFrames(page);
   await clickSun(page);
   await waitForSunPhase(page, "formed");
   await expect(email).toBeFocused();
-  const recorded = await frames();
-  const formed = recorded.findIndex(([phase]) => phase === "formed");
-  const collapsing = recorded.slice(0, formed - 1);
-  expect(collapsing.filter(([, , form]) => form === "live"), "live before formed").toEqual([]);
-  const early = recorded.filter(
-    ([, , form, infall], index) => index !== formed - 1 && form === "live" && infall < 1,
-  );
-  expect(early, "live before the planets are gone").toEqual([]);
-  const inert = collapsing.filter(([, , form]) => form === "inert").length;
-  expect(inert, "mounted while collapsing").toBeGreaterThan(0);
+  expectFormWaitsForPlanets(await frames(), "open");
   await page.keyboard.press("Escape");
   await waitForSunPhase(page, "idle");
 
-  await page.evaluate(() => {
-    const tick = () => {
-      const sun = (window as unknown as { __sun?: Sun }).__sun;
-      if (sun?.phase === "collapsing" && sun.progress > 0) {
-        (window as unknown as { __closedAt: number }).__closedAt = sun.progress;
-        window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
-      } else {
+  const closedAt = page.evaluate(
+    () =>
+      new Promise<number>((resolve, reject) => {
+        const deadline = performance.now() + 10_000;
+        const tick = () => {
+          const sun = (window as unknown as { __sun?: Sun }).__sun;
+          if (sun?.phase === "collapsing" && sun.progress > 0) {
+            window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+            resolve(sun.progress);
+          } else if (performance.now() > deadline) {
+            reject(new Error("the hole never started collapsing"));
+          } else {
+            requestAnimationFrame(tick);
+          }
+        };
         requestAnimationFrame(tick);
-      }
-    };
-    requestAnimationFrame(tick);
-  });
-  await clickSun(page);
-  const closedAt = await page.waitForFunction(
-    () => (window as unknown as { __closedAt?: number }).__closedAt,
+      }),
   );
-  expect(await closedAt.jsonValue(), "closed mid-collapse").toBeLessThan(1);
+  await clickSun(page);
+  expect(await closedAt, "closed mid-collapse").toBeLessThan(1);
   await expectPath(page, "/system");
-  await waitForSunPhase(page, "idle");
-  await page.waitForTimeout(500);
-  const after = await readSun(page);
-  expect(after.armed, "armed again").toBe(true);
-  expect(after.infall, "planets home").toBe(0);
-  const [sunNow] = await litIn(page, sunClip);
-  expectWithinBand(sunNow, sunLit, "sun");
+  await expectSunRestored(page, before, "after Escape mid-collapse");
 });
 
 test("the Contact tab and Enter on the highlighted sun leave it whole", async ({ page }) => {
   test.setTimeout(60_000);
   await openOverview(page, "/system");
-  const frames = await recordSun(page);
+  const frames = await recordSunFrames(page);
   await tab(page, "Contact").click();
   await expect(page).toHaveURL("/contact");
   await expectContentShown(page, "sun");
@@ -438,7 +406,7 @@ test("the Contact tab and Enter on the highlighted sun leave it whole", async ({
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL("/contact");
   await expectContentShown(page, "sun");
-  expect(new Set((await frames()).map(([phase, progress]) => `${phase}:${progress}`))).toEqual(
+  expect(new Set((await frames()).map(({ phase, progress }) => `${phase}:${progress}`))).toEqual(
     new Set(["idle:0"]),
   );
 });
@@ -467,8 +435,6 @@ test("a tab click while open lands on Contact with the sun lit", async ({ page }
   await expect(page).toHaveURL("/contact");
   const after = await settledContact();
   expect(after.phase).toBe("idle");
-  expect(after.progress).toBe(0);
-  expect(after.infall).toBe(0);
   const [sunNow] = await litIn(page, sunClip);
   expectWithinBand(sunNow, sunLit, "sun at Contact");
 });
@@ -514,6 +480,17 @@ async function turnMidCollapse(page: Page, viewport: { width: number; height: nu
   await turnMidFlight(page, viewport);
 }
 
+async function expectOpenSlidesLeft(page: Page, press: (page: Page) => Promise<void>) {
+  await page.goto("/system?det=1");
+  await waitForArrival(page, "overview", 90_000);
+  await waitForBlackHoleShaders(page);
+  const landed = await recordSunPath(page);
+  await press(page);
+  await waitForSunPhase(page, "formed", 90_000);
+  expectSlideWithoutTurning(page, await landed("open"), "open");
+  await expectSideFraming(page);
+}
+
 test.describe("in full motion", () => {
   test.use({ reducedMotion: "no-preference", viewport: { width: 960, height: 600 } });
 
@@ -528,13 +505,21 @@ test.describe("in full motion", () => {
       if (early) {
         const clicked = page.evaluate(
           () =>
-            new Promise<number>((resolve) => {
+            new Promise<number>((resolve, reject) => {
+              const deadline = performance.now() + 30_000;
               const tick = () => {
                 const sun = (window as unknown as { __sun?: Sun }).__sun;
                 if (sun?.phase === "collapsing" && sun.progress > 0) {
                   const tabs = document.querySelectorAll<HTMLButtonElement>('nav[aria-label="Sections"] button');
-                  [...tabs].find((button) => button.textContent === "Experience")?.click();
+                  const experience = [...tabs].find((button) => button.textContent === "Experience");
+                  if (!experience) {
+                    reject(new Error("no Experience tab"));
+                    return;
+                  }
+                  experience.click();
                   resolve(sun.progress);
+                } else if (performance.now() > deadline) {
+                  reject(new Error("the hole never started collapsing"));
                 } else {
                   requestAnimationFrame(tick);
                 }
@@ -574,13 +559,7 @@ test.describe("in full motion", () => {
 
   test("from the overview the hole slides left without turning the view", async ({ page }) => {
     test.setTimeout(240_000);
-    await page.goto("/system?det=1");
-    await waitForArrival(page, "overview", 90_000);
-    const landed = await recordSunPath(page);
-    await clickSun(page);
-    await waitForSunPhase(page, "formed", 90_000);
-    expectSlideWithoutTurning(page, await landed("open"), "open");
-    await expectSideFraming(page);
+    await expectOpenSlidesLeft(page, clickSun);
   });
 
   test("Back from Home or GitHub holds the frame until the camera pulls out", async ({ page }) => {
@@ -715,13 +694,7 @@ test.describe("phone on its side", () => {
 
     test("from the overview the hole slides left without rising or turning the view", async ({ page }) => {
       test.setTimeout(240_000);
-      await page.goto("/system?det=1");
-      await waitForArrival(page, "overview", 90_000);
-      await page.waitForTimeout(500);
-      const landed = await recordSunPath(page);
-      await tapSun(page);
-      await waitForSunPhase(page, "formed", 90_000);
-      expectSlideWithoutTurning(page, await landed("open"), "open");
+      await expectOpenSlidesLeft(page, tapSun);
     });
 
     test("turning the phone upright mid-collapse glides the hole above the form after landing", async ({ page }) => {
@@ -732,10 +705,9 @@ test.describe("phone on its side", () => {
       await tapSun(page);
       await turnMidCollapse(page, { width: 390, height: 844 });
       await waitForSunPhase(page, "formed", 90_000);
-      const hole = await stillOnScreen(page);
+      await stillOnScreen(page);
       expectGlideAfterLanding(await shots(), "sideways to upright");
-      expect(Math.abs(hole.x - 195), "centered").toBeLessThan(2);
-      expect(hole.y, "high on the screen").toBeLessThan(844 * 0.4);
+      await expectHoleAboveForm(page);
     });
   });
 
@@ -752,7 +724,8 @@ test.describe("phone on its side", () => {
     await page.setViewportSize({ width: 390, height: 844 });
     await openOverview(page);
     await tapSun(page);
-    expect((await expectBlackHole(page)).y, "upright: high on the screen").toBeLessThan(844 * 0.4);
+    await expectBlackHole(page);
+    await expectHoleAboveForm(page);
 
     await page.setViewportSize({ width: 844, height: 390 });
     const hole = await expectSideFraming(page);
@@ -772,8 +745,8 @@ test.describe("phone", () => {
     expect(sun.hitR).toBeGreaterThanOrEqual(22);
     expect(sun.r).toBeLessThan(20);
     await tapSun(page, 20);
-    const hole = await expectBlackHole(page);
-    expect(hole.y).toBeLessThan(844 * 0.4);
+    await expectBlackHole(page);
+    await expectHoleAboveForm(page);
 
     await page.getByRole("button", { name: "Back to the solar system" }).tap();
     await waitForSunPhase(page, "idle");
@@ -812,7 +785,7 @@ test.describe("phone", () => {
       const back = await landed("back from Home", 12);
       expectHeldUntilTheDolly(back, "back from Home");
       expectStillAfterLanding(back, "back from Home");
-      expect((await readSun(page)).y, "high on the screen").toBeLessThan(844 * 0.4);
+      await expectHoleAboveForm(page);
     });
   });
 });

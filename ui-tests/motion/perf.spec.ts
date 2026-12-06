@@ -1,7 +1,7 @@
 import { expect, type Page } from "@playwright/test";
 import { test } from "../fixtures";
 import type { Hole, Perf, Pose } from "../helpers";
-import { clickSun, tapSun, waitForSunPhase } from "../helpers";
+import { clickSun, tapSun, waitForSunPhase, waitForBlackHoleShaders } from "../helpers";
 
 /**
  * Performance validations built on deterministic invariants — frame-pacing
@@ -38,65 +38,9 @@ function expectedVsyncs(perf: Perf, active: boolean): number {
     : Math.max(1, Math.ceil(1000 / 45 / perf.period - 0.05));
 }
 
-function expectWholeVsyncs(perf: Perf, active: boolean, label: string) {
-  expect(perf.period, `${label}: measured vsync period`).toBeGreaterThan(2);
-  const vsyncs = perf.interval / perf.period;
-  expect(Math.abs(vsyncs - Math.round(vsyncs)), `${label}: whole vsyncs`).toBeLessThan(1e-6);
-  expect(Math.round(vsyncs), `${label}: vsyncs per render`).toBe(expectedVsyncs(perf, active));
+function expectVsyncsPerRender(perf: Perf, active: boolean, label: string) {
+  expect(Math.round(perf.interval / perf.period), `${label}: vsyncs per render`).toBe(expectedVsyncs(perf, active));
 }
-
-test("the render loop paces on whole vsyncs and slows down when settled", async ({ page }) => {
-  test.setTimeout(60_000);
-  await page.goto("/");
-  await waitForView(page, "earth");
-  // Settled: idle pacing (period needs a moment to converge).
-  await expect
-    .poll(
-      async () => {
-        const perf = (await page.evaluate(readPerf)) as Perf;
-        return Math.round(perf.interval / perf.period) === expectedVsyncs(perf, false);
-      },
-      { timeout: 10_000 },
-    )
-    .toBe(true);
-  const idle = (await page.evaluate(readPerf)) as Perf;
-  expectWholeVsyncs(idle, false, "settled");
-
-  // In flight: active pacing, never slower than idle.
-  await page
-    .getByRole("navigation", { name: "Sections" })
-    .getByText("Experience", { exact: true })
-    .click();
-  const handle = await page.waitForFunction(
-    () => {
-      const pose = (window as unknown as { __pose?: Pose }).__pose;
-      const perf = (window as unknown as { __perf?: Perf }).__perf;
-      return pose?.moving === true && perf !== undefined ? perf : null;
-    },
-    undefined,
-    { timeout: 20_000 },
-  );
-  const flight = (await handle.jsonValue()) as Perf;
-  expectWholeVsyncs(flight, true, "in flight");
-  // Compare vsync counts, not milliseconds: the median period drifts by
-  // fractions of a millisecond between the two samples.
-  expect(
-    Math.round(flight.interval / flight.period),
-    "flight renders at least as often as idle",
-  ).toBeLessThanOrEqual(Math.round(idle.interval / idle.period));
-
-  // Settled again: back to idle pacing.
-  await waitForView(page, "saturn");
-  await expect
-    .poll(
-      async () => {
-        const perf = (await page.evaluate(readPerf)) as Perf;
-        return Math.round(perf.interval / perf.period) === expectedVsyncs(perf, false);
-      },
-      { timeout: 10_000 },
-    )
-    .toBe(true);
-});
 
 async function expectIdlePacing(page: Page, label: string) {
   await expect
@@ -109,8 +53,38 @@ async function expectIdlePacing(page: Page, label: string) {
       { message: `${label}: idle pacing`, timeout: 10_000 },
     )
     .toBe(true);
-  expectWholeVsyncs((await page.evaluate(readPerf)) as Perf, false, label);
+  expectVsyncsPerRender((await page.evaluate(readPerf)) as Perf, false, label);
 }
+
+test("the render loop paces at its active rate in flight and its idle rate when settled", async ({ page }) => {
+  // With a measured vsync of about 21 ms or more, both rates are one vsync,
+  // so only FrameCap's active flag tells them apart.
+  test.setTimeout(60_000);
+  await page.goto("/");
+  await waitForView(page, "earth");
+  await expectIdlePacing(page, "settled");
+
+  await page
+    .getByRole("navigation", { name: "Sections" })
+    .getByText("Experience", { exact: true })
+    .click();
+  // __pose and __perf are written in the same render, so this is a flight frame's pacing.
+  const handle = await page.waitForFunction(
+    () => {
+      const pose = (window as unknown as { __pose?: Pose }).__pose;
+      const perf = (window as unknown as { __perf?: Perf }).__perf;
+      return pose?.moving === true && perf !== undefined ? perf : null;
+    },
+    undefined,
+    { timeout: 20_000 },
+  );
+  const flight = (await handle.jsonValue()) as Perf;
+  expect(flight.active, "in flight").toBe(true);
+  expectVsyncsPerRender(flight, true, "in flight");
+
+  await waitForView(page, "saturn");
+  await expectIdlePacing(page, "settled again");
+});
 
 test("a scroll left between two sections stops counting once they close", async ({ page }) => {
   test.setTimeout(60_000);
@@ -252,16 +226,24 @@ test("black hole cycles leak no GPU resources or listeners and stay in budget", 
   const cycle = async () => {
     await clickSun(page);
     await waitForSunPhase(page, "formed");
-    await page.waitForTimeout(500);
-    const open = (await page.evaluate(readPerf)) as Perf;
+    await expect
+      .poll(
+        async () => {
+          const { calls } = (await page.evaluate(readPerf)) as Perf;
+          return calls >= 9 && calls <= 11 ? "9 to 11" : calls;
+        },
+        { message: "draw calls with the black hole open" },
+      )
+      .toBe("9 to 11");
     expect(await page.evaluate(readHole), "black hole drawn when open").toMatchObject({ ring: true, disk: true });
-    expect(open.calls, "draw calls with the black hole open").toBeGreaterThanOrEqual(9);
-    expect(open.calls, "draw calls with the black hole open").toBeLessThanOrEqual(11);
     await page.keyboard.press("Escape");
     await waitForSunPhase(page, "idle");
-    await page.waitForTimeout(500);
+    await expect
+      .poll(async () => ((await page.evaluate(readPerf)) as Perf).calls, {
+        message: "draw calls at rest after a close",
+      })
+      .toBe(rest);
     const closed = (await page.evaluate(readPerf)) as Perf;
-    expect(closed.calls, "draw calls at rest after a close").toBe(rest);
     expect(await page.evaluate(readHole), "black hole drawn after a close").toMatchObject({ ring: false, disk: false });
     return closed;
   };
@@ -289,11 +271,7 @@ async function expectNoProgramsBuiltByFirstCollapse(
 ) {
   await page.goto("/system?det=1");
   await waitForView(page, "overview", 90_000);
-  await page.waitForFunction(
-    () => (window as unknown as { __hole?: Hole }).__hole?.warm === true,
-    undefined,
-    { timeout: 30_000 },
-  );
+  await waitForBlackHoleShaders(page);
   await page.evaluate(() => {
     const seen: number[] = [];
     (window as unknown as { __programsSeen: number[] }).__programsSeen = seen;

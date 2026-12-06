@@ -2,6 +2,7 @@ import { expect, type Locator, type Page } from "@playwright/test";
 import { test } from "../fixtures";
 import {
   clickSun,
+  expectHoleAboveForm,
   expectNormalLetterSpacing,
   expectSeen,
   expectTouchSized,
@@ -60,10 +61,7 @@ async function expectStacked(page: Page, dialog: Locator) {
     )
     .toEqual([0, width]);
   expect(await bottomOf(dialog), "at the bottom").toBeGreaterThanOrEqual(height - 1);
-  await expect
-    .poll(async () => Math.abs((await readSun(page)).x - width / 2), { message: "centered", timeout: 15_000 })
-    .toBeLessThan(2);
-  expect((await readSun(page)).y, "above the form").toBeLessThan(height * 0.4);
+  await expectHoleAboveForm(page);
 }
 
 async function bottomOf(locator: Locator) {
@@ -125,7 +123,23 @@ test("password managers may fill and save the email and the password", async ({ 
     { name: "email", type: "text", autocomplete: "username", inputmode: "email" },
     { name: "password", type: "password", autocomplete: "current-password" },
   ]);
-  await expect(dialog.getByLabel("Email")).toHaveAttribute("autocorrect", "off");
+});
+
+test("the email field turns off autocorrect, autocapitalize, and spellcheck, and both fields are required", async ({
+  page,
+}) => {
+  const dialog = await openSignIn(page);
+  const email = dialog.getByLabel("Email");
+  for (const [name, value] of [
+    ["autocorrect", "off"],
+    ["autocapitalize", "none"],
+    ["spellcheck", "false"],
+  ]) {
+    await expect(email, name).toHaveAttribute(name, value);
+  }
+  for (const field of [email, dialog.getByLabel("Password")]) {
+    await expect(field).toHaveAttribute("required");
+  }
 });
 
 test("the form says method=post, so a native submit keeps the password out of the URL", async ({ page }) => {
@@ -315,10 +329,16 @@ for (const close of ["Escape", "the pill"]) {
     await page.goBack();
     const moving = await page.evaluate(
       (close) =>
-        new Promise<boolean | undefined>((resolve) => {
+        new Promise<boolean | undefined>((resolve, reject) => {
+          // 30 s: full motion plays about 6x slow on CI (main.tsx).
+          const deadline = performance.now() + 30_000;
           const tick = () => {
             const active = document.activeElement;
             if (!(active instanceof HTMLElement) || !active.matches('[role="dialog"] [name="email"]')) {
+              if (performance.now() > deadline) {
+                reject(new Error("Email never took focus"));
+                return;
+              }
               requestAnimationFrame(tick);
               return;
             }
@@ -344,9 +364,14 @@ for (const close of ["Escape", "the pill"]) {
 }
 
 test("a control focused during the collapse keeps its focus as the form appears", async ({ page }) => {
+  test.setTimeout(60_000); // full motion runs slow on CI
   await openSignIn(page);
   await page.keyboard.press("Escape");
   await waitForSunPhase(page, "idle");
+  // Full motion: the hole forms 1.8 s or more after the click, not 0.3 s, so the focus below lands first.
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  // The app hears the media change by the next frame, not always before emulateMedia returns.
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(resolve)));
   await clickSun(page);
   const inertWhenFocused = await page.evaluate(() => {
     const tab = [...document.querySelectorAll<HTMLElement>("nav button")].find(
@@ -356,7 +381,7 @@ test("a control focused during the collapse keeps its focus as the form appears"
     return document.querySelector<HTMLElement>('[role="dialog"]')?.inert;
   });
   expect(inertWhenFocused, "focused before the form showed").toBe(true);
-  await waitForSunPhase(page, "formed");
+  await waitForSunPhase(page, "formed", 45_000);
 
   const dialog = page.getByRole("dialog", { name: "Sign in" });
   await expect(dialog.getByLabel("Email")).toBeVisible();
@@ -475,6 +500,9 @@ test.describe("phone", () => {
     await dialog.getByRole("button", { name: "Sign in" }).tap();
     await expect(dialog.getByRole("alert")).toHaveText(UNAVAILABLE);
     await expectPhoneSized();
+    await expect
+      .poll(() => bottomOf(dialog.getByRole("alert")), "the error line is clear of the tab bar")
+      .toBeLessThanOrEqual(bar);
   });
 
   test("the back button shows, and a tap on it closes the sign-in", async ({ page }) => {

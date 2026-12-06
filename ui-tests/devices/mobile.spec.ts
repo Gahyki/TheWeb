@@ -1,6 +1,5 @@
 import { expect, test } from "@playwright/test";
-import type { Pose } from "../helpers";
-import { wrappedDelta } from "../helpers";
+import { expectNoPivot, waitForArrival } from "../helpers";
 
 /** Phone-sized behavior: reels-style snap scrolling and the wider camera. */
 
@@ -26,31 +25,14 @@ test("phone widths get mandatory section snapping", async ({ page }) => {
 test("a tab flight lands and holds still on a phone viewport", async ({ page }) => {
   test.setTimeout(60_000);
   await page.goto("/");
-  await page.waitForFunction(() => {
-    const pose = (window as unknown as { __pose?: Pose }).__pose;
-    return pose && pose.view === "earth" && !pose.moving;
-  });
+  await waitForArrival(page, "earth");
 
   await page
     .getByRole("navigation", { name: "Sections" })
     .getByText("Experience", { exact: true })
     .click();
-  const handle = await page.waitForFunction(
-    () => {
-      const pose = (window as unknown as { __pose?: Pose }).__pose;
-      return pose && pose.view === "saturn" && !pose.moving ? { azimuth: pose.azimuth } : null;
-    },
-    undefined,
-    { timeout: 30_000 },
-  );
-  const { azimuth: landed } = (await handle.jsonValue()) as { azimuth: number };
+  await expectNoPivot(page, await waitForArrival(page, "saturn"), "Home → Experience on a phone");
   await expect(page.getByText("Experience & education")).toBeInViewport({ timeout: 10_000 });
-
-  await page.waitForTimeout(1_200);
-  const later = await page.evaluate(
-    () => (window as unknown as { __pose?: Pose }).__pose?.azimuth as number,
-  );
-  expect(Math.abs(wrappedDelta(landed, later)), "post-arrival drift on mobile").toBeLessThan(0.01);
 });
 
 test("desktop widths scroll free of snapping", async ({ browser }) => {

@@ -72,6 +72,7 @@ test.describe("solar system navigation", () => {
   test("continuous scrolling flows into the next section", async ({ page }) => {
     await page.goto("/");
     await expect(page.locator('[data-section="earth"]')).toBeInViewport();
+    const entries = await page.evaluate(() => history.length);
 
     // Scroll like a visitor: repeated wheel ticks over the page center.
     await page.mouse.move(640, 360);
@@ -86,6 +87,7 @@ test.describe("solar system navigation", () => {
         { timeout: 10_000 },
       )
       .toBe("/experience");
+    expect(await page.evaluate(() => history.length), "scrolling adds no history entry").toBe(entries);
     await expect(page.locator('[data-section="saturn"]')).toBeInViewport();
   });
 
@@ -130,6 +132,23 @@ test.describe("solar system navigation", () => {
     await expect(page.locator('[data-section="jupiter"]')).not.toContainText("Jupiter");
   });
 
+  test("non-canonical deep links are rewritten in place", async ({ page }) => {
+    // Each goto adds one entry; a push instead of a replace would add two.
+    await page.goto("/thinking");
+    const entries = await page.evaluate(() => history.length);
+
+    await page.goto("/thinking/");
+    await expect(page).toHaveURL("/thinking");
+    expect(await page.evaluate(() => history.length), "/thinking/ rewritten in place").toBe(entries + 1);
+
+    await page.goto("/home");
+    await expect(page).toHaveURL("/");
+    expect(await page.evaluate(() => history.length), "/home rewritten in place").toBe(entries + 2);
+    await expect(
+      page.getByRole("navigation", { name: "Sections" }).getByText("Home", { exact: true }),
+    ).toHaveAttribute("aria-current", "page");
+  });
+
   test("escape inside the contact form does not navigate away", async ({ page }) => {
     await page.goto("/contact");
     const message = page.locator('textarea[name="message"]');
@@ -141,24 +160,23 @@ test.describe("solar system navigation", () => {
   });
 
   test("switching tabs lands at the top of the target section", async ({ page }) => {
-    await page.setViewportSize({ width: 390, height: 844 });
+    // Desktop size: no scroll snapping, and a section is taller than the
+    // screen, so a scroll can rest partway into it.
     await page.goto("/experience");
     const scroller = page.locator("[data-scroll-root]");
-    await expect(page.locator('[data-section="saturn"]')).toBeInViewport();
+    const saturn = page.locator('[data-section="saturn"]');
+    const saturnTop = async () => Math.round((await saturn.boundingBox())?.y ?? Number.NaN);
+    await expect(saturn).toBeInViewport();
 
     // Read partway into the section, then leave and come back.
     await scroller.evaluate((element) => element.scrollBy(0, 300));
+    await expect.poll(saturnTop, "partway into Experience").toBe(-300);
     const nav = page.getByRole("navigation", { name: "Sections" });
     await nav.getByText("How I Think", { exact: true }).click();
     await expect(page).toHaveURL("/thinking");
     await nav.getByText("Experience", { exact: true }).click();
     await expect(page).toHaveURL("/experience");
 
-    await expect
-      .poll(async () => {
-        const box = await page.locator('[data-section="saturn"]').boundingBox();
-        return box ? Math.round(box.y) : null;
-      })
-      .toBe(0);
+    await expect.poll(saturnTop, "back at the top of Experience").toBe(0);
   });
 });

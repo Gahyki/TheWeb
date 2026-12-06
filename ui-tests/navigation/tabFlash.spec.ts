@@ -23,7 +23,7 @@ const TABS = [
 const CIRCUIT = [0, 1, 0, 2, 0, 3, 0, 4, 1, 2, 1, 3, 1, 4, 2, 3, 2, 4, 3, 4, 0];
 
 type Frame = [opacity: number, section: string];
-type Recorder = { trace: Frame[]; done: boolean };
+type Recorder = { trace: Frame[]; done: boolean; fades: number };
 
 /** Above this, text is perceptible on screen. */
 const VISIBLE_OPACITY = 0.1;
@@ -33,14 +33,28 @@ const HIDDEN_OPACITY = 0.02;
 
 /**
  * Clicks a tab and records frames until the page has jumped to `target`
- * behind hidden content (20s cap), then asserts the old page dissolved
- * first and the new one never showed before the jump.
+ * behind hidden content (20s cap), then asserts the old page was hidden
+ * before the jump and the new one never showed. Also returns how many
+ * opacity transitions the scroll container started meanwhile; unlike the
+ * sampled frames, that count does not depend on frame rate.
  */
 async function expectNoFlash(page: Page, label: string, target: string, name: string) {
   await page.evaluate(
     ([target, hidden]) => {
-      const recorder: Recorder = { trace: [], done: false };
+      const recorder: Recorder = { trace: [], done: false, fades: 0 };
       (window as unknown as { __recorder: Recorder }).__recorder = recorder;
+      const container = document.querySelector<HTMLElement>("[data-scroll-root]");
+      // Transitions of elements inside the container bubble up to it.
+      const onRun = (event: TransitionEvent) => {
+        if (event.target === container && event.propertyName === "opacity") {
+          recorder.fades += 1;
+        }
+      };
+      container?.addEventListener("transitionrun", onRun);
+      const finish = () => {
+        container?.removeEventListener("transitionrun", onRun);
+        recorder.done = true;
+      };
       const t0 = performance.now();
       const tick = () => {
         const root = document.querySelector("[data-scroll-root]");
@@ -52,12 +66,12 @@ async function expectNoFlash(page: Page, label: string, target: string, name: st
           const section = shown?.dataset.section ?? "-";
           recorder.trace.push([opacity, section]);
           if (section === target && opacity <= hidden) {
-            recorder.done = true;
+            finish();
             return;
           }
         }
         if (performance.now() - t0 > 20_000) {
-          recorder.done = true;
+          finish();
           return;
         }
         requestAnimationFrame(tick);
@@ -70,13 +84,12 @@ async function expectNoFlash(page: Page, label: string, target: string, name: st
   const handle = await page.waitForFunction(
     () => {
       const recorder = (window as unknown as { __recorder: Recorder }).__recorder;
-      return recorder.done ? recorder.trace : null;
+      return recorder.done ? { trace: recorder.trace, fades: recorder.fades } : null;
     },
     undefined,
     { timeout: 30_000 },
   );
-  const trace = (await handle.jsonValue()) as Frame[];
-  expect(trace.findIndex(([opacity]) => opacity < 0.999), `${name}: fade-out`).toBeGreaterThan(-1);
+  const { trace, fades } = (await handle.jsonValue()) as Pick<Recorder, "trace" | "fades">;
   expect(Math.min(...trace.map(([opacity]) => opacity)), `${name}: hidden`).toBeLessThanOrEqual(
     HIDDEN_OPACITY,
   );
@@ -87,6 +100,7 @@ async function expectNoFlash(page: Page, label: string, target: string, name: st
     ([opacity, section]) => section === target && opacity > VISIBLE_OPACITY,
   ).length;
   expect(flashes, `${name}: flash frames`).toBe(0);
+  return fades;
 }
 
 for (const [device, use] of [
@@ -141,7 +155,8 @@ for (const [device, use] of [
         undefined,
         { timeout: 60_000 },
       );
-      await expectNoFlash(page, "GitHub", "mars", "Home → GitHub");
+      const fades = await expectNoFlash(page, "GitHub", "mars", "Home → GitHub");
+      expect(fades, "Home → GitHub: the old page fades out").toBeGreaterThan(0);
       await context.close();
     });
   });

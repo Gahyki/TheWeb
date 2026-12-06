@@ -96,7 +96,7 @@ test("Enter flies to the highlight even while a tab has focus", async ({ page })
   const entries = await page.evaluate(() => history.length);
   await page.keyboard.press("Enter");
   await expectAt(page, "jupiter");
-  // A second entry means the tab's native click fired too.
+  // Enter adds one real history entry, not a replace.
   expect(await page.evaluate(() => history.length)).toBe(entries + 1);
 });
 

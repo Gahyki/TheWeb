@@ -1,19 +1,21 @@
 import { expect, type Page } from "@playwright/test";
 import { test } from "../fixtures";
-import type { Perf, Sun } from "../helpers";
+import type { Sun, SunFrame } from "../helpers";
 import {
-  around,
   expectContentShown,
+  expectFormWaitsForPlanets,
   expectNoPivot,
-  expectWithinBand,
+  expectSunRestored,
   lightOf,
-  litIn,
+  measureArmedSun,
   RING_OVER_SUN,
   readSun,
+  recordSunFrames,
   tapSun,
   waitForArmedSun,
   waitForArrival,
   waitForSunPhase,
+  waitForBlackHoleShaders,
 } from "../helpers";
 
 /**
@@ -66,33 +68,20 @@ test("bloom brightens the overview", async ({ page }) => {
   ).toBeGreaterThan(BLOOM_GAIN);
 });
 
-type Frame = [phase: Sun["phase"], infall: number, earth: number, live: boolean, active: boolean];
+/** Earth's distance from the sun, in photon-ring radii. */
+const ringsOut = (f: SunFrame) => Math.hypot(f.earth.x - f.x, f.earth.y - f.y) / (f.r * RING_OVER_SUN);
 
-async function recordFrames(page: Page) {
-  await page.evaluate((ringOverSun) => {
-    const frames: Frame[] = [];
-    (window as unknown as { __frames: Frame[] }).__frames = frames;
-    let last: Sun | undefined;
-    const tick = () => {
-      const sun = (window as unknown as { __sun?: Sun }).__sun;
-      const perf = (window as unknown as { __perf?: Perf }).__perf;
-      if (sun && perf && sun !== last) {
-        last = sun;
-        const ring = sun.r * ringOverSun;
-        const form = document.querySelector<HTMLElement>('[role="dialog"]');
-        frames.push([
-          sun.phase,
-          sun.infall,
-          Math.hypot(sun.earth.x - sun.x, sun.earth.y - sun.y) / ring,
-          Boolean(form && !form.inert),
-          perf.active,
-        ]);
-      }
-      requestAnimationFrame(tick);
-    };
-    requestAnimationFrame(tick);
-  }, RING_OVER_SUN);
-  return () => page.evaluate(() => (window as unknown as { __frames: Frame[] }).__frames.splice(0));
+/** Polls until Earth is back within half a pixel of where it was in `before`. */
+async function expectEarthHome(page: Page, before: Sun, label: string) {
+  await expect
+    .poll(
+      async () => {
+        const { earth } = await readSun(page);
+        return Math.hypot(earth.x - before.earth.x, earth.y - before.earth.y);
+      },
+      { message: `${label}: Earth home, px` },
+    )
+    .toBeLessThan(0.5);
 }
 
 test.describe("phone on its side", () => {
@@ -104,44 +93,34 @@ test.describe("phone on its side", () => {
     test.setTimeout(240_000);
     await page.goto("/system?det=1");
     await waitForArrival(page, "overview", FLIGHT_TIMEOUT);
-    await page.waitForTimeout(500);
-    const before = await waitForArmedSun(page);
-    const sunClip = around(page, before.x, before.y, before.r * 1.3);
-    const [sunLit] = await litIn(page, sunClip);
+    await waitForBlackHoleShaders(page);
+    const before = await measureArmedSun(page);
 
-    const frames = await recordFrames(page);
+    const frames = await recordSunFrames(page);
     await tapSun(page);
     await waitForSunPhase(page, "formed", FLIGHT_TIMEOUT);
     await expect(page.getByRole("dialog", { name: "Sign in" }).getByLabel("Email")).toBeFocused();
     const opening = await frames();
-    const formed = opening.findIndex(([phase]) => phase === "formed");
-    expect(formed, "a formed frame").toBeGreaterThan(0);
-    const fall = opening.slice(0, formed + 1);
-    expect(fall[0][2], "Earth on its orbit").toBeGreaterThan(7);
-    expect(fall[formed][2], "Earth inside the ring").toBeLessThan(1);
+    expectFormWaitsForPlanets(opening, "opening");
+    const formed = opening.findIndex((f) => f.phase === "formed");
+    const fall = opening.slice(0, formed + 1).map(ringsOut);
+    expect(fall[0], "Earth on its orbit").toBeGreaterThan(7);
+    expect(fall[formed], "Earth inside the ring").toBeLessThan(1);
     for (let i = 1; i < fall.length; i += 1) {
-      expect(fall[i][2], `Earth never backs out, frame ${i}`).toBeLessThan(fall[i - 1][2] * 1.03);
+      expect(fall[i], `Earth never backs out, frame ${i}`).toBeLessThan(fall[i - 1] * 1.03);
     }
-    expect(fall.filter(([, , earth]) => earth > 1.5 && earth < 6).length, "frames mid-fall").toBeGreaterThanOrEqual(2);
-    expect(fall[formed][1], "infall when formed").toBe(1);
-    expect(opening.filter(([, infall, , live]) => live && infall < 1), "sign-in live mid-fall").toEqual([]);
+    expect(fall.filter((earth) => earth > 1.5 && earth < 6).length, "frames mid-fall").toBeGreaterThanOrEqual(2);
+    expect(opening[formed].infall, "infall when formed").toBe(1);
 
     await page.keyboard.press("Escape");
-    await waitForSunPhase(page, "idle", FLIGHT_TIMEOUT);
+    await expectSunRestored(page, before, "sun", FLIGHT_TIMEOUT);
     await expect(page).toHaveURL("/system");
-    await page.waitForTimeout(500);
-    const after = await readSun(page);
-    expect(Math.hypot(after.earth.x - before.earth.x, after.earth.y - before.earth.y), "Earth home, px").toBeLessThan(
-      0.5,
-    );
-    expect(after.infall, "planets home").toBe(0);
-    const falling = [...opening, ...(await frames())].filter(([, infall]) => infall > 0 && infall < 1);
+    await expectEarthHome(page, before.sun, "after Escape");
+    const falling = [...opening, ...(await frames())].filter((f) => f.infall > 0 && f.infall < 1);
     expect(
-      falling.filter(([, , , , active]) => !active),
+      falling.filter((f) => f.active !== true),
       "FrameCap at its active rate mid-infall",
     ).toEqual([]);
-    const [sunNow] = await litIn(page, sunClip);
-    expectWithinBand(sunNow, sunLit, "sun");
   });
 
   test("Escape mid-fall, then Back mid-restore: the planets turn straight around, and the sign-in waits for them", async ({
@@ -150,10 +129,10 @@ test.describe("phone on its side", () => {
     test.setTimeout(240_000);
     await page.goto("/system?det=1");
     await waitForArrival(page, "overview", FLIGHT_TIMEOUT);
-    await page.waitForTimeout(500);
-    await waitForArmedSun(page);
+    await waitForBlackHoleShaders(page);
+    const before = await waitForArmedSun(page);
 
-    const frames = await recordFrames(page);
+    const frames = await recordSunFrames(page);
     await page.evaluate(() => {
       let escapedAt = 0;
       const tick = () => {
@@ -182,19 +161,19 @@ test.describe("phone on its side", () => {
     await expect(page.getByRole("dialog", { name: "Sign in" }).getByLabel("Email")).toBeFocused();
 
     const recorded = await frames();
-    const reopen = recorded.slice(recorded.map(([phase]) => phase).lastIndexOf("restoring") + 1);
-    const turn = reopen.reduce((lowest, [, infall], i) => (infall < reopen[lowest][1] ? i : lowest), 0);
-    const swallowed = reopen.findIndex(([, infall]) => infall === 1);
+    const reopen = recorded.slice(recorded.map((f) => f.phase).lastIndexOf("restoring") + 1);
+    const turn = reopen.reduce((lowest, f, i) => (f.infall < reopen[lowest].infall ? i : lowest), 0);
+    const swallowed = reopen.findIndex((f) => f.infall === 1);
     expect(turn, "frames still restoring after Back").toBeLessThanOrEqual(1);
     expect(swallowed, "swallowed after turning around").toBeGreaterThan(turn);
     const rising = reopen.slice(turn, swallowed + 1);
-    const held = rising.filter(([, infall], i) => i > 0 && infall <= rising[i - 1][1]);
+    const held = rising.filter((f, i) => i > 0 && f.infall <= rising[i - 1].infall);
     expect(held.length, "frames the infall held after Back").toBe(0);
-    expect(recorded.filter(([, infall, , live]) => live && infall < 1), "sign-in live mid-fall").toEqual([]);
+    expectFormWaitsForPlanets(recorded, "reopen");
 
     await page.keyboard.press("Escape");
     await waitForSunPhase(page, "idle", FLIGHT_TIMEOUT);
     await expect(page).toHaveURL("/system");
-    expect((await readSun(page)).infall, "planets home").toBe(0);
+    await expectEarthHome(page, before, "after Escape, Back, Escape");
   });
 });

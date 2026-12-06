@@ -171,6 +171,40 @@ test.describe("contact form submission", () => {
 
     await expect(page.getByRole("alert")).toHaveText("Contact delivery is not configured yet.");
   });
+
+  test("the browser blocks a send with empty fields or a too-short message", async ({ page }) => {
+    const posts: unknown[] = [];
+    await page.route("**/api/contact", (route) => {
+      posts.push(route.request().postDataJSON());
+      return route.fulfill({ status: 202, json: { status: "accepted" } });
+    });
+    // The submit and invalid events each click fires, in order.
+    await page.addInitScript(() => {
+      const events: string[] = [];
+      (window as unknown as { __formEvents: string[] }).__formEvents = events;
+      document.addEventListener("submit", () => events.push("submit"), true);
+      const onInvalid = (event: Event) => events.push(`invalid ${(event.target as Element).getAttribute("name")}`);
+      document.addEventListener("invalid", onInvalid, true);
+    });
+    const send = async () => {
+      await page.getByRole("button", { name: "Send message" }).click();
+      return page.evaluate(() => (window as unknown as { __formEvents: string[] }).__formEvents.splice(0));
+    };
+
+    await page.goto("/contact");
+    await expect(page.locator('input[name="name"]')).toBeVisible({ timeout: 15_000 });
+    expect(await send(), "empty").toEqual(["invalid name", "invalid email", "invalid message"]);
+    await expect(page.locator('input[name="name"]')).toBeFocused();
+
+    await fillContactForm(page, "too short");
+    expect(await send(), "too short").toEqual(["invalid message"]);
+    await expect(page.locator('textarea[name="message"]')).toBeFocused();
+
+    await page.locator('textarea[name="message"]').fill(MESSAGE);
+    expect(await send(), "filled").toEqual(["submit"]);
+    await expect(page.getByRole("status")).toHaveText("Thanks, your message was sent.");
+    expect(posts, "posts").toEqual([{ name: "Ada Lovelace", email: "ada@example.com", message: MESSAGE }]);
+  });
 });
 
 test("typed text in the fields has normal letter-spacing, not the label's tracking", async ({ page }) => {

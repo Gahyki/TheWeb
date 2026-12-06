@@ -1,12 +1,6 @@
 import { expect, test } from "@playwright/test";
 import type { Pose } from "../helpers";
-import {
-  expectNoPivot,
-  MAX_DRIFT,
-  readAzimuth,
-  waitForArrival,
-  wrappedDelta,
-} from "../helpers";
+import { expectNoPivot, readAzimuth, waitForArrival, wrappedDelta } from "../helpers";
 
 /**
  * Sun-pivot regression suite: once a flight lands on a section, the camera
@@ -108,9 +102,5 @@ test("a scroll-driven settle comes to rest without residual drift", async ({ pag
     )
     .toBeLessThan(0.001);
   const settled = await readAzimuth(page);
-  await page.waitForTimeout(1_200);
-  const later = await readAzimuth(page);
-  expect(Math.abs(wrappedDelta(settled, later)), "drift after scroll settle").toBeLessThan(
-    MAX_DRIFT,
-  );
+  await expectNoPivot(page, settled, "scroll settle");
 });

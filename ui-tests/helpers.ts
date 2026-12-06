@@ -148,7 +148,7 @@ export async function expectNoPivot(page: Page, landed: number, label: string) {
 }
 
 /** The opacity `locator` is drawn at: its own times every ancestor's. */
-export async function opacityOf(locator: Locator) {
+async function opacityOf(locator: Locator) {
   return locator.evaluate((element) => {
     let opacity = 1;
     for (let node: Element | null = element; node; node = node.parentElement) {

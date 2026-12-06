@@ -64,11 +64,17 @@ export default function SignInDialog({ shown, opener }: { shown: boolean; opener
   useLayoutEffect(() => {
     const root = rootRef.current;
     return () => {
+      // StrictMode also runs this right after mount, with the hole still open; only a real close hands focus on.
+      if (useSiteStore.getState().blackHole !== "off") {
+        return;
+      }
       const from = opener;
       const active = document.activeElement;
       const closer = Boolean(active?.closest("[data-closer]"));
       const inForm = Boolean(root?.contains(active));
-      const focusWasOurs = !active || active === document.body || closer || inForm;
+      // Closed before the hole forms, focus can still be in the section scroller, which is leaving.
+      const inScroller = Boolean(active?.closest("[data-scroll-root]"));
+      const focusWasOurs = !active || active === document.body || closer || inForm || inScroller;
       if (!focusWasOurs) {
         return;
       }
@@ -78,7 +84,7 @@ export default function SignInDialog({ shown, opener }: { shown: boolean; opener
         from.isConnected &&
         !from.closest("[data-closer], [data-scroll-root], [data-sheet]")
           ? from
-          : closer || inForm
+          : closer || inForm || inScroller
             ? document.querySelector<HTMLElement>("[data-wordmark]")
             : null;
       queueMicrotask(() => back?.focus({ preventScroll: true }));

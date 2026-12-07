@@ -19,7 +19,7 @@ export function SunGate() {
   const get = useThree((state) => state.get);
   const circle = useRef({ x: 0, y: 0, hitR: 0, onScreen: false });
   const pointer = useRef<Point | null>(null);
-  const cursor = useRef("");
+  const pointing = useRef(false);
 
   useEffect(() => {
     const canvas = gl.domElement;
@@ -67,8 +67,8 @@ export function SunGate() {
       canvas.removeEventListener("pointercancel", onCancel);
       canvas.removeEventListener("pointermove", onMove);
       canvas.removeEventListener("pointerleave", onLeave);
-      canvas.style.cursor = "";
-      cursor.current = "";
+      canvas.classList.remove("cursor-pointer");
+      pointing.current = false;
     };
   }, [gl, get]);
 
@@ -86,13 +86,12 @@ export function SunGate() {
     const state = useSiteStore.getState();
     const armed = sunArmed(state);
     const hovered = pointer.current;
-    const next =
-      armed && sun.onScreen && hovered && Math.hypot(hovered.x - sun.x, hovered.y - sun.y) <= sun.hitR
-        ? "pointer"
-        : "";
-    if (next !== cursor.current) {
-      cursor.current = next;
-      gl.domElement.style.cursor = next;
+    const next = Boolean(
+      armed && sun.onScreen && hovered && Math.hypot(hovered.x - sun.x, hovered.y - sun.y) <= sun.hitR,
+    );
+    if (next !== pointing.current) {
+      pointing.current = next;
+      gl.domElement.classList.toggle("cursor-pointer", next);
     }
 
     computeBodyPosition("earth", earth).project(camera);

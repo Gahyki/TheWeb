@@ -3,9 +3,6 @@ import { BODY_MAP, BODY_ORDER } from "../../scene/config";
 import { useSiteStore } from "../../state/store";
 import { PlanetGlyph, SystemGlyph } from "./PlanetGlyph";
 
-/** Height of the bottom tab bar, excluding the home-indicator inset. */
-export const TAB_BAR_PX = 56;
-
 /**
  * Phone chrome: wordmark + back-to-system button up top, and the section
  * tabs as a bottom tab bar in the thumb zone (44px+ targets, safe-area
@@ -53,8 +50,7 @@ export function MobileChrome() {
                   type="button"
                   onClick={() => navigate(id)}
                   aria-current={active ? "page" : undefined}
-                  className="flex w-full flex-col items-center justify-center gap-1 focus:outline-hidden focus:forced-colors:-outline-offset-2 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-white/60 active:bg-white/5"
-                  style={{ height: TAB_BAR_PX }}
+                  className="flex w-full flex-col items-center justify-center gap-1 focus:outline-hidden focus:forced-colors:-outline-offset-2 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-white/60 active:bg-white/5 h-(--tab-bar)"
                 >
                   <PlanetGlyph id={id} active={active} />
                   <span

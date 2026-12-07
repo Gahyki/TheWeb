@@ -1,7 +1,6 @@
 import { type FormEvent, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { signInBeside, useSiteStore } from "../../state/store";
 import { fieldClasses, labelClasses, submitClasses } from "../fields";
-import { TAB_BAR_PX } from "../mobile/MobileChrome";
 import { Eyebrow, Reveal } from "../Reveal";
 
 type Outcome = { error: string };
@@ -100,23 +99,17 @@ export default function SignInDialog({ shown, opener }: { shown: boolean; opener
   const sidewaysPhone = large && beside;
   // Sideways, the column is narrow, so it and its fields pad tighter.
   const field = fieldClasses(large, { tight: sidewaysPhone });
-  const clearOfTabBar = `calc(${TAB_BAR_PX}px + env(safe-area-inset-bottom) + 12px)`;
   const described = error ? errorId : undefined;
 
   return (
     <div
-      className={`pointer-events-none fixed inset-0 z-20 flex overflow-y-auto ${beside ? "" : "flex-col"}`}
-      style={
+      className={`pointer-events-none fixed inset-0 z-20 flex overflow-y-auto ${beside ? "" : "flex-col"} ${
         sidewaysPhone
-          ? {
-              paddingTop: "calc(12px + env(safe-area-inset-top))",
-              paddingBottom: clearOfTabBar,
-              scrollPaddingBottom: clearOfTabBar,
-            }
+          ? "pt-[calc(12px+env(safe-area-inset-top))] pb-[calc(var(--tab-bar)+env(safe-area-inset-bottom)+12px)] scroll-pb-[calc(var(--tab-bar)+env(safe-area-inset-bottom)+12px)]"
           : large
-            ? { scrollPaddingBottom: clearOfTabBar }
-            : undefined
-      }
+            ? "scroll-pb-[calc(var(--tab-bar)+env(safe-area-inset-bottom)+12px)]"
+            : ""
+      }`}
     >
       <div
         ref={rootRef}
@@ -125,27 +118,16 @@ export default function SignInDialog({ shown, opener }: { shown: boolean; opener
         inert={!shown}
         className={
           beside
-            ? `my-auto ml-auto w-[46%] max-w-xl ${sidewaysPhone ? "pl-4" : "px-10"}`
-            : "relative mt-auto w-full px-5 pt-20"
-        }
-        style={
-          sidewaysPhone
-            ? { paddingRight: "calc(72px + env(safe-area-inset-right))" }
-            : beside
-              ? undefined
-              : { paddingBottom: `calc(${TAB_BAR_PX}px + env(safe-area-inset-bottom) + 20px)` }
+            ? `my-auto ml-auto w-[46%] max-w-xl ${sidewaysPhone ? "pl-4 pr-[calc(72px+env(safe-area-inset-right))]" : "px-10"}`
+            : "relative mt-auto w-full px-5 pt-20 pb-[calc(var(--tab-bar)+env(safe-area-inset-bottom)+20px)]"
         }
       >
         {!beside && (
           <div
             aria-hidden="true"
-            className={`absolute inset-0 ${reducedMotion ? "" : "transition-opacity duration-500"} ${
+            className={`scrim absolute inset-0 ${reducedMotion ? "" : "transition-opacity duration-500"} ${
               shown ? "opacity-100" : "opacity-0"
             }`}
-            style={{
-              background:
-                "linear-gradient(to top, rgba(0,0,0,0.92) 0%, rgba(0,0,0,0.78) 55%, rgba(0,0,0,0) 100%)",
-            }}
           />
         )}
         <div

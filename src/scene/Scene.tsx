@@ -180,7 +180,7 @@ export function Scene() {
       camera={{ fov: 50, near: 0.1, far: 500, position: [0, 28, 20] }}
       gl={{ antialias: true }}
       frameloop="never"
-      style={{ touchAction: "manipulation" }}
+      className="touch-manipulation"
       onCreated={({ gl }) => {
         gl.setClearColor("#000000");
       }}

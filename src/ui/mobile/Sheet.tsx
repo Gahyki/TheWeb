@@ -52,6 +52,7 @@ export function Sheet({
     return null;
   }
 
+  const duration = reducedMotion ? "duration-0" : "duration-300";
   return (
     <div className="fixed inset-0 z-50" data-sheet>
       <button
@@ -59,8 +60,7 @@ export function Sheet({
         aria-label="Close"
         tabIndex={-1}
         onClick={onClose}
-        className={`absolute inset-0 bg-black/60 transition-opacity ${shown ? "opacity-100" : "opacity-0"}`}
-        style={{ transitionDuration: reducedMotion ? "0ms" : "300ms" }}
+        className={`absolute inset-0 bg-black/60 transition-opacity ${duration} ${shown ? "opacity-100" : "opacity-0"}`}
       />
       <div
         role="dialog"
@@ -72,10 +72,9 @@ export function Sheet({
             onClose();
           }
         }}
-        className={`absolute inset-x-0 bottom-0 flex max-h-[85dvh] flex-col rounded-t-2xl border-t border-white/15 bg-black/90 backdrop-blur-md transition-transform ease-out ${
+        className={`absolute inset-x-0 bottom-0 flex max-h-[85dvh] flex-col rounded-t-2xl border-t border-white/15 bg-black/90 backdrop-blur-md transition-transform ease-out ${duration} ${
           shown ? "translate-y-0" : "translate-y-full"
         }`}
-        style={{ transitionDuration: reducedMotion ? "0ms" : "300ms" }}
       >
         <div className="mx-auto mt-2 h-1 w-10 rounded-full bg-white/20" aria-hidden="true" />
         <div className="flex items-center justify-between px-5 pt-2">

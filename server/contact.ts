@@ -72,6 +72,6 @@ export async function sendContactMessage(
       text: toSmtpBody(`From: ${contact.name}\nEmail: ${contact.email}\n\n${contact.message}`),
     });
   } finally {
-    client.smtp.close();
+    client.close();
   }
 }

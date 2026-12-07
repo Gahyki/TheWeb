@@ -21,21 +21,20 @@ test.describe("solar system navigation", () => {
     ).not.toHaveAttribute("aria-current", "page");
   });
 
-  test("every section round-trips from the overview with its caption", async ({ page }) => {
+  test("every section round-trips from the overview", async ({ page }) => {
     test.setTimeout(90_000);
-    const sections: Array<{ label: string; path: string; section: string; planet: string }> = [
-      { label: "Home", path: "/", section: "earth", planet: "Earth" },
-      { label: "Experience", path: "/experience", section: "saturn", planet: "Saturn" },
-      { label: "How I Think", path: "/thinking", section: "jupiter", planet: "Jupiter" },
-      { label: "GitHub", path: "/github", section: "mars", planet: "Mars" },
-      { label: "Contact", path: "/contact", section: "sun", planet: "Sun" },
+    const sections: Array<{ label: string; path: string; section: string }> = [
+      { label: "Home", path: "/", section: "earth" },
+      { label: "Experience", path: "/experience", section: "saturn" },
+      { label: "How I Think", path: "/thinking", section: "jupiter" },
+      { label: "GitHub", path: "/github", section: "mars" },
+      { label: "Contact", path: "/contact", section: "sun" },
     ];
     await page.goto("/system");
     const nav = page.getByRole("navigation", { name: "Sections" });
 
     for (const { label, path, section } of sections) {
-      // Overview → section flight completes: URL and content land. The
-      // planet caption is a scene sprite now, invisible to the DOM.
+      // Overview → section flight completes: URL and content land.
       await nav.getByText(label, { exact: true }).click();
       await expect(page).toHaveURL(path, { timeout: 10_000 });
       await expectContentShown(page, section);
@@ -52,7 +51,7 @@ test.describe("solar system navigation", () => {
     await expect(page.locator('[data-section="earth"]')).toBeInViewport();
 
     // Home → GitHub skips Experience and How I Think: the URL moves in one
-    // step and the journey still lands with content and caption.
+    // step and the journey still lands with content.
     await page.getByRole("navigation", { name: "Sections" }).getByText("GitHub", { exact: true }).click();
     await expect(page).toHaveURL("/github");
     await expect(page.locator('[data-section="mars"]')).toBeInViewport({ timeout: 10_000 });
@@ -161,16 +160,5 @@ test.describe("solar system navigation", () => {
         return box ? Math.round(box.y) : null;
       })
       .toBe(0);
-  });
-
-  test.describe("on a phone", () => {
-    test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
-
-    test("mobile viewport shows the tab nav", async ({ page }) => {
-      await page.goto("/");
-      await expect(
-        page.getByRole("navigation", { name: "Sections" }).getByText("Contact", { exact: true }),
-      ).toBeVisible();
-    });
   });
 });

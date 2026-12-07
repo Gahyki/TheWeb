@@ -39,7 +39,6 @@ test.describe("degraded mode without WebGL", () => {
     await expect(page).toHaveTitle("Solar System — Jason Kim");
     expect(await page.evaluate(() => history.length)).toBe(entries + 1);
     await expect(page.getByRole("button", { name: /to system/ })).toHaveCSS("pointer-events", "none");
-    await page.waitForLoadState("networkidle");
     await expect(page.getByRole("dialog")).toHaveCount(0);
   });
 

@@ -266,6 +266,7 @@ test("black hole cycles leak no GPU resources or listeners and stay in budget", 
     return closed;
   };
 
+  // Two cycles between the samples, so a leak that grows only every other cycle still shows.
   const first = await cycle();
   const firstProcess = await snapshot();
   await cycle();

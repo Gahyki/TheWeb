@@ -137,13 +137,6 @@ test("the GitHub reel summarizes live contributions as weekly bars", async ({ pa
   await expect(section.getByRole("img", { name: "3 contributions in the last 26 weeks" })).toBeVisible();
 });
 
-test("the back button returns to the solar system", async ({ page }) => {
-  await page.goto("/github");
-  await settled(page, "mars");
-  await page.getByRole("button", { name: "Back to the solar system" }).click();
-  await expect(page).toHaveURL("/system");
-});
-
 test("a tab tapped on the overview lands with its reel shown", async ({ page }) => {
   await page.goto("/github");
   await settled(page, "mars");
@@ -197,7 +190,9 @@ test.describe("the narrowest phones", () => {
   });
 });
 
-test("the back button is spaced from the top edge and hidden on the overview", async ({ page }) => {
+test("the back button is spaced from the top edge, returns to /system, and is hidden on the overview", async ({
+  page,
+}) => {
   await page.goto("/github");
   await settled(page, "mars");
   const back = page.getByRole("button", { name: "Back to the solar system" });

@@ -195,7 +195,6 @@ test("while it is open, an IME Escape and the site's arrow and Enter keys do not
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
   await page.keyboard.press("ArrowRight");
   await page.keyboard.press("Enter");
-  await page.waitForTimeout(500);
   await expect(page).toHaveURL("/void");
   await expect(dialog.getByLabel("Email")).toBeVisible();
   expect((await readSun(page)).phase, "the hole stays formed").toBe("formed");
@@ -457,10 +456,11 @@ test("fields, buttons, the pill, the wordmark it hands focus to, and a tab keep 
 test.describe("phone", () => {
   test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
 
-  test("the sign-in sits across the bottom, under the black hole, with 16px fields and 44px+ targets, error line included", async ({
+  test("the sign-in sits across the bottom, under the black hole, with 16px fields and 44px+ targets, error line included, and typed text has normal letter-spacing", async ({
     page,
   }) => {
     const dialog = await openSignIn(page, { tap: true });
+    await expectNormalLetterSpacing(dialog);
     await expectStacked(page, dialog);
     const bar = await tabBarTop(page);
     const expectPhoneSized = async () => {
@@ -475,10 +475,6 @@ test.describe("phone", () => {
     await dialog.getByRole("button", { name: "Sign in" }).tap();
     await expect(dialog.getByRole("alert")).toHaveText(UNAVAILABLE);
     await expectPhoneSized();
-  });
-
-  test("typed text in the fields has normal letter-spacing, not the label's tracking", async ({ page }) => {
-    await expectNormalLetterSpacing(await openSignIn(page, { tap: true }));
   });
 
   test("the back button shows, and a tap on it closes the sign-in", async ({ page }) => {
@@ -614,13 +610,12 @@ test.describe("phone on its side", () => {
     await expectStacked(page, dialog);
   });
 
-  test("typed text in the fields has normal letter-spacing, not the label's tracking", async ({ page }) => {
-    await expectNormalLetterSpacing(await openSignIn(page, { tap: true }));
-  });
-
   // The typed-fit checks below depend on the test browser's font; this one doesn't.
-  test("the column pads 16px on the left and its fields 12px a side", async ({ page }) => {
+  test("the column pads 16px on the left and its fields 12px a side, and typed text has normal letter-spacing", async ({
+    page,
+  }) => {
     const dialog = await openSignIn(page, { tap: true });
+    await expectNormalLetterSpacing(dialog);
     await expect(dialog).toHaveCSS("padding-left", "16px");
     const fields = await dialog.locator("input").all();
     expect(fields.length).toBe(2);

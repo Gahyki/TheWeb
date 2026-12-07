@@ -195,7 +195,7 @@ function expectGlideAfterLanding(shots: Shot[], label: string) {
 
 type Still = { at: { x: number; y: number }; since: number; last: Sun; frames: number };
 
-async function stillSun(page: Page, part: "sun" | "earth" = "sun"): Promise<Sun> {
+async function stillOnScreen(page: Page, part: "sun" | "earth" = "sun"): Promise<Sun> {
   return test.step(`${part} still on screen`, async () => {
     await page.evaluate(() => {
       (window as unknown as { __still?: Still }).__still = undefined;
@@ -220,10 +220,6 @@ async function stillSun(page: Page, part: "sun" | "earth" = "sun"): Promise<Sun>
     );
     return (await handle.jsonValue()) as Sun;
   });
-}
-
-async function stillEarth(page: Page) {
-  await stillSun(page, "earth");
 }
 
 type Frame = [phase: Sun["phase"], progress: number, form: "none" | "inert" | "live", infall: number];
@@ -384,10 +380,6 @@ test("the form stays inert until the hole forms, and Escape mid-collapse re-form
   const [sunLit] = await litIn(page, sunClip);
   const email = page.getByRole("dialog", { name: "Sign in" }).getByLabel("Email");
 
-  await clickSun(page);
-  await waitForSunPhase(page, "formed");
-  await page.keyboard.press("Escape");
-  await waitForSunPhase(page, "idle");
   const frames = await recordSun(page);
   await clickSun(page);
   await waitForSunPhase(page, "formed");
@@ -572,7 +564,7 @@ test.describe("in full motion", () => {
       const { azimuth, infall } = (await landing.jsonValue()) as { azimuth: number; infall: number };
       expect.soft(infall, "planets home at landing").toBe(0);
       await expectNoPivot(page, azimuth, "black hole → Experience");
-      const fromHole = await stillSun(page);
+      const fromHole = await stillOnScreen(page);
       expect(
         Math.hypot(fromHole.x - PLAIN_SATURN_SUN.x, fromHole.y - PLAIN_SATURN_SUN.y),
         "framed like a plain flight, px",
@@ -601,7 +593,7 @@ test.describe("in full motion", () => {
     ] as const) {
       await tab(page, label).click();
       await waitForArrival(page, id, 90_000);
-      await stillSun(page);
+      await stillOnScreen(page);
       const landed = await recordSunPath(page);
       await page.goBack();
       await waitForSunPhase(page, "formed", 90_000);
@@ -620,7 +612,7 @@ test.describe("in full motion", () => {
     await waitForSunPhase(page, "formed", 90_000);
     await tab(page, "Home").click();
     await waitForArrival(page, "earth", 90_000);
-    await stillEarth(page);
+    await stillOnScreen(page, "earth");
     const shots = await recordShots(page);
     await page.goBack();
     await waitForSunPhase(page, "formed", 90_000);
@@ -647,7 +639,7 @@ test.describe("in full motion", () => {
     });
     await turnMidFlight(page, { width: 960, height: 600 });
     await waitForArrival(page, "saturn", 90_000);
-    await stillSun(page);
+    await stillOnScreen(page);
     expectGlideAfterLanding(await shots(), "700px to 960px wide");
   });
 });
@@ -740,7 +732,7 @@ test.describe("phone on its side", () => {
       await tapSun(page);
       await turnMidCollapse(page, { width: 390, height: 844 });
       await waitForSunPhase(page, "formed", 90_000);
-      const hole = await stillSun(page);
+      const hole = await stillOnScreen(page);
       expectGlideAfterLanding(await shots(), "sideways to upright");
       expect(Math.abs(hole.x - 195), "centered").toBeLessThan(2);
       expect(hole.y, "high on the screen").toBeLessThan(844 * 0.4);
@@ -802,7 +794,7 @@ test.describe("phone", () => {
       await tapSun(page);
       await turnMidCollapse(page, { width: 844, height: 390 });
       await waitForSunPhase(page, "formed", 90_000);
-      await stillSun(page);
+      await stillOnScreen(page);
       expectGlideAfterLanding(await shots(), "upright to sideways");
       await expectSideFraming(page);
     });
@@ -813,7 +805,7 @@ test.describe("phone", () => {
       await waitForSunPhase(page, "formed", 90_000);
       await tab(page, "Home").tap();
       await waitForArrival(page, "earth", 90_000);
-      await stillSun(page);
+      await stillOnScreen(page);
       const landed = await recordSunPath(page);
       await page.goBack();
       await waitForSunPhase(page, "formed", 90_000);

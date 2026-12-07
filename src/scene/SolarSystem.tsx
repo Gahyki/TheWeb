@@ -80,8 +80,9 @@ export function SolarSystem() {
   const bloom = useSiteStore(bloomOn);
   const density = isMobile ? 0.6 : 1;
 
-  // Advance the shared clocks first (this component mounts first,
-  // so its frame callback runs before every body's).
+  // Runs after its children's default-priority frame callbacks (children
+  // subscribe first), before the render: positions read last frame's sim.t;
+  // shaders get this frame's uTime.
   useFrame((_, delta) => {
     // Settled on a section, orbital motion winds down: the camera rides
     // the focused planet, so every bit of orbit rotates the whole sky

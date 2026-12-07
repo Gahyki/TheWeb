@@ -71,8 +71,6 @@ export function CameraDirector() {
     shift: new Vector3(),
   }).current;
   const timeline = useRef<gsap.core.Timeline | null>(null);
-  /** True from timeline build until its onComplete — survives interrupts. */
-  const inFlight = useRef(false);
   /** Bodies whose moon reveals are currently (partially) lit. */
   const lit = useRef(new Set<BodyId>()).current;
   /**
@@ -151,7 +149,6 @@ export function CameraDirector() {
     const tl = gsap.timeline({
       defaults: { ease: "power3.inOut" },
       onComplete: () => {
-        inFlight.current = false;
         // The landing pose is authoritative: freeze the settled rotation
         // target at the azimuth the flight actually reached. Recomputing
         // the outward azimuth after arrival always differs slightly
@@ -164,7 +161,6 @@ export function CameraDirector() {
       },
     });
     timeline.current = tl;
-    inFlight.current = true;
 
     store.setMoving(true);
     store.setUiVisible(false);
@@ -220,7 +216,7 @@ export function CameraDirector() {
       if (proxy.travel >= 0.999 || !anchor.toId) {
         anchor.from.copy(vectors.center);
       } else {
-        const to = anchor.toId ? orbitPosition(anchor.toId, vectors.to) : ORIGIN;
+        const to = orbitPosition(anchor.toId, vectors.to);
         anchor.from
           .copy(vectors.center)
           .addScaledVector(to, -proxy.travel)

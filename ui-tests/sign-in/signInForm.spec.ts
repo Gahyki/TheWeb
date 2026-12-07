@@ -4,6 +4,7 @@ import {
   clickSun,
   expectHoleAboveForm,
   expectNormalLetterSpacing,
+  expectOutlineOnFocus,
   expectSeen,
   expectTouchSized,
   grayText,
@@ -444,11 +445,6 @@ test("an aria-disabled (busy) button dims, except under forced colors, where its
   await expect(submit).not.toHaveCSS("color", gray);
   await expect(submit).not.toHaveCSS("border-top-color", gray);
 });
-
-async function expectOutlineOnFocus(control: Locator) {
-  await control.focus();
-  await expect(control).toHaveCSS("outline-style", "solid");
-}
 
 /** Under forced colors: the closer, the wordmark it hands focus to, and a tab all show focus. */
 async function expectChromeOutlines(page: Page, closer: Locator) {

@@ -1,5 +1,15 @@
 @import "tailwindcss";
 
+:root {
+  /* Bottom tab bar height, excluding the home-indicator inset. */
+  --tab-bar: 56px;
+}
+
+/* Keeps text legible over bright wireframes, leaving what is above it untouched. */
+.scrim {
+  background-image: linear-gradient(to top, rgba(0, 0, 0, 0.92) 0%, rgba(0, 0, 0, 0.78) 55%, rgba(0, 0, 0, 0) 100%);
+}
+
 html,
 body,
 #root {

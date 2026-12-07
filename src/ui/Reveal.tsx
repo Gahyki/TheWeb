@@ -1,12 +1,11 @@
 import type { ReactNode } from "react";
 import { useSiteStore } from "../state/store";
 
-const EXIT_STAGGER_MS = 20;
-const EXIT_DURATION_MS = 400;
 /** Largest `i` any panel passes to Reveal (GithubPanel's footer). */
 const MAX_STAGGER_INDEX = 7;
-/** Time for the slowest Reveal to finish dissolving out. */
-export const PANEL_EXIT_MS = MAX_STAGGER_INDEX * EXIT_STAGGER_MS + EXIT_DURATION_MS;
+/** Per-`i` stagger: 45ms steps in, 20ms steps out. Literal so Tailwind emits them. */
+const ENTER_DELAY = ["delay-0", "delay-45", "delay-90", "delay-135", "delay-180", "delay-225", "delay-270", "delay-315"];
+const EXIT_DELAY = ["delay-0", "delay-20", "delay-40", "delay-60", "delay-80", "delay-100", "delay-120", "delay-140"];
 
 /**
  * Section content materializes out of the light structure: blurred and
@@ -26,18 +25,20 @@ export function Reveal({
   const uiVisible = useSiteStore((state) => state.uiVisible);
   const on = show ?? uiVisible;
   const reducedMotion = useSiteStore((state) => state.reducedMotion);
+  const step = Math.min(Math.max(0, i), MAX_STAGGER_INDEX);
+  // Exit keeps a touch of the stagger (reversed feel) so the panel
+  // dissolves rather than snapping out. Reduced motion collapses the
+  // choreography entirely: content appears and disappears instantly.
+  const timing = reducedMotion
+    ? "delay-0 duration-0"
+    : on
+      ? `${ENTER_DELAY[step]} duration-450`
+      : `${EXIT_DELAY[step]} duration-400`;
   return (
     <div
-      className={`transition-[opacity,transform,filter] ease-out ${
+      className={`transition-[opacity,transform,filter] ease-out ${timing} ${
         on ? "translate-y-0 opacity-100 blur-none" : "translate-y-3 opacity-0 blur-[6px]"
       } ${className}`}
-      style={{
-        // Exit keeps a touch of the stagger (reversed feel) so the panel
-        // dissolves rather than snapping out. Reduced motion collapses the
-        // choreography entirely: content appears and disappears instantly.
-        transitionDelay: reducedMotion ? "0ms" : on ? `${i * 45}ms` : `${i * EXIT_STAGGER_MS}ms`,
-        transitionDuration: reducedMotion ? "0ms" : on ? "450ms" : `${EXIT_DURATION_MS}ms`,
-      }}
     >
       {children}
     </div>

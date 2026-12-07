@@ -45,8 +45,7 @@ function DotGrid({ contributions }: { contributions: ContributionCalendar | null
             "aria-label": `${shownTotal} contributions in the last ${WEEKS_SHOWN} weeks`,
           }
         : { "aria-hidden": true })}
-      className="grid w-full max-w-[257px] grid-flow-col grid-rows-7 gap-[3px]"
-      style={{ gridAutoColumns: "minmax(0, 1fr)" }}
+      className="grid w-full max-w-[257px] grid-flow-col grid-rows-7 auto-cols-fr gap-[3px]"
     >
       {cells.map((alpha, index) => (
         <span

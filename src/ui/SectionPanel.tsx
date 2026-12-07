@@ -7,7 +7,6 @@ import { ContactPanel } from "./panels/ContactPanel";
 import { ExperiencePanel } from "./panels/ExperiencePanel";
 import { GithubPanel } from "./panels/GithubPanel";
 import { HomePanel } from "./panels/HomePanel";
-import { TAB_BAR_PX } from "./mobile/MobileChrome";
 import { MobileOverlay, SHEET_TITLES, SheetContent } from "./mobile/MobileSections";
 import { Sheet } from "./mobile/Sheet";
 import { ThinkingPanel } from "./panels/ThinkingPanel";
@@ -286,16 +285,7 @@ export function SectionPanel() {
               aria-label={BODY_MAP[id].sectionLabel}
               className="relative h-[100dvh] snap-start snap-always"
             >
-              <div
-                className="absolute inset-x-0 bottom-0 px-5 pt-20"
-                style={{
-                  paddingBottom: `calc(${TAB_BAR_PX}px + env(safe-area-inset-bottom) + 20px)`,
-                  // Scrim: keeps text legible over bright wireframes while
-                  // leaving the planet above it untouched.
-                  background:
-                    "linear-gradient(to top, rgba(0,0,0,0.92) 0%, rgba(0,0,0,0.78) 55%, rgba(0,0,0,0) 100%)",
-                }}
-              >
+              <div className="scrim absolute inset-x-0 bottom-0 px-5 pt-20 pb-[calc(var(--tab-bar)+env(safe-area-inset-bottom)+20px)]">
                 <div className="mx-auto max-w-xl">
                   <MobileOverlay id={id} onMore={() => setSheet(id)} />
                 </div>

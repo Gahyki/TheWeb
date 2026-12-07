@@ -45,18 +45,6 @@ export function Reveal({
   );
 }
 
-export function Eyebrow({
-  as: Tag = "p",
-  id,
-  children,
-}: {
-  as?: "p" | "h2";
-  id?: string;
-  children: ReactNode;
-}) {
-  return (
-    <Tag id={id} className="font-mono text-[10px] uppercase tracking-[0.4em] text-cyan-100/50">
-      {children}
-    </Tag>
-  );
+export function Eyebrow({ children }: { children: ReactNode }) {
+  return <p className="font-mono text-[10px] uppercase tracking-[0.4em] text-cyan-100/50">{children}</p>;
 }

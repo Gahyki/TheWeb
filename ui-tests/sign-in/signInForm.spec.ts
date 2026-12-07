@@ -34,7 +34,7 @@ async function openSignIn(page: Page, { tap = false } = {}) {
   await expect(dialog.getByLabel("Email")).toBeFocused();
   await expect(page).toHaveURL("/void");
   await expect(page).toHaveTitle(SIGN_IN_TITLE);
-  await expectSeen(dialog.getByRole("heading"), dialog.getByRole("button", { name: "Sign in" }));
+  await expectSeen(dialog.getByRole("button", { name: "Sign in" }));
   return dialog;
 }
 
@@ -69,8 +69,14 @@ async function bottomOf(locator: Locator) {
   return (box?.y ?? Number.POSITIVE_INFINITY) + (box?.height ?? 0);
 }
 
-async function headingTop(dialog: Locator) {
-  return (await dialog.getByRole("heading").boundingBox())?.y ?? Number.NaN;
+/** The top of the form, the first thing in the sign-in. */
+async function formTop(dialog: Locator) {
+  return (await dialog.locator("form").boundingBox())?.y ?? Number.NaN;
+}
+
+/** How far the sign-in has scrolled. A column that fits is centered, so its top moves without a scroll. */
+async function scrolledBy(dialog: Locator) {
+  return dialog.evaluate((node) => node.parentElement?.scrollTop ?? Number.NaN);
 }
 
 async function expectTabbedAboveBar(page: Page, dialog: Locator, bar: number) {
@@ -84,7 +90,7 @@ async function expectTabbedAboveBar(page: Page, dialog: Locator, bar: number) {
 /** The parts whose content scrolls sideways: a field by its name, anything else by its markup. */
 async function overflowing(dialog: Locator) {
   return dialog
-    .locator("h2, label, input, button")
+    .locator("label, input, button")
     .evaluateAll((elements) =>
       elements
         .filter((element) => element.scrollWidth > element.clientWidth)
@@ -140,6 +146,15 @@ test("the email field turns off autocorrect, autocapitalize, and spellcheck, and
   for (const field of [email, dialog.getByLabel("Password")]) {
     await expect(field).toHaveAttribute("required");
   }
+});
+
+test("only the button says Sign in: the dialog has no heading, yet its name is still Sign in", async ({ page }) => {
+  await openSignIn(page);
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toHaveAccessibleName("Sign in");
+  await expect(dialog.getByRole("heading")).toHaveCount(0);
+  await expect(page.getByText(/^sign in$/i), "one Sign in on the page").toHaveCount(1);
+  await expect(dialog.getByRole("button", { name: "Sign in" })).toHaveText("Sign in");
 });
 
 test("the form says method=post, so a native submit keeps the password out of the URL", async ({ page }) => {
@@ -576,9 +591,9 @@ test.describe("phone on its side", () => {
     const back = await page.getByRole("button", { name: "Back to the solar system" }).boundingBox();
     expect(back).toBeTruthy();
     const parts = await dialog
-      .locator("h2, input, button, [role=alert]")
+      .locator("label, input, button, [role=alert]")
       .evaluateAll((elements) => elements.map((element) => element.getBoundingClientRect().toJSON()));
-    expect(parts.length).toBe(5);
+    expect(parts.length).toBe(6);
     for (const part of parts as DOMRect[]) {
       expect(part.top, "below the top edge").toBeGreaterThanOrEqual(0);
       expect(part.bottom, "above the tab bar").toBeLessThanOrEqual(bar);
@@ -592,7 +607,7 @@ test.describe("phone on its side", () => {
   }) => {
     await page.setViewportSize({ width: 667, height: 320 });
     const dialog = await openSignIn(page, { tap: true });
-    expect(await headingTop(dialog), "the top is on screen").toBeGreaterThanOrEqual(0);
+    expect(await formTop(dialog), "the top is on screen").toBeGreaterThanOrEqual(0);
 
     const bar = await tabBarTop(page);
     await expectTabbedAboveBar(page, dialog, bar);
@@ -602,7 +617,7 @@ test.describe("phone on its side", () => {
     const alert = dialog.getByRole("alert");
     await expect(alert).toHaveText(UNAVAILABLE);
     await expect.poll(() => bottomOf(alert), "the error line is above the tab bar").toBeLessThanOrEqual(bar);
-    expect(await headingTop(dialog), "the error line pushed the top off screen").toBeLessThan(0);
+    expect(await scrolledBy(dialog), "the error line scrolled the sign-in").toBeGreaterThan(0);
 
     const cdp = await page.context().newCDPSession(page);
     const from = (await alert.boundingBox()) ?? { x: 0, y: 0, height: 0 };
@@ -616,7 +631,7 @@ test.describe("phone on its side", () => {
       });
     }
     await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
-    await expect.poll(() => headingTop(dialog), "scrolled back to the top").toBeGreaterThanOrEqual(0);
+    await expect.poll(() => scrolledBy(dialog), "scrolled back to the top").toBe(0);
   });
 
   test("at 568x320, the smallest phone on its side, the sign-in still sits in the right-hand column, beside the black hole; narrower, it stacks", async ({
@@ -666,9 +681,9 @@ test.describe("phone on its side", () => {
       const dialog = await openSignIn(page, { tap: true });
       const hole = await readSun(page);
       const lefts = await dialog
-        .locator("h2, label, input, button")
+        .locator("label, input, button")
         .evaluateAll((elements) => elements.map((element) => element.getBoundingClientRect().left));
-      expect(lefts.length).toBe(6);
+      expect(lefts.length).toBe(5);
       expect(Math.min(...lefts), "right of the disk").toBeGreaterThan(hole.x + hole.r * (3.2 / 2.3));
       await fillCredentials(dialog, LONGER_EMAIL);
       expect(await overflowing(dialog)).toEqual([]);
@@ -702,6 +717,14 @@ test.describe("a short, narrow window, like a desktop zoomed to 300-400%", () =>
       }) => {
         const dialog = await openSignIn(page);
         await expectStacked(page, dialog);
+        // Scrolled to the top, the fields start where the black hole's disk ends, give or take a pixel.
+        const email = dialog.getByLabel("Email");
+        await expect
+          .poll(async () => {
+            const hole = await readSun(page);
+            return ((await email.boundingBox())?.y ?? Number.NaN) - (hole.y + hole.r * (3.2 / 2.3));
+          }, "the Email field below the disk")
+          .toBeGreaterThan(-1);
         const bar = await tabBarTop(page);
         await expectTabbedAboveBar(page, dialog, bar);
         await fillCredentials(dialog);
@@ -713,13 +736,13 @@ test.describe("a short, narrow window, like a desktop zoomed to 300-400%", () =>
         await expect.poll(() => bottomOf(alert), "the error line is above the tab bar").toBeLessThanOrEqual(bar);
         expect(await overflowing(dialog)).toEqual([]);
 
-        expect(await headingTop(dialog), "the error line pushed the top off screen").toBeLessThan(0);
+        expect(await formTop(dialog), "the error line pushed the top off screen").toBeLessThan(0);
         const from = (await alert.boundingBox()) ?? { x: 0, y: 0 };
         await page.mouse.move(from.x + 10, from.y + 2);
         await expect
           .poll(async () => {
             await page.mouse.wheel(0, -40);
-            return headingTop(dialog);
+            return formTop(dialog);
           }, "a wheel scrolls back to the top")
           .toBeGreaterThanOrEqual(0);
       });

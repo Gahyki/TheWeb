@@ -240,6 +240,12 @@ export async function grayText(page: Page) {
   });
 }
 
+/** Focuses `control` and asserts it draws a solid focus outline. */
+export async function expectOutlineOnFocus(control: Locator) {
+  await control.focus();
+  await expect(control).toHaveCSS("outline-style", "solid");
+}
+
 /**
  * Waits for the flight to `id` to land, then asserts its section is really
  * shown (see expectSectionShown).

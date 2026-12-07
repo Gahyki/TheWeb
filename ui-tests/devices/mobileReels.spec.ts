@@ -1,6 +1,13 @@
 import { expect, type Page } from "@playwright/test";
 import { test } from "../fixtures";
-import { expectContentShown, expectNormalLetterSpacing, expectTouchSized, type Pose, tabBarTop } from "../helpers";
+import {
+  expectContentShown,
+  expectNormalLetterSpacing,
+  expectOutlineOnFocus,
+  expectTouchSized,
+  type Pose,
+  tabBarTop,
+} from "../helpers";
 
 /**
  * Phone reels layout: full-screen pages with the caption overlaid above a
@@ -236,4 +243,26 @@ test("the contact reel offers a single send-a-message action", async ({ page }) 
   const contact = page.locator('[data-section="sun"]');
   await expect(contact.getByRole("button", { name: "Send a message" })).toBeVisible();
   await expect(contact.getByText(/email me/i)).toHaveCount(0);
+});
+
+test("the reels' buttons and the GitHub sheet's close button and links keep a focus outline under forced colors", async ({
+  page,
+}) => {
+  await page.emulateMedia({ forcedColors: "active" });
+  await page.goto("/contact");
+  await settled(page, "sun");
+  await expectOutlineOnFocus(page.locator('[data-section="sun"]').getByRole("button", { name: "Send a message" }));
+
+  await page.goto("/github");
+  await settled(page, "mars");
+  const more = page.locator('[data-section="mars"]').getByRole("button", { name: /repositories/i });
+  await expectOutlineOnFocus(more);
+  await more.click();
+  const sheet = page.getByRole("dialog", { name: "GitHub" });
+  // The sheet focuses Close once it shows; focusing anything first would lose focus to it.
+  const close = sheet.getByRole("button", { name: "Close" });
+  await expect(close).toBeFocused();
+  await expect(close).toHaveCSS("outline-style", "solid");
+  await expectOutlineOnFocus(sheet.getByRole("link", { name: /TheWeb/ }));
+  await expectOutlineOnFocus(sheet.getByRole("link", { name: /github\.com\/Gahyki/ }));
 });

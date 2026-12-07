@@ -16,7 +16,7 @@ function MoreButton({ label, onClick }: { label: string; onClick: () => void }) 
     <button
       type="button"
       onClick={onClick}
-      className="flex h-11 items-center gap-2 self-start rounded-full border border-white/20 px-5 text-xs uppercase tracking-[0.25em] text-white/80 focus:outline-none focus-visible:ring-1 focus-visible:ring-white/60 active:bg-white/10"
+      className="flex h-11 items-center gap-2 self-start rounded-full border border-white/20 px-5 text-xs uppercase tracking-[0.25em] text-white/80 focus:outline-hidden focus-visible:ring-1 focus-visible:ring-white/60 active:bg-white/10"
     >
       {label}
       <span aria-hidden="true">↑</span>
@@ -81,7 +81,7 @@ function RepoRow({ repo }: { repo: FeaturedRepo }) {
       href={repo.url}
       target="_blank"
       rel="noopener noreferrer"
-      className="flex min-h-14 items-center justify-between gap-3 border-b border-white/10 py-3 focus:outline-none focus-visible:ring-1 focus-visible:ring-white/60 active:bg-white/5"
+      className="flex min-h-14 items-center justify-between gap-3 border-b border-white/10 py-3 focus:outline-hidden focus-visible:ring-1 focus-visible:ring-white/60 active:bg-white/5"
     >
       <span className="min-w-0">
         <span className="block font-mono text-sm uppercase tracking-[0.15em] text-white">{repo.name}</span>
@@ -248,7 +248,7 @@ function ContactOverlay({ onMore }: { onMore: () => void }) {
         <button
           type="button"
           onClick={onMore}
-          className="h-12 w-full rounded-full border border-white/30 bg-white/5 text-xs uppercase tracking-[0.3em] text-white focus:outline-none focus-visible:ring-1 focus-visible:ring-white/60 active:bg-white/15"
+          className="h-12 w-full rounded-full border border-white/30 bg-white/5 text-xs uppercase tracking-[0.3em] text-white focus:outline-hidden focus-visible:ring-1 focus-visible:ring-white/60 active:bg-white/15"
         >
           Send a message
         </button>
@@ -334,7 +334,7 @@ function GithubSheet() {
         href="https://github.com/Gahyki"
         target="_blank"
         rel="noopener noreferrer"
-        className="mt-3 flex h-12 items-center justify-center rounded-full border border-white/15 text-xs uppercase tracking-[0.3em] text-cyan-100/70 focus:outline-none focus-visible:ring-1 focus-visible:ring-white/60 active:bg-white/10"
+        className="mt-3 flex h-12 items-center justify-center rounded-full border border-white/15 text-xs uppercase tracking-[0.3em] text-cyan-100/70 focus:outline-hidden focus-visible:ring-1 focus-visible:ring-white/60 active:bg-white/10"
       >
         github.com/Gahyki →{failed ? " (live data unavailable)" : ""}
       </a>

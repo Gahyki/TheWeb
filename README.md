@@ -34,7 +34,7 @@ The Playwright specs sit in one folder per group under `ui-tests/`. CI runs each
 - `navigation/` — tabs, keyboard, deep links, Back/Forward, captions, no page flash on a tab switch, and a camera that holds still after each flight.
 - `motion/` — full-motion flights with bloom, frame pacing, and draw-call budgets.
 - `devices/` — phone layouts and the no-WebGL fallback.
-- `content/` — the contact form, the visual baselines, and the real API behind the Vite proxy.
+- `content/` — the contact form, the GitHub panel's forced-colors focus outlines, the visual baselines, and the real API behind the Vite proxy.
 - `black-hole/` — the sun's collapse into the black hole and back, and `/void`.
 - `sign-in/` — the sign-in form at `/void`: what opens and closes it (keys, the pill, the wordmark, tabs, the phone back button, Back/Forward, including Back from a phone section's open sheet), its title, layout, visibility, focus, forced-colors focus outlines, and messages.
 - `production/` — the built bundle under `vercel.json`'s headers (the `prod` Playwright project).

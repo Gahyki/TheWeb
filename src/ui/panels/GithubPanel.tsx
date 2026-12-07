@@ -86,7 +86,7 @@ export function GithubPanel() {
               href={repo.url}
               target="_blank"
               rel="noopener noreferrer"
-              className="block border border-white/10 bg-black/40 px-5 py-3 backdrop-blur-sm transition-colors duration-300 hover:border-white/25 focus:outline-none focus-visible:ring-1 focus-visible:ring-white/60"
+              className="block border border-white/10 bg-black/40 px-5 py-3 backdrop-blur-sm transition-colors duration-300 hover:border-white/25 focus:outline-hidden focus-visible:ring-1 focus-visible:ring-white/60"
             >
               <div className="flex items-baseline justify-between gap-4">
                 <span className="font-mono text-xs uppercase tracking-[0.2em] text-white">
@@ -109,7 +109,7 @@ export function GithubPanel() {
           href="https://github.com/Gahyki"
           target="_blank"
           rel="noopener noreferrer"
-          className="text-[11px] uppercase tracking-[0.3em] text-cyan-100/60 transition-colors hover:text-white focus:outline-none focus-visible:ring-1 focus-visible:ring-white/60"
+          className="text-[11px] uppercase tracking-[0.3em] text-cyan-100/60 transition-colors hover:text-white focus:outline-hidden focus-visible:ring-1 focus-visible:ring-white/60"
         >
           github.com/Gahyki →{failed ? " (live data unavailable)" : ""}
         </a>

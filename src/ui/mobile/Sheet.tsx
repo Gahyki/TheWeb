@@ -86,7 +86,7 @@ export function Sheet({
             type="button"
             onClick={onClose}
             aria-label="Close"
-            className="-mr-2 flex h-11 w-11 items-center justify-center text-xl leading-none text-white/60 focus:outline-none focus-visible:ring-1 focus-visible:ring-white/60"
+            className="-mr-2 flex h-11 w-11 items-center justify-center text-xl leading-none text-white/60 focus:outline-hidden focus-visible:ring-1 focus-visible:ring-white/60"
           >
             ×
           </button>

@@ -1,7 +1,7 @@
 import { type FormEvent, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { signInBeside, useSiteStore } from "../../state/store";
 import { fieldClasses, labelClasses, submitClasses } from "../fields";
-import { Eyebrow, Reveal } from "../Reveal";
+import { Reveal } from "../Reveal";
 
 type Outcome = { error: string };
 
@@ -12,7 +12,6 @@ export default function SignInDialog({ shown, opener }: { shown: boolean; opener
   const large = useSiteStore((state) => state.isMobile);
   const beside = useSiteStore(signInBeside);
   const reducedMotion = useSiteStore((state) => state.reducedMotion);
-  const titleId = useId();
   const errorId = useId();
   const rootRef = useRef<HTMLDivElement>(null);
   const revealed = useRef(false);
@@ -114,12 +113,13 @@ export default function SignInDialog({ shown, opener }: { shown: boolean; opener
       <div
         ref={rootRef}
         role="dialog"
-        aria-labelledby={titleId}
+        aria-label="Sign in"
         inert={!shown}
         className={
           beside
             ? `my-auto ml-auto w-[46%] max-w-xl ${sidewaysPhone ? "pl-4 pr-[calc(72px+env(safe-area-inset-right))]" : "px-10"}`
-            : "relative mt-auto w-full px-5 pt-20 pb-[calc(var(--tab-bar)+env(safe-area-inset-bottom)+20px)]"
+            : // 111px: in a 256px-tall window scrolled to the top, the fields start where the black hole's disk ends.
+              "relative mt-auto w-full px-5 pt-[111px] pb-[calc(var(--tab-bar)+env(safe-area-inset-bottom)+20px)]"
         }
       >
         {!beside && (
@@ -136,11 +136,6 @@ export default function SignInDialog({ shown, opener }: { shown: boolean; opener
           }`}
         >
           <Reveal show={shown} i={0}>
-            <Eyebrow as="h2" id={titleId}>
-              Sign in
-            </Eyebrow>
-          </Reveal>
-          <Reveal show={shown} i={1}>
             <form method="post" className={`flex flex-col ${large ? "gap-4" : "gap-3"}`} onSubmit={submitCredentials}>
               <label className={labelClasses(large)}>
                 Email
@@ -176,7 +171,7 @@ export default function SignInDialog({ shown, opener }: { shown: boolean; opener
               </button>
             </form>
           </Reveal>
-          <Reveal show={shown} i={2}>
+          <Reveal show={shown} i={1}>
             <p className={`${textSize} font-light text-cyan-100/80`} role="status" aria-live="polite">
               {progress}
             </p>

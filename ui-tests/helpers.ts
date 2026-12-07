@@ -70,6 +70,26 @@ export async function waitForSunPhase(page: Page, phase: Sun["phase"], timeout =
   );
 }
 
+/** Waits until the black hole's shader programs are prebuilt, so a first collapse doesn't build them mid-flight. */
+export async function waitForBlackHoleShaders(page: Page): Promise<void> {
+  await expect
+    .poll(() => page.evaluate(() => (window as unknown as { __hole?: Hole }).__hole?.warm ?? null), {
+      message: "the black hole's shaders never prebuilt",
+      timeout: 10_000,
+    })
+    .toBe(true);
+}
+
+/** Asserts the black hole is centered and above the stacked form: its center in the top 40% of the viewport. */
+export async function expectHoleAboveForm(page: Page): Promise<void> {
+  const { width, height } = page.viewportSize() ?? { width: 0, height: 0 };
+  await expect
+    .poll(async () => Math.abs((await readSun(page)).x - width / 2), { message: "centered", timeout: 15_000 })
+    .toBeLessThan(2);
+  const hole = await readSun(page);
+  expect(hole.y, "above the form").toBeLessThan(height * 0.4);
+}
+
 /** Waits until a click on the sun would open the black hole. */
 export async function waitForArmedSun(page: Page): Promise<Sun> {
   await expect
@@ -123,7 +143,7 @@ export async function waitForArrival(page: Page, view: string, timeout = 30_000)
 }
 
 /** Max tolerated azimuth drift after landing (radians, ≈0.6°). */
-export const MAX_DRIFT = 0.01;
+const MAX_DRIFT = 0.01;
 
 export async function readAzimuth(page: Page): Promise<number> {
   const azimuth = await page.evaluate(
@@ -222,11 +242,19 @@ export async function grayText(page: Page) {
 
 /**
  * Waits for the flight to `id` to land, then asserts its section is really
- * shown: Playwright's visibility and viewport checks ignore opacity and
- * pointer-events.
+ * shown (see expectSectionShown).
  */
 export async function expectContentShown(page: Page, id: string) {
   await waitForArrival(page, id);
+  await expectSectionShown(page, id);
+}
+
+/**
+ * Asserts the section `id` is really shown, without waiting for a landing:
+ * Playwright's visibility and viewport checks ignore opacity and
+ * pointer-events.
+ */
+export async function expectSectionShown(page: Page, id: string) {
   const root = page.locator("[data-scroll-root]");
   await expect(root).toHaveCSS("opacity", "1");
   await expect(root).toHaveCSS("pointer-events", "auto");
@@ -308,4 +336,110 @@ export function expectWithinBand(actual: number, expected: number, label: string
   expect(Math.abs(actual / expected - 1), `${label}: ${actual} lit vs ${expected}`).toBeLessThan(
     LIT_BAND,
   );
+}
+
+/** The armed sun before a collapse, a clip around it, and the clip's lit-pixel count. */
+export type ArmedSun = { sun: Sun; clip: Clip; lit: number };
+
+/** Waits for the armed sun and measures it, as the baseline for expectSunRestored. */
+export async function measureArmedSun(page: Page): Promise<ArmedSun> {
+  const sun = await waitForArmedSun(page);
+  const clip = around(page, sun.x, sun.y, sun.r * 1.3);
+  const [lit] = await litIn(page, clip);
+  return { sun, clip, lit };
+}
+
+/**
+ * Asserts the sun is whole again after a close: idle, armed, `before`'s size,
+ * and lit within LIT_BAND of `before`. Phase "idle" already means every
+ * singularity value, progress and infall included, is 0.
+ */
+export async function expectSunRestored(
+  page: Page,
+  before: ArmedSun,
+  label: string,
+  timeout = 30_000,
+): Promise<void> {
+  await waitForSunPhase(page, "idle", timeout);
+  await expect
+    .poll(async () => (await readSun(page)).armed, { message: `${label}: armed again`, timeout })
+    .toBe(true);
+  const after = await readSun(page);
+  expect(Math.abs(after.r - before.sun.r), `${label}: sun size`).toBeLessThan(0.5);
+  await expect
+    .poll(
+      async () => {
+        const [lit] = await litIn(page, before.clip);
+        return Math.abs(lit / before.lit - 1);
+      },
+      { message: `${label}: sun lit vs ${before.lit} before`, timeout },
+    )
+    .toBeLessThan(LIT_BAND);
+}
+
+/** One `window.__sun` as recorded by recordSunFrames, with the sign-in form's state and FrameCap's `active` flag. */
+export type SunFrame = Pick<Sun, "phase" | "progress" | "infall" | "x" | "y" | "r" | "earth"> & {
+  form: "none" | "inert" | "live";
+  /** `window.__perf.active`, or null while `window.__perf` is unset. */
+  active: boolean | null;
+};
+
+/**
+ * Records a SunFrame each time SunGate writes `window.__sun` (once per
+ * rendered frame), from now or, with `fromLoad`, from each page load.
+ * Resolves with a drain: it returns the frames recorded since its last call.
+ */
+export async function recordSunFrames(page: Page, { fromLoad = false } = {}): Promise<() => Promise<SunFrame[]>> {
+  const install = () => {
+    const w = window as unknown as { __sun?: Sun; __perf?: Perf; __sunFrames: SunFrame[] };
+    const frames: SunFrame[] = [];
+    w.__sunFrames = frames;
+    let current = w.__sun;
+    // Recorded at the write itself, so the form state is from the same moment
+    // as the __sun it is paired with.
+    Object.defineProperty(w, "__sun", {
+      configurable: true,
+      get: () => current,
+      set: (sun: Sun) => {
+        current = sun;
+        const form = document.querySelector<HTMLElement>('[role="dialog"]');
+        frames.push({
+          phase: sun.phase,
+          progress: sun.progress,
+          infall: sun.infall,
+          x: sun.x,
+          y: sun.y,
+          r: sun.r,
+          earth: sun.earth,
+          form: form ? (form.inert ? "inert" : "live") : "none",
+          active: w.__perf?.active ?? null,
+        });
+      },
+    });
+  };
+  await (fromLoad ? page.addInitScript(install) : page.evaluate(install));
+  return () => page.evaluate(() => (window as unknown as { __sunFrames: SunFrame[] }).__sunFrames.splice(0));
+}
+
+/**
+ * Asserts, over frames from recordSunFrames, that the sign-in form mounted
+ * inert while the sun collapsed and went live only once the hole formed with
+ * the planets gone.
+ */
+export function expectFormWaitsForPlanets(frames: SunFrame[], label: string) {
+  const formed = frames.findIndex((frame) => frame.phase === "formed");
+  expect(formed, `${label}: a formed frame`).toBeGreaterThan(0);
+  const before = frames.slice(0, formed);
+  expect(
+    before.filter((frame) => frame.form === "live"),
+    `${label}: live before formed`,
+  ).toEqual([]);
+  expect(
+    frames.filter((frame) => frame.form === "live" && frame.infall < 1),
+    `${label}: live before the planets are gone`,
+  ).toEqual([]);
+  expect(
+    before.filter((frame) => frame.phase === "collapsing" && frame.form === "inert").length,
+    `${label}: mounted inert while collapsing`,
+  ).toBeGreaterThan(0);
 }

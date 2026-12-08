@@ -1,0 +1,38 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { after, before, describe, test } from "node:test";
+import { createPool } from "../server/betterAuth.js";
+import { cookieHeader, startAuthApi, totpCode } from "./authHarness.js";
+
+// Opt-in: TEST_DATABASE_URL must point at an EMPTY database on this machine.
+const databaseUrl = process.env.TEST_DATABASE_URL;
+
+describe("owner sign-in on Postgres", { skip: !databaseUrl && "TEST_DATABASE_URL is not set" }, () => {
+  const pool = databaseUrl ? createPool(databaseUrl) : undefined;
+  let harness: Awaited<ReturnType<typeof startAuthApi>>;
+
+  before(async () => {
+    if (!pool || !databaseUrl || !["localhost", "127.0.0.1"].includes(new URL(databaseUrl).hostname)) {
+      throw new Error("TEST_DATABASE_URL must be a local database.");
+    }
+    await pool.query(await readFile(new URL("../db/migrations/0001_better_auth.sql", import.meta.url), "utf8"));
+    harness = await startAuthApi(pool);
+  });
+  after(async () => {
+    await harness?.api.close();
+    await pool?.end();
+  });
+
+  test("set-up, password + TOTP, backup code, and the session marker all persist", async () => {
+    const enrollment = await harness.setUpOwner();
+    const totp = await harness.signIn({ path: "/two-factor/verify-totp", code: totpCode(enrollment.totpURI) });
+    assert.equal((await harness.me(cookieHeader(totp.cookies))).status, 200);
+    const backup = await harness.signIn({ path: "/two-factor/verify-backup-code", code: enrollment.backupCodes[0] });
+    assert.equal((await harness.me(cookieHeader(backup.cookies))).status, 200);
+
+    const marked = await pool?.query('select "twoFactorVerified" from "session"');
+    assert.deepEqual(marked?.rows.map((row) => row.twoFactorVerified), [true, true]);
+    const limits = await pool?.query('select count(*)::int as rows from "rateLimit"');
+    assert.ok((limits?.rows[0].rows ?? 0) > 0);
+  });
+});

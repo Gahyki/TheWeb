@@ -43,7 +43,9 @@ Run one group as CI does with `UI_GROUP=<folder> npm run test:ui`; outside `prod
 
 ## API
 
-The API exposes `GET /api/health`, `GET /api/age`, `GET /api/github`, and `POST /api/contact`.
+The API exposes `GET /api/health`, `GET /api/age`, `GET /api/github`, `POST /api/contact`, and owner sign-in under `/api/auth/*` plus `GET /api/me`.
+
+- **Owner sign-in:** Better Auth with Postgres; password plus a TOTP or backup code. `GET /api/me` returns 200 only for `AUTH_OWNER_EMAIL` after both steps, and 503 while sign-in is not configured. Setup: [docs/owner-sign-in.md](docs/owner-sign-in.md).
 
 - **Age:** configure `PROFILE_BIRTH_YEAR`, `PROFILE_BIRTH_MONTH`, and `PROFILE_TIME_ZONE` server-side. Only the computed age is returned; the browser caches it for one hour.
 - **GitHub:** proxies the GitHub API with a one-hour server-side cache, CDN caching (`s-maxage`), a failure backoff, and stale data when a refresh fails. Without `GITHUB_TOKEN` it returns featured repositories only; with a token it also returns the real contribution calendar shown on the GitHub section. Use a fine-grained token with **no repository access** — a token that can read private repos would publish private-repo contribution counts in the public calendar. `GITHUB_USERNAME` defaults to `Gahyki`.

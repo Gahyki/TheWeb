@@ -2,7 +2,7 @@ import { createHmac, randomBytes } from "node:crypto";
 import type { BetterAuthOptions } from "better-auth";
 import { parseAuthConfig } from "../server/authConfig.js";
 import { createApp } from "../server/app.js";
-import { createAuth } from "../server/betterAuth.js";
+import { createAuth, createPool } from "../server/betterAuth.js";
 import { beginTotpEnrollment, createOwner, finishTotpEnrollment } from "../scripts/ownerSetup.js";
 import { startApiServer } from "./apiServer.js";
 
@@ -105,3 +105,15 @@ export const emptyMemoryDb = () => ({
   twoFactor: [],
   rateLimit: [],
 });
+
+/** A pg pool on a closed port that counts connection attempts; each attempt fails at once. */
+export function closedPool() {
+  const pool = createPool("postgres://unused@127.0.0.1:1/unused");
+  let connects = 0;
+  const connect = pool.connect.bind(pool) as (...args: unknown[]) => unknown;
+  pool.connect = ((...args: unknown[]) => {
+    connects += 1;
+    return connect(...args);
+  }) as typeof pool.connect;
+  return { pool, connects: () => connects };
+}

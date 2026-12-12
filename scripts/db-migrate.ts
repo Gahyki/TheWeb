@@ -1,0 +1,42 @@
+// Applies db/migrations/*.sql in name order, each in its own transaction, once.
+// Use the provider's direct (unpooled) connection string.
+import { readdir, readFile } from "node:fs/promises";
+import { parseDatabaseUrl } from "../server/authConfig.js";
+import { createPool } from "../server/betterAuth.js";
+
+const databaseUrl = process.env.DATABASE_URL_UNPOOLED || process.env.DATABASE_URL;
+if (!databaseUrl) {
+  throw new Error("Set DATABASE_URL_UNPOOLED (or DATABASE_URL).");
+}
+const directory = new URL("../db/migrations/", import.meta.url);
+const files = (await readdir(directory)).filter((name) => name.endsWith(".sql")).sort();
+const pool = createPool(parseDatabaseUrl(databaseUrl));
+const client = await pool.connect();
+try {
+  await client.query(
+    'create table if not exists "schemaMigration" ("name" text primary key, "appliedAt" timestamptz not null default now())',
+  );
+  const applied = new Set(
+    (await client.query<{ name: string }>('select "name" from "schemaMigration"')).rows.map((row) => row.name),
+  );
+  for (const name of files) {
+    if (applied.has(name)) {
+      continue;
+    }
+    const sql = await readFile(new URL(name, directory), "utf8");
+    await client.query("begin");
+    try {
+      await client.query(sql);
+      await client.query('insert into "schemaMigration" ("name") values ($1)', [name]);
+      await client.query("commit");
+    } catch (error) {
+      await client.query("rollback");
+      throw error;
+    }
+    console.log(`Applied ${name}.`);
+  }
+  console.log("Database is up to date.");
+} finally {
+  client.release();
+  await pool.end();
+}

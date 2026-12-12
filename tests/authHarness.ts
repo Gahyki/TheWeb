@@ -1,0 +1,107 @@
+import { createHmac, randomBytes } from "node:crypto";
+import type { BetterAuthOptions } from "better-auth";
+import { parseAuthConfig } from "../server/authConfig.js";
+import { createApp } from "../server/app.js";
+import { createAuth } from "../server/betterAuth.js";
+import { beginTotpEnrollment, createOwner, finishTotpEnrollment } from "../scripts/ownerSetup.js";
+import { startApiServer } from "./apiServer.js";
+
+export const ORIGIN = "http://localhost:5173";
+export const OWNER_EMAIL = "owner@example.com";
+export const OWNER_PASSWORD = "correct horse battery staple";
+
+export function authEnv(): NodeJS.ProcessEnv {
+  return {
+    APP_ORIGIN: ORIGIN,
+    BETTER_AUTH_URL: ORIGIN,
+    BETTER_AUTH_SECRET: randomBytes(32).toString("hex"),
+    DATABASE_URL: "postgres://unused@127.0.0.1:5432/unused",
+    AUTH_OWNER_EMAIL: OWNER_EMAIL,
+  };
+}
+
+/** RFC 6238 code for an otpauth:// URI, as an authenticator app would compute it. */
+export function totpCode(uri: string, at = Date.now()) {
+  const secret = new URL(uri).searchParams.get("secret") ?? "";
+  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+  let bits = "";
+  for (const char of secret.replace(/=+$/, "").toUpperCase()) {
+    bits += alphabet.indexOf(char).toString(2).padStart(5, "0");
+  }
+  const key = Buffer.from((bits.match(/.{8}/g) ?? []).map((byte) => Number.parseInt(byte, 2)));
+  const counter = Buffer.alloc(8);
+  counter.writeBigUInt64BE(BigInt(Math.floor(at / 1000 / 30)));
+  const digest = createHmac("sha1", key).update(counter).digest();
+  const offset = digest[digest.length - 1] & 0xf;
+  return ((digest.readUInt32BE(offset) & 0x7fffffff) % 1_000_000).toString().padStart(6, "0");
+}
+
+/** name=value pairs from Set-Cookie, skipping cookies being cleared. */
+export function cookiesOf(source: Response | Headers) {
+  const headers = source instanceof Headers ? source : source.headers;
+  return new Map(
+    headers
+      .getSetCookie()
+      .map((cookie) => cookie.split(";")[0].split("="))
+      .filter(([, value]) => value !== "")
+      .map(([name, ...value]) => [name, value.join("=")]),
+  );
+}
+
+export const cookieHeader = (cookies: Map<string, string>) =>
+  [...cookies].map(([name, value]) => `${name}=${value}`).join("; ");
+
+export async function startAuthApi(database: BetterAuthOptions["database"], env = authEnv()) {
+  const settings = parseAuthConfig(env, [ORIGIN]);
+  if (!("config" in settings)) {
+    throw new Error("Test auth settings are invalid.");
+  }
+  const scriptAuth = createAuth(settings.config, database, "script");
+  const api = await startApiServer(createApp({ env, authDatabase: database }));
+  let ipCounter = 0;
+
+  /** POST to /api/auth from the site's origin, like the browser; a fresh client IP unless one is given. */
+  const post = (path: string, body: unknown, init: { cookie?: string; ip?: string; origin?: string } = {}) => {
+    ipCounter += 1;
+    return fetch(`${api.baseUrl}/api/auth${path}`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-forwarded-for": init.ip ?? `198.51.100.${ipCounter % 250}`,
+        origin: init.origin ?? ORIGIN,
+        ...(init.cookie ? { cookie: init.cookie } : {}),
+      },
+      body: JSON.stringify(body),
+    });
+  };
+
+  const me = (cookie?: string) =>
+    fetch(`${api.baseUrl}/api/me`, { headers: cookie ? { cookie } : {} });
+
+  /** Creates the owner and sets up TOTP the way scripts/create-owner.ts does. */
+  const setUpOwner = async () => {
+    await createOwner(scriptAuth, OWNER_EMAIL, OWNER_PASSWORD);
+    const enrollment = await beginTotpEnrollment(scriptAuth, OWNER_EMAIL, OWNER_PASSWORD);
+    await finishTotpEnrollment(scriptAuth, enrollment, totpCode(enrollment.totpURI));
+    return enrollment;
+  };
+
+  /** Password step, then the second factor: returns the final response and cookies. */
+  const signIn = async (secondFactor: { path: string; code: string }) => {
+    const first = await post("/sign-in/email", { email: OWNER_EMAIL, password: OWNER_PASSWORD });
+    const pending = cookiesOf(first);
+    const second = await post(secondFactor.path, { code: secondFactor.code }, { cookie: cookieHeader(pending) });
+    return { first, second, cookies: cookiesOf(second) };
+  };
+
+  return { api, scriptAuth, post, me, setUpOwner, signIn };
+}
+
+export const emptyMemoryDb = () => ({
+  user: [],
+  session: [],
+  account: [],
+  verification: [],
+  twoFactor: [],
+  rateLimit: [],
+});

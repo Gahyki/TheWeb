@@ -25,8 +25,12 @@ test("the SPA rewrite serves index.html for app paths and never for /api", () =>
   for (const path of APP_PATHS) {
     assert.equal(rewriteOf(path), "/index.html", path);
   }
-  for (const path of ["/api", "/api/", "/api/health", "/api/contact"]) {
+  for (const path of ["/api", "/api/", "/api/health", "/api/contact", "/api/me", "/api/authority"]) {
     assert.equal(rewriteOf(path), undefined, path);
+  }
+  // Vercel maps one file per path, so nested Better Auth routes share api/index.ts.
+  for (const path of ["/api/auth/sign-in/email", "/api/auth/two-factor/verify-totp"]) {
+    assert.equal(rewriteOf(path), "/api", path);
   }
 });
 

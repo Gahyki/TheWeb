@@ -1,6 +1,10 @@
+import type { BetterAuthOptions } from "better-auth";
+import { toNodeHandler } from "better-auth/node";
 import express, { type ErrorRequestHandler } from "express";
 import rateLimit from "express-rate-limit";
 import helmet from "helmet";
+import { parseAuthConfig } from "./authConfig.js";
+import { type Auth, createAuth, createPool, HTTP_AUTH_PATHS } from "./betterAuth.js";
 import {
   getSmtpConfig,
   sendContactMessage,
@@ -8,6 +12,7 @@ import {
 } from "./contact.js";
 import { parseContact } from "./contactInput.js";
 import { createGithubService } from "./getGithubApi.js";
+import { createRequireOwner } from "./ownerGate.js";
 import { getProfileAge, parseProfileBirthMonth } from "./profileAge.js";
 
 type AppOptions = {
@@ -15,6 +20,8 @@ type AppOptions = {
   sendEmail?: (message: ContactMessage) => Promise<void>;
   contactRateLimit?: number;
   githubFetch?: typeof fetch;
+  /** Replaces the Postgres pool, e.g. with an in-memory adapter in tests. */
+  authDatabase?: BetterAuthOptions["database"];
 };
 
 function parseInteger(
@@ -68,13 +75,54 @@ export function createApp(options: AppOptions = {}) {
       .filter(Boolean),
   );
 
+  const authSettings = parseAuthConfig(env, allowedOrigins);
+  if ("error" in authSettings) {
+    console.error("Sign-in is not configured.", authSettings.error);
+  }
+  const authConfig = "config" in authSettings ? authSettings.config : undefined;
+  let auth: Auth | undefined;
+  let authHandler: ReturnType<typeof toNodeHandler> | undefined;
+  const getAuth = () => {
+    if (authConfig && !auth) {
+      auth = createAuth(authConfig, options.authDatabase ?? createPool(authConfig.databaseUrl));
+      authHandler = toNodeHandler(auth);
+    }
+    return auth;
+  };
+
   app.disable("x-powered-by");
   app.set("trust proxy", trustedProxyHops);
   app.use(helmet());
-  app.use(express.json({ limit: "10kb", strict: true }));
   app.use("/api", (_request, response, next) => {
     response.setHeader("Cache-Control", "no-store");
     next();
+  });
+  // Filtered before Better Auth, whose rate limiter stores a row for every path it sees.
+  app.use("/api/auth", (request, response, next) => {
+    if (!getAuth()) {
+      response.status(503).json({ error: "Sign-in is not configured." });
+      return;
+    }
+    if (!HTTP_AUTH_PATHS.has(request.path)) {
+      response.status(404).json({ error: "Not found." });
+      return;
+    }
+    if (request.is("application/json") === false) {
+      response.status(415).json({ error: "Content-Type must be application/json." });
+      return;
+    }
+    next();
+  });
+  // Caps every body, auth included; Better Auth reuses the parsed body.
+  app.use(express.json({ limit: "10kb", strict: true }));
+  app.all("/api/auth/*splat", async (request, response) => {
+    if (authHandler) {
+      await authHandler(request, response);
+    }
+  });
+
+  app.get("/api/me", createRequireOwner(getAuth, authConfig?.ownerEmail), (_request, response) => {
+    response.json({ email: response.locals.owner.email });
   });
 
   app.get("/api/health", (_request, response) => {

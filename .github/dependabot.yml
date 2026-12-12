@@ -5,6 +5,9 @@ updates:
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
+    # Auto-merged updates run next to the production auth secrets; give bad releases time to be pulled.
+    cooldown:
+      default-days: 7
     groups:
       # Majors for lockstep ecosystems must land in ONE PR — separate
       # vite/plugin-react PRs deadlock on each other's peer ranges.

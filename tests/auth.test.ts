@@ -235,7 +235,8 @@ describe("owner sign-in", () => {
 
   for (const [label, shape] of [
     ["an empty copy after it", (name: string, value: string) => `${name}=${value}; ${name}=`],
-    ["a quoted value", (name: string, value: string) => `${name}="${value}Q`],
+    ["an opening quote and no closing one", (name: string, value: string) => `${name}="${value}Q`],
+    ["another cookie before it", (name: string, value: string) => `theme=dark; ${name}=${value}`],
   ] as const) {
     test(`a session cookie sent with ${label} still signs out`, async () => {
       const { cookies } = await harness.signIn({ path: "/two-factor/verify-totp", code: totpCode(totpURI) });
@@ -298,12 +299,6 @@ describe("owner sign-in", () => {
 describe("requests without a sign-in cookie", () => {
   const calls: string[] = [];
   let harness: Awaited<ReturnType<typeof startAuthApi>>;
-  const getSession = (cookie?: string, method = "GET") =>
-    fetch(`${harness.api.baseUrl}/api/auth/get-session`, {
-      method,
-      headers: { origin: ORIGIN, "x-forwarded-for": "198.51.100.251", ...(cookie ? { cookie } : {}) },
-    });
-
   before(async () => {
     harness = await startAuthApi(countingAdapter(memoryAdapter(emptyMemoryDb()), calls));
   });
@@ -351,10 +346,14 @@ describe("requests without a sign-in cookie", () => {
 
   test("a wrong method or mount spelling is 404 without the database", async () => {
     calls.length = 0;
-    assert.equal((await getSession(undefined, "POST")).status, 404);
-    for (const path of ["/api/auth/sign-out", "/api/auth/two-factor/verify-totp", "/api/auth/sign-in/email"]) {
-      const response = await fetch(`${harness.api.baseUrl}${path}`, { headers: { origin: ORIGIN } });
-      assert.equal(response.status, 404, path);
+    for (const [method, path] of [
+      ["POST", "/get-session"],
+      ["GET", "/sign-out"],
+      ["GET", "/two-factor/verify-totp"],
+      ["GET", "/sign-in/email"],
+    ]) {
+      const response = await fetch(`${harness.api.baseUrl}/api/auth${path}`, { method, headers: { origin: ORIGIN } });
+      assert.equal(response.status, 404, `${method} ${path}`);
     }
     const upper = await fetch(`${harness.api.baseUrl}/API/AUTH/get-session`, {
       headers: { origin: ORIGIN, cookie: "better-auth.session_token=x" },

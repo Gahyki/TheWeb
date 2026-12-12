@@ -13,6 +13,7 @@
     "db:generate": "tsx scripts/db-generate-migration.ts",
     "db:migrate": "tsx scripts/db-migrate.ts",
     "owner:create": "tsx scripts/create-owner.ts",
+    "owner:reset": "tsx scripts/reset-owner.ts",
     "owner:sign-out": "tsx scripts/sign-out-owner.ts",
     "build:server": "tsc -p tsconfig.server.json --noEmit false --outDir build/server",
     "build": "npm run typecheck && npm run build:server && vite build",

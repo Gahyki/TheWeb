@@ -2,8 +2,9 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { after, before, describe, test } from "node:test";
 import { createPool } from "../server/betterAuth.js";
+import { beginTotpEnrollment, createOwner, deleteOwner, finishTotpEnrollment } from "../scripts/ownerSetup.js";
 import { takeSignInBudget } from "../server/signInBudget.js";
-import { cookieHeader, startAuthApi, totpCode } from "./authHarness.js";
+import { cookieHeader, cookiesOf, OWNER_EMAIL, startAuthApi, totpCode } from "./authHarness.js";
 
 // Opt-in locally, required in CI: TEST_DATABASE_URL must point at an EMPTY database on this machine.
 const databaseUrl = process.env.TEST_DATABASE_URL;
@@ -66,5 +67,21 @@ describe("owner sign-in on Postgres", { skip: !databaseUrl && !process.env.GITHU
       Array.from({ length: 30 }, () => takeSignInBudget(harness.scriptAuth, { perMinute: 20, perHour: 40 }, now)),
     );
     assert.equal(answers.filter((answer) => answer === undefined).length, 20);
+  });
+
+  test("a reset deletes the owner's rows and sets the account up again", async () => {
+    await deleteOwner(harness.scriptAuth, OWNER_EMAIL);
+    const left = await pool?.query(
+      'select (select count(*) from "user")::int + (select count(*) from "session")::int' +
+        ' + (select count(*) from "account")::int + (select count(*) from "twoFactor")::int as rows',
+    );
+    assert.equal(left?.rows[0].rows, 0);
+    const password = "a different long passphrase";
+    await createOwner(harness.scriptAuth, OWNER_EMAIL, password);
+    const fresh = await beginTotpEnrollment(harness.scriptAuth, OWNER_EMAIL, password);
+    await finishTotpEnrollment(harness.scriptAuth, fresh, totpCode(fresh.totpURI));
+    const step = cookieHeader(cookiesOf(await harness.post("/sign-in/email", { email: OWNER_EMAIL, password })));
+    const signedIn = await harness.post("/two-factor/verify-totp", { code: totpCode(fresh.totpURI) }, { cookie: step });
+    assert.equal((await harness.me(cookieHeader(cookiesOf(signedIn)))).status, 200);
   });
 });

@@ -5,7 +5,15 @@ import { memoryAdapter } from "better-auth/adapters/memory";
 import { parseAuthConfig } from "../server/authConfig.js";
 import { createApp } from "../server/app.js";
 import { createAuth } from "../server/betterAuth.js";
-import { beginTotpEnrollment, createOwner, finishTotpEnrollment, signOutEverywhere } from "../scripts/ownerSetup.js";
+import {
+  beginTotpEnrollment,
+  createOwner,
+  deleteOwner,
+  finishTotpEnrollment,
+  isCurrentPassword,
+  readSignInRecord,
+  signOutEverywhere,
+} from "../scripts/ownerSetup.js";
 import { createOwnerSignIn, MESSAGES } from "../src/ui/signIn/ownerSignIn.js";
 import { startApiServer } from "./apiServer.js";
 import {
@@ -539,6 +547,82 @@ describe("the global sign-in budget", () => {
     } finally {
       await api.close();
     }
+  });
+});
+
+describe("resetting the owner", () => {
+  const db = emptyMemoryDb();
+  let harness: Awaited<ReturnType<typeof startAuthApi>>;
+  before(async () => {
+    harness = await startAuthApi(memoryAdapter(db));
+  });
+  after(() => harness.api.close());
+
+  test("only the new password and TOTP sign in afterwards", async () => {
+    const old = await harness.setUpOwner();
+    const { cookies } = await harness.signIn({ path: "/two-factor/verify-totp", code: totpCode(old.totpURI) });
+    assert.equal((await harness.me(cookieHeader(cookies))).status, 200);
+    const pending = cookieHeader(
+      cookiesOf(await harness.post("/sign-in/email", { email: OWNER_EMAIL, password: OWNER_PASSWORD })),
+    );
+    const live = await harness.post("/two-factor/verify-totp", { code: "000000" }, { cookie: pending });
+    assert.equal((await live.json()).code, "INVALID_CODE");
+
+    const record = await readSignInRecord(harness.scriptAuth, OWNER_EMAIL);
+    assert.equal(record.sessions.length, 1);
+    // Printed by owner:reset, so nothing that signs in or decrypts belongs here.
+    assert.deepEqual(Object.keys(record.sessions[0] ?? {}), [
+      "createdAt",
+      "updatedAt",
+      "ipAddress",
+      "userAgent",
+      "twoFactorVerified",
+    ]);
+    assert.deepEqual(Object.keys(record.twoFactor ?? {}), ["failedVerificationCount", "lockedUntil"]);
+    assert.equal(record.sessions[0]?.twoFactorVerified, true);
+    assert.equal(record.twoFactor?.failedVerificationCount, 1);
+
+    const password = "a different long passphrase";
+    assert.equal(await isCurrentPassword(harness.scriptAuth, OWNER_EMAIL, OWNER_PASSWORD), true);
+    assert.equal(await isCurrentPassword(harness.scriptAuth, OWNER_EMAIL, password), false);
+    await deleteOwner(harness.scriptAuth, OWNER_EMAIL);
+    assert.deepEqual([db.user, db.session, db.account, db.twoFactor].map((rows) => rows.length), [0, 0, 0, 0]);
+    await createOwner(harness.scriptAuth, OWNER_EMAIL, password);
+    const fresh = await beginTotpEnrollment(harness.scriptAuth, OWNER_EMAIL, password);
+    await finishTotpEnrollment(harness.scriptAuth, fresh, totpCode(fresh.totpURI));
+
+    assert.equal((await harness.me(cookieHeader(cookies))).status, 401);
+    assert.equal((await harness.post("/sign-in/email", { email: OWNER_EMAIL, password: OWNER_PASSWORD })).status, 401);
+    const late = await harness.post("/two-factor/verify-totp", { code: totpCode(fresh.totpURI) }, { cookie: pending });
+    assert.equal((await late.json()).code, "INVALID_TWO_FACTOR_COOKIE");
+    const step = cookieHeader(cookiesOf(await harness.post("/sign-in/email", { email: OWNER_EMAIL, password })));
+    const oldKey = await harness.post("/two-factor/verify-totp", { code: totpCode(old.totpURI) }, { cookie: step });
+    assert.equal(oldKey.status, 401);
+    const oldBackup = await harness.post("/two-factor/verify-backup-code", { code: old.backupCodes[0] }, { cookie: step });
+    assert.equal(oldBackup.status, 401);
+    const signedIn = await harness.post("/two-factor/verify-totp", { code: totpCode(fresh.totpURI) }, { cookie: step });
+    assert.equal((await harness.me(cookieHeader(cookiesOf(signedIn)))).status, 200);
+  });
+
+  test("the sign-in record holds every session, newest first", async () => {
+    const sessions = db.session as unknown as Record<string, unknown>[];
+    const [owner] = db.user as unknown as { id: string }[];
+    const base = Date.now() - 1_000_000;
+    for (let index = 0; index < 150; index += 1) {
+      sessions.push({
+        id: `extra-${index}`,
+        userId: owner?.id,
+        token: `extra-token-${index}`,
+        createdAt: new Date(base + index * 1000),
+        updatedAt: new Date(base + index * 1000),
+        expiresAt: new Date(base + 10_000_000),
+        twoFactorVerified: false,
+      });
+    }
+    const record = await readSignInRecord(harness.scriptAuth, OWNER_EMAIL);
+    assert.equal(record.sessions.length, sessions.length);
+    const times = record.sessions.map((session) => new Date(session?.createdAt as string | Date).getTime());
+    assert.deepEqual(times, [...times].sort((a, b) => b - a));
   });
 });
 

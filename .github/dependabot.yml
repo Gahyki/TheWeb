@@ -17,7 +17,13 @@ updates:
       react-major:
         patterns: ["react", "react-dom", "@types/react", "@types/react-dom"]
         update-types: [major]
+      # CI runs no Postgres tests, so merge these by hand after the Postgres
+      # suite passes (docs/owner-sign-in.md, Schema changes).
+      auth:
+        patterns: ["better-auth", "pg"]
+        update-types: [minor, patch]
       minor-and-patch:
+        exclude-patterns: ["better-auth", "pg"]
         update-types: [minor, patch]
 
   - package-ecosystem: github-actions

@@ -4,7 +4,7 @@ name: Dependabot auto-merge
 # successfully, so there is no merge-before-green race and no need for
 # branch protection or the repo-level auto-merge setting (unavailable on
 # free private repos). Scoped to low-risk groups: the minor-and-patch npm
-# group and grouped GitHub Actions bumps. Majors still wait for review.
+# group and grouped GitHub Actions bumps. Majors and the auth group still wait for review.
 on:
   workflow_run:
     workflows: [CI]

@@ -5,7 +5,15 @@ import express, { type ErrorRequestHandler } from "express";
 import rateLimit from "express-rate-limit";
 import helmet from "helmet";
 import { parseAuthConfig } from "./authConfig.js";
-import { type Auth, createAuth, createPool, hasAuthCookie, HTTP_AUTH_ROUTES, SECOND_FACTOR_PATHS } from "./betterAuth.js";
+import {
+  type Auth,
+  type AuthCookie,
+  createAuth,
+  createPool,
+  hasAuthCookie,
+  HTTP_AUTH_ROUTES,
+  SECOND_FACTOR_PATHS,
+} from "./betterAuth.js";
 import {
   getSmtpConfig,
   sendContactMessage,
@@ -116,31 +124,32 @@ export function createApp(options: AppOptions = {}) {
   });
   // Caps every body, auth included; Better Auth reuses the parsed body.
   app.use(express.json({ limit: "10kb", strict: true }));
-  // Better Auth's status and body for well-formed requests without its cookies, so its rate limiter doesn't wake the database.
-  app.use("/api/auth", (request, response, next) => {
+  app.all("/api/auth/*splat", async (request, response) => {
     const auth = getAuth();
-    if (!auth) {
-      next();
+    const handler = authHandler;
+    if (!auth || !handler) {
+      response.status(503).json({ error: "Sign-in is not configured." });
       return;
     }
-    const has = (cookie: "session_token" | "two_factor") => hasAuthCookie(auth.options, request.headers.cookie, cookie);
-    if (has("session_token")) {
-      next();
-    } else if (request.path === "/get-session") {
-      response.json(null);
-    } else if (request.path === "/sign-out") {
-      response.json({ success: true });
-    } else if (SECOND_FACTOR_PATHS.has(request.path) && !has("two_factor")) {
-      const { code, message } = TWO_FACTOR_ERROR_CODES.INVALID_TWO_FACTOR_COOKIE;
-      response.status(401).json({ message, code });
-    } else {
-      next();
+    // Better Auth's status and body for well-formed requests without its cookies, so its rate limiter doesn't wake the database.
+    const path = request.path.slice("/api/auth".length);
+    const hasCookie = (cookie: AuthCookie) => hasAuthCookie(auth.options, request.headers.cookie, cookie);
+    if (!hasCookie("session_token")) {
+      if (path === "/get-session") {
+        response.json(null);
+        return;
+      }
+      if (path === "/sign-out") {
+        response.json({ success: true });
+        return;
+      }
+      if (SECOND_FACTOR_PATHS.has(path) && !hasCookie("two_factor")) {
+        const { code, message } = TWO_FACTOR_ERROR_CODES.INVALID_TWO_FACTOR_COOKIE;
+        response.status(401).json({ message, code });
+        return;
+      }
     }
-  });
-  app.all("/api/auth/*splat", async (request, response) => {
-    if (authHandler) {
-      await authHandler(request, response);
-    }
+    await handler(request, response);
   });
 
   app.get("/api/me", createRequireOwner(getAuth, authConfig?.ownerEmail), (_request, response) => {

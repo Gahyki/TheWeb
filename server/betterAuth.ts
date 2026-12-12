@@ -1,6 +1,6 @@
 import { betterAuth, type BetterAuthOptions } from "better-auth";
 import { APIError, createAuthMiddleware } from "better-auth/api";
-import { createCookieGetter, parseCookies } from "better-auth/cookies";
+import { createCookieGetter } from "better-auth/cookies";
 import { twoFactor } from "better-auth/plugins/two-factor";
 import { Pool } from "pg";
 import type { AuthConfig } from "./authConfig.js";
@@ -19,13 +19,12 @@ export const SECOND_FACTOR_PATHS: ReadonlySet<string> = new Set([
   "/two-factor/verify-backup-code",
 ]);
 
-/** Whether the Cookie header holds the cookie Better Auth reads, under its exact name for these options. */
-export function hasAuthCookie(
-  options: BetterAuthOptions,
-  cookieHeader: string | undefined,
-  cookie: "session_token" | "two_factor",
-) {
-  return cookieHeader !== undefined && parseCookies(cookieHeader).has(createCookieGetter(options)(cookie).name);
+export type AuthCookie = "session_token" | "two_factor";
+
+/** Whether the Cookie header names the cookie Better Auth reads, split the way better-call splits it. */
+export function hasAuthCookie(options: BetterAuthOptions, cookieHeader: string | undefined, cookie: AuthCookie) {
+  const name = createCookieGetter(options)(cookie).name;
+  return cookieHeader?.split(";").some((part) => part.includes("=") && part.split("=", 1)[0].trim() === name) ?? false;
 }
 
 export type AuthMode = "http" | "script";

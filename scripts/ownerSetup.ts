@@ -70,7 +70,7 @@ export async function finishTotpEnrollment(auth: Auth, enrollment: Enrollment, c
   await context.internalAdapter.deleteUserSessions(enrollment.userId);
 }
 
-/** Ends every session of the owner, e.g. after a lost or stolen device. */
+/** Ends every session of the owner; the password and TOTP stay as they are. */
 export async function signOutEverywhere(auth: Auth, email: string) {
   const context = await auth.$context;
   const existing = await context.internalAdapter.findUserByEmail(email);

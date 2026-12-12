@@ -215,7 +215,7 @@ describe("owner sign-in", () => {
     assert.equal(form.status, 415);
   });
 
-  test("a cross-site request with the session cookie is refused", async () => {
+  test("a cross-site POST with the session cookie is refused", async () => {
     const { cookies } = await harness.signIn({ path: "/two-factor/verify-totp", code: totpCode(totpURI) });
     const cookie = cookieHeader(cookies);
     const response = await harness.post("/sign-out", {}, { cookie, origin: "https://evil.example" });

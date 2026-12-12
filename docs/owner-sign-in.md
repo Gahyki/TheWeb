@@ -8,7 +8,7 @@ One owner account, signed in with a password and then a TOTP or backup code. Bet
 2. **Secret:** generate one with `openssl rand -base64 32`. Save it in a password manager, then add it to Vercel as a Secret env var `BETTER_AUTH_SECRET`. It encrypts the TOTP secret and backup codes, so losing it locks the owner out.
 3. **Settings (Vercel, Production only):** `BETTER_AUTH_URL` (the site origin, no path), `AUTH_OWNER_EMAIL`, `DATABASE_URL` with `sslmode=verify-full` (or `require`). Keep previews off the production database.
 4. **Tables:** `DATABASE_URL_UNPOOLED=… npm run db:migrate`. Do this before deploying with the settings above, or redeploy afterwards: an instance that saw the tables missing keeps failing until it restarts.
-5. **Owner and TOTP:** with the same four values plus `DATABASE_URL_UNPOOLED` in your shell, run `npm run owner:create`. It creates the account, prints the setup key for your authenticator app, checks one code, prints 10 backup codes once, then signs out every session. Do this before the site is reachable with sign-in on: until TOTP is set up, the password alone signs in.
+5. **Owner and TOTP:** with the same four values plus `DATABASE_URL_UNPOOLED` in your shell, run `npm run owner:create`. It creates the account, prints the setup key for your authenticator app, checks one code, signs out every session, then prints 10 backup codes once. Do this before the site is reachable with sign-in on: until TOTP is set up, the password alone signs in.
 6. **Rate limit:** in the Vercel project's Firewall, add a rate-limit rule on `/api/auth/sign-in/email`. Pick the limit yourself.
 
 ## What the browser can call
@@ -17,9 +17,9 @@ Only `sign-in/email`, `sign-out`, `get-session`, `two-factor/verify-totp` and `t
 
 ## Limits to know
 
-- Wrong passwords are only rate-limited (3 per 10 s per IP). Wrong codes lock the account for 15 minutes after 10 failures, but guesses sent in parallel from many IPs can all be checked before the lock lands.
+- Wrong passwords are only rate-limited (3 per 10 s per IP). Wrong codes lock the code step for 15 minutes after 10 failures, but with the password, requests sent at the same time can go past the lock.
 - A TOTP code can be reused within its time window.
-- Sessions last 7 days and slide while used. To end them all (lost or stolen device), run `npm run owner:sign-out` with the same settings as `owner:create`.
+- Sessions last 7 days, and a `get-session` call more than a day after the last refresh extends them again. `npm run owner:sign-out` (same settings as `owner:create`) ends every session, but leaves the password, TOTP and backup codes as they are.
 
 ## Schema changes
 

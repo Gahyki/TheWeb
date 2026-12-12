@@ -1,15 +1,19 @@
 import { expect, type Locator, type Page } from "@playwright/test";
 import { test } from "../fixtures";
 import {
+  bottomOf,
   clickSun,
-  expectHoleAboveForm,
   expectNormalLetterSpacing,
   expectOutlineOnFocus,
   expectSeen,
+  expectStacked,
   expectTouchSized,
+  fillHints,
   grayText,
+  PASSWORD_STEP_HINTS,
   type Pose,
   readSun,
+  tab,
   tabBarTop,
   tapSun,
   waitForArrival,
@@ -24,6 +28,16 @@ const LONGER_EMAIL = "abcdefghi@gmail.com";
 const PASSWORD = "correct horse 42";
 const SIGN_IN_TITLE = "Sign in — Jason Kim";
 const SYSTEM_TITLE = "Solar System — Jason Kim";
+
+// The server before sign-in is set up: every sign-in call fails.
+test.beforeEach(async ({ page }) => {
+  await page.route("**/api/me", (route) =>
+    route.fulfill({ status: 503, json: { error: "Sign-in is not configured.", code: "not_configured" } }),
+  );
+  await page.route("**/api/auth/**", (route) =>
+    route.fulfill({ status: 503, json: { error: "Sign-in is not configured." } }),
+  );
+});
 
 /** Opens the sign-in as a visitor does: a click on the overview's sun, or a tap with `tap`. */
 async function openSignIn(page: Page, { tap = false } = {}) {
@@ -42,32 +56,6 @@ async function openSignIn(page: Page, { tap = false } = {}) {
 async function fillCredentials(dialog: Locator, email = EMAIL) {
   await dialog.getByLabel("Email").fill(email);
   await dialog.getByLabel("Password").fill(PASSWORD);
-}
-
-/**
- * Full width and across the bottom, under the centered black hole. A classic
- * scrollbar (headed runs) belongs to the scroller, not the form.
- */
-async function expectStacked(page: Page, dialog: Locator) {
-  const { width, height } = page.viewportSize() ?? { width: 0, height: 0 };
-  await expect
-    .poll(
-      () =>
-        dialog.evaluate((node) => {
-          const box = node.getBoundingClientRect();
-          const scroller = node.parentElement;
-          return [box.x, box.width + (scroller ? scroller.offsetWidth - scroller.clientWidth : 0)];
-        }),
-      "full width",
-    )
-    .toEqual([0, width]);
-  expect(await bottomOf(dialog), "at the bottom").toBeGreaterThanOrEqual(height - 1);
-  await expectHoleAboveForm(page);
-}
-
-async function bottomOf(locator: Locator) {
-  const box = await locator.boundingBox();
-  return (box?.y ?? Number.POSITIVE_INFINITY) + (box?.height ?? 0);
 }
 
 /** The top of the form, the first thing in the sign-in. */
@@ -99,37 +87,9 @@ async function overflowing(dialog: Locator) {
     );
 }
 
-const FILL_HINTS = [
-  "name",
-  "type",
-  "autocomplete",
-  "inputmode",
-  "pattern",
-  "data-1p-ignore",
-  "data-lpignore",
-  "data-bwignore",
-  "data-form-type",
-];
-
-async function fillHints(dialog: Locator) {
-  return dialog.locator("form, input").evaluateAll(
-    (elements, names) =>
-      elements.map((element) =>
-        Object.fromEntries(
-          names.filter((name) => element.hasAttribute(name)).map((name) => [name, element.getAttribute(name)]),
-        ),
-      ),
-    FILL_HINTS,
-  );
-}
-
 test("password managers may fill and save the email and the password", async ({ page }) => {
   const dialog = await openSignIn(page);
-  expect(await fillHints(dialog)).toEqual([
-    {},
-    { name: "email", type: "text", autocomplete: "username", inputmode: "email" },
-    { name: "password", type: "password", autocomplete: "current-password" },
-  ]);
+  expect(await fillHints(dialog)).toEqual(PASSWORD_STEP_HINTS);
 });
 
 test("the email field turns off autocorrect, autocapitalize, and spellcheck, and both fields are required", async ({
@@ -178,12 +138,12 @@ test("on desktop it sits in the right-hand half", async ({ page }) => {
   expect(email?.x ?? 0, "right of the disk").toBeGreaterThan(hole.x + hole.r * (3.2 / 2.3));
 });
 
-test("Sign in says sign-in is unavailable, sends nothing, keeps what was typed, and leaves focus where it was", async ({
+test("a failing reply says sign-in is unavailable, keeps what was typed, and leaves focus where it was", async ({
   page,
 }) => {
   const dialog = await openSignIn(page);
   const requests: string[] = [];
-  page.on("request", (request) => requests.push(`${request.method()} ${request.url()}`));
+  page.on("request", (request) => requests.push(`${request.method()} ${new URL(request.url()).pathname}`));
   await fillCredentials(dialog);
   const email = dialog.getByLabel("Email");
   const password = dialog.getByLabel("Password");
@@ -211,7 +171,7 @@ test("Sign in says sign-in is unavailable, sends nothing, keeps what was typed, 
   await expect(password).toBeFocused();
   await expect(submit).toBeEnabled();
   await expect(page).toHaveURL("/void");
-  expect(requests).toEqual([]);
+  expect(requests).toEqual(["POST /api/auth/sign-in/email", "POST /api/auth/sign-in/email"]);
 });
 
 test("while it is open, an IME Escape and the site's arrow and Enter keys do nothing, and a plain Escape closes it", async ({
@@ -259,7 +219,7 @@ test("Back onto /void from a section goes to the overview and reopens it, and Fo
   page,
 }) => {
   const dialog = await openSignIn(page);
-  await page.getByRole("navigation", { name: "Sections" }).getByText("Experience", { exact: true }).click();
+  await tab(page, "Experience").click();
   await expect(page).toHaveURL("/experience");
   await expect(dialog).toHaveCount(0);
   await waitForArrival(page, "saturn");
@@ -280,8 +240,8 @@ test("Escape inside a field closes it and gives focus back to the tab that had i
   await page.keyboard.press("Escape");
   await expect(page).toHaveURL("/system");
   await waitForSunPhase(page, "idle");
-  const tab = page.getByRole("navigation", { name: "Sections" }).getByText("Experience", { exact: true });
-  await tab.focus();
+  const experience = tab(page, "Experience");
+  await experience.focus();
   await page.goBack();
   await waitForSunPhase(page, "formed");
   await expect(dialog.getByLabel("Email")).toBeFocused();
@@ -291,7 +251,7 @@ test("Escape inside a field closes it and gives focus back to the tab that had i
   await expect(page).toHaveURL("/system");
   await expect(dialog).toHaveCount(0);
   await waitForSunPhase(page, "idle");
-  await expect(tab).toBeFocused();
+  await expect(experience).toBeFocused();
 });
 
 test("after a /void load, closing it from a field hands focus to the wordmark, not the page", async ({ page }) => {
@@ -338,7 +298,7 @@ for (const close of ["Escape", "the pill"]) {
   }) => {
     test.setTimeout(60_000);
     await openSignIn(page);
-    await page.getByRole("navigation", { name: "Sections" }).getByText("Contact", { exact: true }).click();
+    await tab(page, "Contact").click();
     await waitForArrival(page, "sun");
     await page.locator('[data-section="sun"]').getByLabel("Name").focus();
     await page.emulateMedia({ reducedMotion: "no-preference" });
@@ -390,10 +350,10 @@ test("a control focused during the collapse keeps its focus as the form appears"
   await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(resolve)));
   await clickSun(page);
   const inertWhenFocused = await page.evaluate(() => {
-    const tab = [...document.querySelectorAll<HTMLElement>("nav button")].find(
+    const experience = [...document.querySelectorAll<HTMLElement>("nav button")].find(
       (button) => button.textContent === "Experience",
     );
-    tab?.focus();
+    experience?.focus();
     return document.querySelector<HTMLElement>('[role="dialog"]')?.inert;
   });
   expect(inertWhenFocused, "focused before the form showed").toBe(true);
@@ -401,8 +361,7 @@ test("a control focused during the collapse keeps its focus as the form appears"
 
   const dialog = page.getByRole("dialog", { name: "Sign in" });
   await expect(dialog.getByLabel("Email")).toBeVisible();
-  const tab = page.getByRole("navigation", { name: "Sections" }).getByText("Experience", { exact: true });
-  await expect(tab).toBeFocused();
+  await expect(tab(page, "Experience")).toBeFocused();
 });
 
 test("the pill shows while it is open and closes it from the keyboard, handing focus to the wordmark", async ({

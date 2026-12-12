@@ -90,6 +90,33 @@ export async function expectHoleAboveForm(page: Page): Promise<void> {
   expect(hole.y, "above the form").toBeLessThan(height * 0.4);
 }
 
+/** The bottom edge of `locator`, or Infinity when it has no box. */
+export async function bottomOf(locator: Locator) {
+  const box = await locator.boundingBox();
+  return (box?.y ?? Number.POSITIVE_INFINITY) + (box?.height ?? 0);
+}
+
+/**
+ * Full width and across the bottom, under the centered black hole. A classic
+ * scrollbar (headed runs) belongs to the scroller, not the form.
+ */
+export async function expectStacked(page: Page, dialog: Locator) {
+  const { width, height } = page.viewportSize() ?? { width: 0, height: 0 };
+  await expect
+    .poll(
+      () =>
+        dialog.evaluate((node) => {
+          const box = node.getBoundingClientRect();
+          const scroller = node.parentElement;
+          return [box.x, box.width + (scroller ? scroller.offsetWidth - scroller.clientWidth : 0)];
+        }),
+      "full width",
+    )
+    .toEqual([0, width]);
+  expect(await bottomOf(dialog), "at the bottom").toBeGreaterThanOrEqual(height - 1);
+  await expectHoleAboveForm(page);
+}
+
 /** Waits until a click on the sun would open the black hole. */
 export async function waitForArmedSun(page: Page): Promise<Sun> {
   await expect
@@ -185,6 +212,11 @@ export async function expectSeen(...parts: Locator[]) {
   }
 }
 
+/** The tab labelled `label` in the "Sections" nav. */
+export function tab(page: Page, label: string) {
+  return page.getByRole("navigation", { name: "Sections" }).getByText(label, { exact: true });
+}
+
 /** Top edge of the phone tab bar (the "Sections" nav). */
 export async function tabBarTop(page: Page) {
   const box = await page.getByRole("navigation", { name: "Sections" }).boundingBox();
@@ -228,6 +260,38 @@ export async function expectNormalLetterSpacing(container: Locator) {
   }
   expect(await spacingOf(container.locator('button[type="submit"]')), "the submit button's tracking").toBeGreaterThan(0);
 }
+
+const FILL_HINTS = [
+  "name",
+  "type",
+  "autocomplete",
+  "inputmode",
+  "pattern",
+  "data-1p-ignore",
+  "data-lpignore",
+  "data-bwignore",
+  "data-form-type",
+];
+
+/** The attributes password managers read, on each form and input in `container`. */
+export async function fillHints(container: Locator) {
+  return container.locator("form, input").evaluateAll(
+    (elements, names) =>
+      elements.map((element) =>
+        Object.fromEntries(
+          names.filter((name) => element.hasAttribute(name)).map((name) => [name, element.getAttribute(name)]),
+        ),
+      ),
+    FILL_HINTS,
+  );
+}
+
+/** fillHints of the sign-in's password step. */
+export const PASSWORD_STEP_HINTS = [
+  {},
+  { name: "email", type: "text", autocomplete: "username", inputmode: "email" },
+  { name: "password", type: "password", autocomplete: "current-password" },
+];
 
 /** The page's GrayText system color, as computed: what a disabled control shows under forced colors. */
 export async function grayText(page: Page) {

@@ -1,6 +1,6 @@
 import { expect, type Page } from "@playwright/test";
 import { test } from "../fixtures";
-import { clickSun, waitForArrival, waitForSunPhase } from "../helpers";
+import { clickSun, tab, waitForArrival, waitForSunPhase } from "../helpers";
 
 /** README's keyboard promise: arrows/Enter move between sections. */
 
@@ -11,10 +11,6 @@ const SECTIONS = {
   mars: ["GitHub", "/github"],
   sun: ["Contact", "/contact"],
 } as const;
-
-function tab(page: Page, label: string) {
-  return page.getByRole("navigation", { name: "Sections" }).getByText(label, { exact: true });
-}
 
 /** URL, active tab, and camera arrival all agree on `view`. */
 async function expectAt(page: Page, view: keyof typeof SECTIONS) {

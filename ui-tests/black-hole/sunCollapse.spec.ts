@@ -15,6 +15,7 @@ import {
   RING_OVER_SUN,
   readSun,
   recordSunFrames,
+  tab,
   tapSun,
   waitForArrival,
   waitForArmedSun,
@@ -44,10 +45,6 @@ async function expectSideFraming(page: Page): Promise<Sun> {
   expect(Math.abs(hole.y - height / 2), "mid-height").toBeLessThan(2);
   expect(size(hole), "size").toBeLessThan(0.01);
   return hole;
-}
-
-function tab(page: Page, label: string) {
-  return page.getByRole("navigation", { name: "Sections" }).getByText(label, { exact: true });
 }
 
 async function expectPath(page: Page, path: string) {
@@ -674,7 +671,7 @@ test.describe("phone on its side", () => {
     expectSlideWithoutTurning(page, await landed("open"), "open");
     const hole = await expectSideFraming(page);
 
-    await page.getByRole("navigation", { name: "Sections" }).getByText("Experience", { exact: true }).tap();
+    await tab(page, "Experience").tap();
     await expectContentShown(page, "saturn");
     await landed("to a section");
 

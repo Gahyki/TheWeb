@@ -1,22 +1,32 @@
 import { betterAuth, type BetterAuthOptions } from "better-auth";
 import { APIError, createAuthMiddleware } from "better-auth/api";
+import { createCookieGetter, parseCookies } from "better-auth/cookies";
 import { twoFactor } from "better-auth/plugins/two-factor";
 import { Pool } from "pg";
 import type { AuthConfig } from "./authConfig.js";
 
-/** Endpoints the browser may call. Enrollment and account changes are script-only. */
-export const HTTP_AUTH_PATHS: ReadonlySet<string> = new Set([
-  "/sign-in/email",
-  "/sign-out",
-  "/get-session",
+/** Endpoints the browser may call, with their method. Enrollment and account changes are script-only. */
+export const HTTP_AUTH_ROUTES: ReadonlyMap<string, "GET" | "POST"> = new Map([
+  ["/sign-in/email", "POST"],
+  ["/sign-out", "POST"],
+  ["/get-session", "GET"],
+  ["/two-factor/verify-totp", "POST"],
+  ["/two-factor/verify-backup-code", "POST"],
+]);
+
+export const SECOND_FACTOR_PATHS: ReadonlySet<string> = new Set([
   "/two-factor/verify-totp",
   "/two-factor/verify-backup-code",
 ]);
 
-const SECOND_FACTOR_PATHS: ReadonlySet<string> = new Set([
-  "/two-factor/verify-totp",
-  "/two-factor/verify-backup-code",
-]);
+/** Whether the Cookie header holds the cookie Better Auth reads, under its exact name for these options. */
+export function hasAuthCookie(
+  options: BetterAuthOptions,
+  cookieHeader: string | undefined,
+  cookie: "session_token" | "two_factor",
+) {
+  return cookieHeader !== undefined && parseCookies(cookieHeader).has(createCookieGetter(options)(cookie).name);
+}
 
 export type AuthMode = "http" | "script";
 
@@ -84,7 +94,7 @@ export function createAuthOptions(
     },
     hooks: {
       before: createAuthMiddleware(async (context) => {
-        if (mode === "http" && !HTTP_AUTH_PATHS.has(context.path)) {
+        if (mode === "http" && !HTTP_AUTH_ROUTES.has(context.path)) {
           throw new APIError("NOT_FOUND");
         }
         if (SECOND_FACTOR_PATHS.has(context.path) && context.body?.trustDevice) {

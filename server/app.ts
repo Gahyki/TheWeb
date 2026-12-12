@@ -1,10 +1,11 @@
 import type { BetterAuthOptions } from "better-auth";
 import { toNodeHandler } from "better-auth/node";
+import { TWO_FACTOR_ERROR_CODES } from "better-auth/plugins/two-factor";
 import express, { type ErrorRequestHandler } from "express";
 import rateLimit from "express-rate-limit";
 import helmet from "helmet";
 import { parseAuthConfig } from "./authConfig.js";
-import { type Auth, createAuth, createPool, HTTP_AUTH_PATHS } from "./betterAuth.js";
+import { type Auth, createAuth, createPool, hasAuthCookie, HTTP_AUTH_ROUTES, SECOND_FACTOR_PATHS } from "./betterAuth.js";
 import {
   getSmtpConfig,
   sendContactMessage,
@@ -103,7 +104,7 @@ export function createApp(options: AppOptions = {}) {
       response.status(503).json({ error: "Sign-in is not configured." });
       return;
     }
-    if (!HTTP_AUTH_PATHS.has(request.path)) {
+    if (request.baseUrl !== "/api/auth" || HTTP_AUTH_ROUTES.get(request.path) !== request.method) {
       response.status(404).json({ error: "Not found." });
       return;
     }
@@ -115,6 +116,27 @@ export function createApp(options: AppOptions = {}) {
   });
   // Caps every body, auth included; Better Auth reuses the parsed body.
   app.use(express.json({ limit: "10kb", strict: true }));
+  // Better Auth's status and body for well-formed requests without its cookies, so its rate limiter doesn't wake the database.
+  app.use("/api/auth", (request, response, next) => {
+    const auth = getAuth();
+    if (!auth) {
+      next();
+      return;
+    }
+    const has = (cookie: "session_token" | "two_factor") => hasAuthCookie(auth.options, request.headers.cookie, cookie);
+    if (has("session_token")) {
+      next();
+    } else if (request.path === "/get-session") {
+      response.json(null);
+    } else if (request.path === "/sign-out") {
+      response.json({ success: true });
+    } else if (SECOND_FACTOR_PATHS.has(request.path) && !has("two_factor")) {
+      const { code, message } = TWO_FACTOR_ERROR_CODES.INVALID_TWO_FACTOR_COOKIE;
+      response.status(401).json({ message, code });
+    } else {
+      next();
+    }
+  });
   app.all("/api/auth/*splat", async (request, response) => {
     if (authHandler) {
       await authHandler(request, response);

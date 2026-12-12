@@ -1,5 +1,6 @@
 import { createHmac, randomBytes } from "node:crypto";
 import type { BetterAuthOptions } from "better-auth";
+import type { memoryAdapter } from "better-auth/adapters/memory";
 import { parseAuthConfig } from "../server/authConfig.js";
 import { createApp } from "../server/app.js";
 import { createAuth } from "../server/betterAuth.js";
@@ -105,3 +106,22 @@ export const emptyMemoryDb = () => ({
   twoFactor: [],
   rateLimit: [],
 });
+
+type AdapterFactory = (options: BetterAuthOptions) => ReturnType<ReturnType<typeof memoryAdapter>>;
+
+/** Wraps an adapter so each database call is recorded by method name. */
+export function countingAdapter(inner: AdapterFactory, calls: string[]): AdapterFactory {
+  return (options) =>
+    new Proxy(inner(options), {
+      get(target, key, receiver) {
+        const value = Reflect.get(target, key, receiver);
+        if (typeof value !== "function") {
+          return value;
+        }
+        return (...args: unknown[]) => {
+          calls.push(String(key));
+          return value.apply(target, args);
+        };
+      },
+    });
+}

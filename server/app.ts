@@ -24,6 +24,9 @@ import { createGithubService } from "./getGithubApi.js";
 import { createRequireOwner } from "./ownerGate.js";
 import { getProfileAge, parseProfileBirthMonth } from "./profileAge.js";
 
+// Better Auth's default basePath, which createAuthOptions keeps.
+const AUTH_PATH = "/api/auth";
+
 type AppOptions = {
   env?: NodeJS.ProcessEnv;
   sendEmail?: (message: ContactMessage) => Promise<void>;
@@ -90,11 +93,9 @@ export function createApp(options: AppOptions = {}) {
   }
   const authConfig = "config" in authSettings ? authSettings.config : undefined;
   let auth: Auth | undefined;
-  let authHandler: ReturnType<typeof toNodeHandler> | undefined;
   const getAuth = () => {
     if (authConfig && !auth) {
       auth = createAuth(authConfig, options.authDatabase ?? createPool(authConfig.databaseUrl));
-      authHandler = toNodeHandler(auth);
     }
     return auth;
   };
@@ -107,12 +108,12 @@ export function createApp(options: AppOptions = {}) {
     next();
   });
   // Filtered before Better Auth, whose rate limiter stores a row for every path it sees.
-  app.use("/api/auth", (request, response, next) => {
+  app.use(AUTH_PATH, (request, response, next) => {
     if (!getAuth()) {
       response.status(503).json({ error: "Sign-in is not configured." });
       return;
     }
-    if (request.baseUrl !== "/api/auth" || HTTP_AUTH_ROUTES.get(request.path) !== request.method) {
+    if (request.baseUrl !== AUTH_PATH || HTTP_AUTH_ROUTES.get(request.path) !== request.method) {
       response.status(404).json({ error: "Not found." });
       return;
     }
@@ -124,15 +125,14 @@ export function createApp(options: AppOptions = {}) {
   });
   // Caps every body, auth included; Better Auth reuses the parsed body.
   app.use(express.json({ limit: "10kb", strict: true }));
-  app.all("/api/auth/*splat", async (request, response) => {
+  app.all(`${AUTH_PATH}/*splat`, async (request, response) => {
     const auth = getAuth();
-    const handler = authHandler;
-    if (!auth || !handler) {
+    if (!auth) {
       response.status(503).json({ error: "Sign-in is not configured." });
       return;
     }
     // Better Auth's status and body for well-formed requests without its cookies, so its rate limiter doesn't wake the database.
-    const path = request.path.slice("/api/auth".length);
+    const path = request.path.slice(AUTH_PATH.length);
     const hasCookie = (cookie: AuthCookie) => hasAuthCookie(auth.options, request.headers.cookie, cookie);
     if (!hasCookie("session_token")) {
       if (path === "/get-session") {
@@ -149,7 +149,7 @@ export function createApp(options: AppOptions = {}) {
         return;
       }
     }
-    await handler(request, response);
+    await toNodeHandler(auth)(request, response);
   });
 
   app.get("/api/me", createRequireOwner(getAuth, authConfig?.ownerEmail), (_request, response) => {

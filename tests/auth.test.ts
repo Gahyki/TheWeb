@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHmac } from "node:crypto";
 import { after, before, describe, test } from "node:test";
 import { memoryAdapter } from "better-auth/adapters/memory";
 import { parseAuthConfig } from "../server/authConfig.js";
@@ -294,32 +295,29 @@ describe("owner sign-in", () => {
   });
 });
 
-describe("requests without a sign-in cookie", () => {
+describe("which sign-in requests reach the database", () => {
   const site = "https://owner.example";
-  const local = closedPool();
-  const secure = closedPool();
+  const env: NodeJS.ProcessEnv = { ...authEnv(), APP_ORIGIN: site, BETTER_AUTH_URL: site };
+  const database = closedPool();
   let harness: Awaited<ReturnType<typeof startAuthApi>>;
-  let secureHarness: Awaited<ReturnType<typeof startAuthApi>>;
 
   before(async () => {
-    harness = await startAuthApi(local.pool);
-    secureHarness = await startAuthApi(secure.pool, { ...authEnv(), APP_ORIGIN: site, BETTER_AUTH_URL: site });
+    harness = await startAuthApi(database.pool, env);
   });
   after(async () => {
     await harness.api.close();
-    await secureHarness.api.close();
-    await local.pool.end();
-    await secure.pool.end();
+    await database.pool.end();
   });
 
-  for (const cookie of [undefined, "theme=dark", "better-auth.two_factor=x"]) {
-    test(`get Better Auth's own answers without the database (${cookie ?? "no cookies"})`, async () => {
-      const settings = parseAuthConfig(authEnv(), [ORIGIN]);
+  for (const cookie of [undefined, "theme=dark", "__Secure-better-auth.two_factor=x", "better-auth.session_token=x"]) {
+    test(`cookieless requests get Better Auth's own answers without it (${cookie ?? "no cookies"})`, async () => {
+      const settings = parseAuthConfig(env, [site]);
       assert.ok("config" in settings);
       const alone = createAuth(settings.config, memoryAdapter(emptyMemoryDb()));
-      const before = local.connects();
+      const before = database.connects();
       for (const [method, path, body] of [
         ["GET", "/get-session", undefined],
+        ["GET", "/get-session?disableCookieCache=true", undefined],
         ["POST", "/sign-out", {}],
         ["POST", "/two-factor/verify-totp", { code: "123456" }],
         ["POST", "/two-factor/verify-backup-code", { code: "abcde-fghij" }],
@@ -331,24 +329,24 @@ describe("requests without a sign-in cookie", () => {
         const init = {
           method,
           headers: {
-            origin: ORIGIN,
+            origin: site,
             "x-forwarded-for": "198.51.100.252",
             "content-type": "application/json",
             ...(cookie ? { cookie } : {}),
           },
           body: body && JSON.stringify(body),
         };
-        const expected = await alone.handler(new Request(`${ORIGIN}/api/auth${path}`, init));
+        const expected = await alone.handler(new Request(`${site}/api/auth${path}`, init));
         const actual = await fetch(`${harness.api.baseUrl}/api/auth${path}`, init);
         assert.equal(actual.status, expected.status, path);
         assert.deepEqual(await actual.json(), await expected.json(), path);
       }
-      assert.equal(local.connects(), before);
+      assert.equal(database.connects(), before);
     });
   }
 
-  test("a wrong method or path spelling is 404 without the database", async () => {
-    const before = local.connects();
+  test("a wrong method or path spelling is 404 without it", async () => {
+    const before = database.connects();
     for (const [method, path] of [
       ["POST", "/api/auth/get-session"],
       ["GET", "/api/auth/GET-SESSION"],
@@ -360,45 +358,45 @@ describe("requests without a sign-in cookie", () => {
     ]) {
       const response = await fetch(`${harness.api.baseUrl}${path}`, {
         method,
-        headers: { origin: ORIGIN, cookie: "better-auth.session_token=x" },
+        headers: { origin: site, cookie: "__Secure-better-auth.session_token=x" },
       });
       assert.equal(response.status, 404, `${method} ${path}`);
     }
-    assert.equal(local.connects(), before);
+    assert.equal(database.connects(), before);
   });
 
-  test("only the exact cookie names reach the database", async () => {
+  test("only the exact cookie names reach it", async () => {
     const send = (path: string, cookie: string) =>
-      path === "/api/me"
-        ? secureHarness.me(cookie)
-        : secureHarness.post(path, { code: "123456" }, { cookie, origin: site });
+      path === "/api/me" ? harness.me(cookie) : harness.post(path, { code: "123456" }, { cookie, origin: site });
     for (const [path, cookie] of [
-      ["/sign-out", "better-auth.session_token=x"],
       ["/sign-out", "better-auth-session_token=x"],
       ["/sign-out", "__Secure-better-auth.two_factor=x"],
       ["/sign-out", "theme=__Secure-better-auth.session_token"],
       ["/sign-out", "__Secure-better-auth.session_token"],
       ["/two-factor/verify-totp", "better-auth.two_factor=x"],
+      ["/api/me", ""],
       ["/api/me", "theme=dark"],
       ["/api/me", "better-auth.session_token=x"],
       ["/api/me", "__Secure-better-auth.two_factor=x"],
     ]) {
-      const before = secure.connects();
+      const before = database.connects();
       const response = await send(path, cookie);
-      assert.equal(secure.connects(), before, `${path} ${cookie}`);
+      assert.equal(database.connects(), before, `${path} ${cookie}`);
       if (path === "/api/me") {
         assert.equal((await response.json()).code, "signed_out", cookie);
       }
     }
+    // Signed the way better-call signs cookies, so the session lookup itself runs.
+    const token = `x.${createHmac("sha256", env.BETTER_AUTH_SECRET ?? "").update("x").digest("base64")}`;
     for (const [path, cookie] of [
       ["/sign-out", "__Secure-better-auth.session_token=x"],
       ["/two-factor/verify-totp", "__Secure-better-auth.two_factor=x"],
       ["/two-factor/verify-totp", "__Secure-better-auth.session_token=x"],
-      ["/api/me", "__Secure-better-auth.session_token=x"],
+      ["/api/me", `__Secure-better-auth.session_token=${encodeURIComponent(token)}`],
     ]) {
-      const before = secure.connects();
+      const before = database.connects();
       const response = await send(path, cookie);
-      assert.ok(secure.connects() > before, `${path} ${cookie}`);
+      assert.ok(database.connects() > before, `${path} ${cookie}`);
       if (path === "/api/me") {
         assert.equal(response.status, 503);
         assert.equal((await response.json()).code, "unavailable");

@@ -1,6 +1,6 @@
 import type { RequestHandler } from "express";
 import { fromNodeHeaders } from "better-auth/node";
-import type { Auth } from "./betterAuth.js";
+import { type Auth, hasAuthCookie } from "./betterAuth.js";
 
 export type Owner = { id: string; email: string };
 
@@ -17,12 +17,15 @@ export function createRequireOwner(getAuth: () => Auth | undefined, ownerEmail: 
       return;
     }
 
-    let result: Awaited<ReturnType<Auth["api"]["getSession"]>>;
+    let result: Awaited<ReturnType<Auth["api"]["getSession"]>> = null;
     try {
-      result = await auth.api.getSession({
-        headers: fromNodeHeaders(request.headers),
-        query: { disableCookieCache: true, disableRefresh: true },
-      });
+      // Without the cookie there is nothing to look up, so the database stays asleep.
+      if (hasAuthCookie(auth.options, request.headers.cookie, "session_token")) {
+        result = await auth.api.getSession({
+          headers: fromNodeHeaders(request.headers),
+          query: { disableCookieCache: true, disableRefresh: true },
+        });
+      }
     } catch (error) {
       console.error("Session check failed.", error instanceof Error ? error.message : error);
       response.status(503).json({ error: "Sign-in is temporarily unavailable.", code: "unavailable" });

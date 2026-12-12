@@ -65,6 +65,9 @@ export function createAuthOptions(
       minPasswordLength: 12,
     },
     session: {
+      // A day after sign-in, with no refresh; rememberMe: false gets a fixed day either way.
+      expiresIn: 24 * 60 * 60,
+      disableSessionRefresh: true,
       additionalFields: {
         // Set only when a sign-in is completed by a TOTP or backup code.
         twoFactorVerified: { type: "boolean", required: false, defaultValue: false, input: false },

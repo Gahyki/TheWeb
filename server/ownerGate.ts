@@ -23,7 +23,7 @@ export function createRequireOwner(getAuth: () => Auth | undefined, ownerEmail: 
       if (hasAuthCookie(auth.options, request.headers.cookie, "session_token")) {
         result = await auth.api.getSession({
           headers: fromNodeHeaders(request.headers),
-          query: { disableCookieCache: true, disableRefresh: true },
+          query: { disableCookieCache: true },
         });
       }
     } catch (error) {

@@ -237,6 +237,8 @@ describe("owner sign-in", () => {
     ["an empty copy after it", (name: string, value: string) => `${name}=${value}; ${name}=`],
     ["an opening quote and no closing one", (name: string, value: string) => `${name}="${value}Q`],
     ["another cookie before it", (name: string, value: string) => `theme=dark; ${name}=${value}`],
+    ["another cookie before it and no space", (name: string, value: string) => `theme=dark;${name}=${value}`],
+    ["a space before the equals sign", (name: string, value: string) => `${name} =${value}`],
   ] as const) {
     test(`a session cookie sent with ${label} still signs out`, async () => {
       const { cookies } = await harness.signIn({ path: "/two-factor/verify-totp", code: totpCode(totpURI) });
@@ -331,18 +333,9 @@ describe("requests without a sign-in cookie", () => {
         assert.equal(actual.status, expected.status, path);
         assert.deepEqual(await actual.json(), await expected.json(), path);
       }
-      const me = await harness.me(cookie);
-      assert.equal(me.status, 401);
-      assert.equal((await me.json()).code, "signed_out");
       assert.deepEqual(calls, []);
     });
   }
-
-  test("a code check with only a session cookie still reaches Better Auth", async () => {
-    calls.length = 0;
-    await harness.post("/two-factor/verify-totp", { code: "123456" }, { cookie: "better-auth.session_token=x" });
-    assert.notDeepEqual(calls, []);
-  });
 
   test("a wrong method or mount spelling is 404 without the database", async () => {
     calls.length = 0;
@@ -404,6 +397,7 @@ describe("requests without a sign-in cookie", () => {
         ["/sign-out", "better-auth-session_token=x"],
         ["/sign-out", "__Secure-better-auth.two_factor=x"],
         ["/sign-out", "theme=__Secure-better-auth.session_token"],
+        ["/sign-out", "__Secure-better-auth.session_token"],
         ["/two-factor/verify-totp", "better-auth.two_factor=x"],
       ]) {
         secureCalls.length = 0;
@@ -413,6 +407,7 @@ describe("requests without a sign-in cookie", () => {
       for (const [path, cookie] of [
         ["/sign-out", "__Secure-better-auth.session_token=x"],
         ["/two-factor/verify-totp", "__Secure-better-auth.two_factor=x"],
+        ["/two-factor/verify-totp", "__Secure-better-auth.session_token=x"],
       ]) {
         secureCalls.length = 0;
         await send(path, cookie);
@@ -433,11 +428,18 @@ describe("requests without a sign-in cookie", () => {
     }) as typeof pool.connect;
     const postgres = await startAuthApi(pool);
     try {
-      assert.equal((await postgres.me()).status, 401);
+      const me = await postgres.me();
+      assert.equal(me.status, 401);
+      assert.equal((await me.json()).code, "signed_out");
       assert.equal((await fetch(`${postgres.api.baseUrl}/api/auth/get-session`)).status, 200);
       assert.equal((await postgres.post("/sign-out", {})).status, 200);
       assert.equal((await postgres.post("/two-factor/verify-totp", { code: "123456" })).status, 401);
       assert.equal(connects, 0);
+      // With the cookie the gate does reach Postgres, which is down here.
+      const down = await postgres.me("better-auth.session_token=x");
+      assert.equal(down.status, 503);
+      assert.equal((await down.json()).code, "unavailable");
+      assert.ok(connects > 0);
     } finally {
       await postgres.api.close();
       await pool.end();

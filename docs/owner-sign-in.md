@@ -36,13 +36,13 @@ The `authEvent` table keeps the sign-in log for 90 days. Each `sign-in/email` an
 
 Read it with `select "createdAt", "ipAddress", "userAgent", "path", "status", "code", "count" from "authEvent" order by "createdAt" desc limit 50;`.
 
-With the contact SMTP settings in place, `CONTACT_TO` gets an "Owner sign-in" email for each correct code, and a "Wrong sign-in code" email for the first wrong or locked-out code in each clock hour (UTC); later ones that hour are only in the log. The answer waits up to 3 seconds for the email; if it takes longer, the logs show "Sign-in alert still sending after 3 s." and the email may be lost. A failed email doesn't fail the sign-in; the logs show "Sign-in alert failed.". A "Wrong sign-in code" email you didn't cause means someone has the password or a live session: follow **Recovery**.
+With the contact SMTP settings in place, `CONTACT_TO` gets an "Owner sign-in" email for each correct code, and a "Wrong sign-in code" email for the first wrong or locked-out code in each clock hour (UTC); later ones that hour are only in the log. A correct password on its own sends no email. The answer waits up to 3 seconds for the email; if it takes longer, the logs show "Sign-in alert still sending after 3 s." and the email may be lost. A failed email doesn't fail the sign-in; the logs show "Sign-in alert failed.". If it was a "Wrong sign-in code" email, the next wrong code that hour tries again. A "Wrong sign-in code" email you didn't cause means someone has the password or a live session: follow **Recovery**.
 
 ## Recovery
 
 Use this for a lost or stolen device, a lost authenticator, used-up backup codes, a leaked password, or a lost, leaked or possibly wrong secret.
 
-A sign of a leaked password: wrong codes you didn't enter. Codes are only checked after a correct password, so if a code you send gets "Too many wrong codes. Sign-in is locked for up to 15 minutes." and you didn't enter 10 wrong codes, `select "failedVerificationCount", "lockedUntil" from "twoFactor";` shows failures you didn't make, or the [sign-in log](#sign-in-log) has wrong or locked-out codes you didn't send, someone has the password. Check `twoFactor` before your next sign-in, because a correct code resets its count; the sign-in log keeps them for 90 days.
+A sign of a leaked password: wrong codes you didn't enter. Codes are only checked after a correct password, so if a code you send gets "Too many wrong codes. Sign-in is locked for up to 15 minutes." and you didn't enter 10 wrong codes, `select "failedVerificationCount", "lockedUntil" from "twoFactor";` shows failures you didn't make, or the [sign-in log](#sign-in-log) has wrong or locked-out codes you didn't send, someone has the password. A `sign-in/email` 200 in the log that you didn't make means the same, even with no code after it. Check `twoFactor` before your next sign-in, because a correct code resets its count; the sign-in log keeps them for 90 days.
 
 Run these with the Set up values and `DATABASE_URL_UNPOOLED` in your shell:
 

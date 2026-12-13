@@ -96,16 +96,21 @@ async function record(auth: Auth, event: AuthEvent, sendAlert: SendAlert | undef
   ).catch(writeFailed);
   // One slot an hour, so wrong codes sent at once mail once; if taking it fails, an extra email beats none.
   const hourEnd = (Math.floor(now / HOUR) + 1) * HOUR;
+  const slot = `sign-in-log|wrong-code|${hourEnd}`;
   const firstWrongCode =
     WRONG_CODE.has(event.code ?? "") &&
-    (await takeSlot(adapter, `sign-in-log|wrong-code|${hourEnd}`, 1, hourEnd).catch((error: unknown) => {
+    (await takeSlot(adapter, slot, 1, hourEnd).catch((error: unknown) => {
       writeFailed(error);
       return true;
     }));
   const mail = alertFor(event, now, firstWrongCode);
   if (mail && sendAlert) {
-    const sent = sendAlert(mail.subject, mail.text).catch((error: unknown) => {
+    const sent = sendAlert(mail.subject, mail.text).catch(async (error: unknown) => {
       console.error("Sign-in alert failed.", error instanceof Error ? error.message : error);
+      if (firstWrongCode) {
+        // Give the slot back, so the hour's next wrong code tries again.
+        await adapter.deleteMany({ model: "rateLimit", where: [{ field: "key", value: slot }] }).catch(writeFailed);
+      }
     });
     // A slow mail server holds the answer this long at most.
     if ((await Promise.race([sent, delay(ALERT_WAIT, "late", { ref: false })])) === "late") {

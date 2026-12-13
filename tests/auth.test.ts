@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { createHmac, randomBytes } from "node:crypto";
-import { type AddressInfo, createServer } from "node:net";
 import { PassThrough } from "node:stream";
 import { stripVTControlCharacters } from "node:util";
 import { after, before, describe, test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { memoryAdapter } from "better-auth/adapters/memory";
 import { isAPIError } from "better-auth/api";
+import { SMTPClient } from "emailjs";
 import { parseAuthConfig } from "../server/authConfig.js";
 import { createApp } from "../server/app.js";
 import { createAuth } from "../server/betterAuth.js";
@@ -1047,6 +1047,10 @@ describe("the sign-in log", () => {
       ["/sign-in/email", 200, null],
       ["/two-factor/verify-backup-code", 200, null],
     ]);
+    assert.deepEqual(
+      events().map((row) => row.bucket ?? null),
+      [null, null, null, null],
+    );
     const [, totp, , backup] = events();
     assert.match(String(totp?.ipAddress), /^198\.51\.100\./);
     assert.deepEqual(alerts, ["Owner sign-in", "Owner sign-in"]);
@@ -1339,10 +1343,11 @@ describe("the sign-in log", () => {
       assert.equal((await failing.signIn({ path: "/two-factor/verify-totp", code: totpCode(uri) })).second.status, 200);
       assert.equal((await failing.signIn({ path: "/two-factor/verify-totp", code: "000000" })).second.status, 401);
       assert.deepEqual(sent, ["Owner sign-in", "Wrong sign-in code"]);
-      // Two password steps, two code checks, and the wrong code's slot.
+      assert.equal((await junk("198.51.100.7", { api: failing.api })).status, 401);
+      // Two password steps, two code checks, the wrong code's slot, and the counted row.
       assert.deepEqual(
         errors.mock.calls.map((call) => call.arguments[0]),
-        Array.from({ length: 5 }, () => "Sign-in log write failed."),
+        Array.from({ length: 6 }, () => "Sign-in log write failed."),
       );
       assert.equal(writeDb.authEvent.length, 0);
     } finally {
@@ -1350,19 +1355,38 @@ describe("the sign-in log", () => {
     }
   });
 
-  test("mails through the contact SMTP settings when no sender is given", async (t) => {
+  test("a sign-in that failed to start still answers, and logs the lost row", async (t) => {
     const errors = t.mock.method(console, "error", () => {});
-    let connections = 0;
-    const smtp = createServer((socket) => {
-      connections += 1;
-      socket.destroy();
-    });
-    await new Promise<void>((resolve) => smtp.listen(0, "127.0.0.1", resolve));
-    const { port } = smtp.address() as AddressInfo;
+    const broken = await startApiServer(
+      createApp({
+        env: authEnv(),
+        authDatabase: () => {
+          throw new Error("Adapter failed to start.");
+        },
+      }),
+    );
+    try {
+      const answer = await fetch(`${broken.baseUrl}/api/auth/sign-in/email`, {
+        method: "POST",
+        headers: { "content-type": "application/json", origin: ORIGIN },
+        body: JSON.stringify({ email: OWNER_EMAIL, password: OWNER_PASSWORD }),
+      });
+      assert.equal(answer.status, 500);
+      assert.deepEqual(
+        errors.mock.calls.map((call) => call.arguments[0]),
+        ["Sign-in failed to start.", "Unhandled API error.", "Sign-in log write failed."],
+      );
+    } finally {
+      await broken.close();
+    }
+  });
+
+  test("mails through the contact SMTP settings when no sender is given", async (t) => {
+    const sent = t.mock.method(SMTPClient.prototype, "sendAsync", async (mail: unknown) => mail);
     const mailing = await startAuthApi(memoryAdapter(emptyMemoryDb()), {
       ...authEnv(),
       SMTP_HOST: "127.0.0.1",
-      SMTP_PORT: String(port),
+      SMTP_PORT: "587",
       SMTP_USER: "site",
       SMTP_PASSWORD: "not-a-real-password",
       CONTACT_FROM: "site@example.com",
@@ -1370,14 +1394,15 @@ describe("the sign-in log", () => {
     try {
       const { totpURI: uri } = await mailing.setUpOwner();
       assert.equal((await mailing.signIn({ path: "/two-factor/verify-totp", code: totpCode(uri) })).second.status, 200);
-      assert.equal(connections, 1);
       assert.deepEqual(
-        errors.mock.calls.map((call) => call.arguments[0]),
-        ["Sign-in alert failed."],
+        sent.mock.calls.map((call) => {
+          const { from, to, subject } = call.arguments[0] as Record<string, unknown>;
+          return [from, to, subject];
+        }),
+        [["site@example.com", "contact@gahyki.com", "Owner sign-in"]],
       );
     } finally {
       await mailing.api.close();
-      smtp.close();
     }
   });
 
@@ -1435,6 +1460,62 @@ describe("the sign-in log", () => {
       events().map((row) => (row.id === "recent" ? "recent" : row.path)),
       ["recent", "/sign-in/email", "/two-factor/verify-totp"],
     );
+  });
+
+  test("a failed wrong-code email lets the hour's next wrong code mail", async (t) => {
+    const errors = t.mock.method(console, "error", () => {});
+    t.mock.timers.enable({ apis: ["Date"], now: Date.UTC(2026, 11, 13, 17, 10) });
+    alerts.length = 0;
+    const down = () => Promise.reject(new Error("SMTP is down."));
+    try {
+      sendAlert = down;
+      await wrongCode();
+      sendAlert = record;
+      await wrongCode();
+      // A failed "Owner sign-in" email gives back no slot, so this hour's later wrong codes stay quiet.
+      sendAlert = down;
+      assert.equal((await harness.signIn({ path: "/two-factor/verify-totp", code: totpCode(totpURI) })).second.status, 200);
+      sendAlert = record;
+      await wrongCode();
+    } finally {
+      sendAlert = record;
+    }
+    assert.deepEqual(alerts, ["Wrong sign-in code"]);
+    assert.deepEqual(
+      errors.mock.calls.map((call) => call.arguments[0]),
+      ["Sign-in alert failed.", "Sign-in alert failed."],
+    );
+  });
+
+  test("a slot that can't be given back is logged, and the prune still runs", async (t) => {
+    const errors = t.mock.method(console, "error", () => {});
+    const keptDb = emptyMemoryDb();
+    const failing = await startAuthApi(
+      aroundWrites(
+        keptDb,
+        (method, call, input) => (method === "deleteMany" && claim(input) ? Promise.reject(new Error("Delete failed.")) : call()),
+        ["authEvent", "rateLimit"],
+      ),
+      authEnv(),
+      undefined,
+      () => Promise.reject(new Error("SMTP is down.")),
+    );
+    try {
+      await failing.setUpOwner();
+      const step = await failing.post("/sign-in/email", { email: OWNER_EMAIL, password: OWNER_PASSWORD });
+      events(keptDb).push({ id: "old", createdAt: new Date(Date.now() - 91 * 24 * 60 * 60_000), path: "/sign-in/email", status: 401, count: 1 });
+      assert.equal((await failing.post("/two-factor/verify-totp", { code: "000000" }, { cookie: cookieHeader(cookiesOf(step)) })).status, 401);
+      assert.deepEqual(
+        errors.mock.calls.map((call) => call.arguments[0]),
+        ["Sign-in alert failed.", "Sign-in log write failed."],
+      );
+      assert.deepEqual(
+        events(keptDb).map((row) => row.path),
+        ["/sign-in/email", "/two-factor/verify-totp"],
+      );
+    } finally {
+      await failing.api.close();
+    }
   });
 });
 

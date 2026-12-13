@@ -1,7 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { SMTPClient } from "emailjs";
 import { createApp } from "../server/app.js";
-import { getSmtpConfig, toSmtpBody, type ContactMessage } from "../server/contact.js";
+import {
+  getSmtpConfig,
+  sendContactMessage,
+  sendOwnerAlert,
+  toSmtpBody,
+  type ContactMessage,
+} from "../server/contact.js";
 import { EMAIL } from "../server/contactInput.js";
 import { startApiServer } from "./apiServer.js";
 
@@ -171,6 +178,27 @@ test("SMTP body helper normalizes line endings to CRLF and dot-stuffs", () => {
   assert.equal(toSmtpBody("x\n..two"), "x\r\n...two");
   assert.equal(toSmtpBody("mid.dle and end."), "mid.dle and end.");
   assert.ok(!/(^|\r\n)\.\r\n/.test(toSmtpBody("x\r.\ry")));
+});
+
+test("both senders mail the contact address from the site, with the body made safe for SMTP", async (t) => {
+  const sent = t.mock.method(SMTPClient.prototype, "sendAsync", async (mail: unknown) => mail);
+  const config = getSmtpConfig(testSmtpEnv);
+  assert.ok(config);
+  await sendContactMessage(config, { ...message, message: "Hello\n.\nMAIL FROM:<x@y>" });
+  await sendOwnerAlert(config, "Owner sign-in", "One\n.\nTwo");
+  assert.deepEqual(
+    sent.mock.calls.map((call) => call.arguments[0]),
+    [
+      {
+        from: "website@example.com",
+        to: "owner@example.com",
+        "reply-to": "sender@example.com",
+        subject: "New message from your personal website",
+        text: "From: Test Sender\r\nEmail: sender@example.com\r\n\r\nHello\r\n..\r\nMAIL FROM:<x@y>",
+      },
+      { from: "website@example.com", to: "owner@example.com", subject: "Owner sign-in", text: "One\r\n..\r\nTwo" },
+    ],
+  );
 });
 
 test("email pattern accepts real addresses and stays fast on crafted input", () => {

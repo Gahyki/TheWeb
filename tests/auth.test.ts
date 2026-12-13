@@ -6,6 +6,7 @@ import { parseAuthConfig } from "../server/authConfig.js";
 import { createApp } from "../server/app.js";
 import { createAuth } from "../server/betterAuth.js";
 import { beginTotpEnrollment, createOwner, finishTotpEnrollment, signOutEverywhere } from "../scripts/ownerSetup.js";
+import { createOwnerSignIn, MESSAGES } from "../src/ui/signIn/ownerSignIn.js";
 import { startApiServer } from "./apiServer.js";
 import {
   authEnv,
@@ -119,6 +120,19 @@ describe("owner sign-in", () => {
     assert.equal((await harness.me(passwordOnlyCookie)).status, 401);
   });
 
+  test("the sign-in form sends each issued backup code as is, past its shape check", async () => {
+    for (const code of backupCodes) {
+      const sent: string[] = [];
+      const form = createOwnerSignIn(async (url, init) => {
+        sent.push(`${url} ${init?.body}`);
+        return Response.json({ twoFactorRedirect: true }, { status: url === "/api/auth/sign-in/email" ? 200 : 401 });
+      });
+      await form.signIn(OWNER_EMAIL, OWNER_PASSWORD);
+      await form.verify(code);
+      assert.equal(sent.at(-1), `/api/auth/two-factor/verify-backup-code ${JSON.stringify({ code })}`, code);
+    }
+  });
+
   test("the password alone gives no session once TOTP is on", async () => {
     const response = await harness.post("/sign-in/email", { email: OWNER_EMAIL, password: OWNER_PASSWORD });
     assert.equal(response.status, 200);
@@ -213,6 +227,17 @@ describe("owner sign-in", () => {
       body: new URLSearchParams({ email: OWNER_EMAIL, password: OWNER_PASSWORD }),
     });
     assert.equal(form.status, 415);
+  });
+
+  test("the sign-in form calls a password too long for Better Auth or for the body cap a wrong password", async () => {
+    const form = createOwnerSignIn((url, init) => harness.post(url.slice("/api/auth".length), JSON.parse(String(init?.body))));
+    for (const length of [129, 11_000]) {
+      assert.deepEqual(
+        await form.signIn(OWNER_EMAIL, "x".repeat(length)),
+        { step: "password", error: MESSAGES.WRONG_PASSWORD, invalid: "password" },
+        `${length} characters`,
+      );
+    }
   });
 
   test("a cross-site POST with the session cookie is refused", async () => {
@@ -435,5 +460,35 @@ describe("the two-factor session flag", () => {
 
     const { cookies } = await harness.signIn({ path: "/two-factor/verify-totp", code: totpCode(enrollment.totpURI) });
     assert.equal((await harness.me(cookieHeader(cookies))).status, 200);
+  });
+});
+
+describe("the code lockout", () => {
+  const db = emptyMemoryDb();
+  let harness: Awaited<ReturnType<typeof startAuthApi>>;
+  let totpURI: string;
+  before(async () => {
+    harness = await startAuthApi(memoryAdapter(db));
+    ({ totpURI } = await harness.setUpOwner());
+  });
+  after(() => harness.api.close());
+
+  test("the 10th wrong code locks out even the right one, without X-Retry-After, for the 15 minutes the sign-in form says", async () => {
+    let start = 0;
+    for (let tries = 1; tries <= 10; tries += 1) {
+      start = Date.now();
+      const wrong = totpCode(totpURI) === "000000" ? "111111" : "000000";
+      const { second } = await harness.signIn({ path: "/two-factor/verify-totp", code: wrong });
+      assert.equal(`${second.status} ${(await second.json()).code}`, "401 INVALID_CODE", `try ${tries}`);
+    }
+    const end = Date.now();
+    const lockedUntil = Number((db.twoFactor as { lockedUntil?: Date | null }[])[0]?.lockedUntil);
+    assert.ok(lockedUntil >= start + 15 * 60_000 && lockedUntil <= end + 15 * 60_000, "15 minutes from the 10th");
+    assert.match(MESSAGES.LOCKED, /\b15 minutes\b/);
+
+    const { second, cookies } = await harness.signIn({ path: "/two-factor/verify-totp", code: totpCode(totpURI) });
+    assert.equal(`${second.status} ${(await second.json()).code}`, "429 ACCOUNT_TEMPORARILY_LOCKED");
+    assert.equal(second.headers.get("x-retry-after"), null);
+    assert.ok(!cookies.has("better-auth.session_token"));
   });
 });

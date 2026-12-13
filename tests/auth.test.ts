@@ -465,6 +465,83 @@ describe("which sign-in requests reach the database", () => {
   });
 });
 
+describe("the global sign-in budget", () => {
+  test("caps sign-in requests per minute, then per hour, across clients", async (t) => {
+    const db = emptyMemoryDb();
+    t.mock.timers.enable({ apis: ["Date"], now: Date.UTC(2026, 11, 13) + 30_700 });
+    const harness = await startAuthApi(memoryAdapter(db), authEnv(), { perMinute: 4, perHour: 6 });
+    const attempt = (ip: string, cookie?: string) =>
+      harness.post("/sign-in/email", { email: OWNER_EMAIL, password: "not the password" }, { ip, cookie });
+    const ownRow = (ip: string) =>
+      (db.rateLimit as unknown as { key: string; count: number }[]).find((row) => row.key === `${ip}|/sign-in/email`);
+    try {
+      // Other auth requests don't spend it.
+      for (const [path, body, cookie, status] of [
+        ["/sign-out", {}, "better-auth.session_token=x", 200],
+        ["/two-factor/verify-totp", { code: "123456" }, "better-auth.two_factor=x", 401],
+        ["/two-factor/verify-backup-code", { code: "abcde-fghij" }, "better-auth.two_factor=x", 401],
+      ] as const) {
+        assert.equal((await harness.post(path, body, { cookie })).status, status, path);
+      }
+      const session = await fetch(`${harness.api.baseUrl}/api/auth/get-session`, {
+        headers: { cookie: "better-auth.session_token=x" },
+      });
+      assert.equal(session.status, 200);
+      for (let index = 0; index < 3; index += 1) {
+        assert.equal((await attempt("198.51.100.1")).status, 401);
+      }
+      const perIp = await attempt("198.51.100.1");
+      assert.equal(perIp.status, 429);
+      assert.equal(perIp.headers.get("x-retry-after"), "10");
+      const minute = await attempt("198.51.100.2");
+      assert.equal(minute.status, 429);
+      assert.equal(minute.headers.get("x-retry-after"), "30");
+      assert.deepEqual(await minute.json(), await perIp.json());
+      assert.equal(ownRow("198.51.100.2"), undefined);
+      assert.equal((await attempt("198.51.100.4", "better-auth.session_token=x")).status, 429);
+
+      // Past Better Auth's longest window, so its cleanup runs; the hour's count must survive it.
+      t.mock.timers.tick(2 * 60_000);
+      assert.equal((await attempt("198.51.100.1")).status, 401);
+      assert.equal((await attempt("198.51.100.2")).status, 401);
+      const hour = await attempt("198.51.100.3");
+      assert.equal(hour.status, 429);
+      assert.equal(hour.headers.get("x-retry-after"), String(60 * 60 - 150));
+
+      t.mock.timers.tick(60 * 60_000);
+      assert.equal((await attempt("198.51.100.3")).status, 401);
+    } finally {
+      await harness.api.close();
+    }
+  });
+
+  test("the app's own budget is 20 a minute and 40 an hour, in the rows the docs' clean-up matches", async (t) => {
+    const minuteEnd = Date.UTC(2026, 11, 13, 0, 1);
+    const hourEnd = Date.UTC(2026, 11, 13, 1);
+    const db = emptyMemoryDb();
+    (db.rateLimit as unknown[]).push(
+      { id: "minute", key: `global|/sign-in/email|minute|${minuteEnd}`, count: 19, lastRequest: minuteEnd },
+      { id: "hour", key: `global|/sign-in/email|hour|${hourEnd}`, count: 39, lastRequest: hourEnd },
+    );
+    t.mock.timers.enable({ apis: ["Date"], now: minuteEnd - 30_000 });
+    const api = await startApiServer(createApp({ env: authEnv(), authDatabase: memoryAdapter(db) }));
+    const attempt = () =>
+      fetch(`${api.baseUrl}/api/auth/sign-in/email`, {
+        method: "POST",
+        headers: { "content-type": "application/json", origin: ORIGIN, "x-forwarded-for": "198.51.100.9" },
+        body: JSON.stringify({ email: OWNER_EMAIL, password: "not the password" }),
+      });
+    try {
+      assert.equal((await attempt()).status, 401);
+      assert.equal((await attempt()).headers.get("x-retry-after"), "30");
+      t.mock.timers.tick(60_000);
+      assert.equal((await attempt()).headers.get("x-retry-after"), String(60 * 60 - 90));
+    } finally {
+      await api.close();
+    }
+  });
+});
+
 describe("the two-factor session flag", () => {
   const db = emptyMemoryDb();
   let harness: Awaited<ReturnType<typeof startAuthApi>>;

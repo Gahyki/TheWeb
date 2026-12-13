@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { after, before, describe, test } from "node:test";
 import { createPool } from "../server/betterAuth.js";
+import { takeSignInBudget } from "../server/signInBudget.js";
 import { cookieHeader, startAuthApi, totpCode } from "./authHarness.js";
 
 // Opt-in: TEST_DATABASE_URL must point at an EMPTY database on this machine.
@@ -32,7 +33,16 @@ describe("owner sign-in on Postgres", { skip: !databaseUrl && "TEST_DATABASE_URL
 
     const marked = await pool?.query('select "twoFactorVerified" from "session"');
     assert.deepEqual(marked?.rows.map((row) => row.twoFactorVerified), [true, true]);
-    const limits = await pool?.query('select count(*)::int as rows from "rateLimit"');
+    // Better Auth's per-IP rows only, not the sign-in budget's.
+    const limits = await pool?.query('select count(*)::int as rows from "rateLimit" where key not like $1', ["global|%"]);
     assert.ok((limits?.rows[0].rows ?? 0) > 0);
+  });
+
+  test("the sign-in budget lets exactly its cap through when requests race", async () => {
+    const now = Date.UTC(2030, 0, 1);
+    const answers = await Promise.all(
+      Array.from({ length: 30 }, () => takeSignInBudget(harness.scriptAuth, { perMinute: 20, perHour: 40 }, now)),
+    );
+    assert.equal(answers.filter((answer) => answer === undefined).length, 20);
   });
 });

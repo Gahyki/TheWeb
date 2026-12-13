@@ -241,6 +241,9 @@ test("too many tries says how long to wait when the rate limiter's X-Retry-After
   for (const [headers, error] of [
     [{ "X-Retry-After": "7" }, "Too many tries. Try again in 7 seconds."],
     [{ "X-Retry-After": "1" }, "Too many tries. Try again in 1 second."],
+    [{ "X-Retry-After": "60" }, "Too many tries. Try again in 60 seconds."],
+    [{ "X-Retry-After": "61" }, "Too many tries. Try again in 2 minutes."],
+    [{ "X-Retry-After": "3450" }, "Too many tries. Try again in 58 minutes."],
     [{}, "Too many tries. Try again later."],
     [{ "X-Retry-After": "0" }, "Too many tries. Try again later."],
     [{ "X-Retry-After": "soon" }, "Too many tries. Try again later."],

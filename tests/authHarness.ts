@@ -3,6 +3,7 @@ import type { BetterAuthOptions } from "better-auth";
 import { parseAuthConfig } from "../server/authConfig.js";
 import { createApp } from "../server/app.js";
 import { createAuth, createPool } from "../server/betterAuth.js";
+import type { SignInBudget } from "../server/signInBudget.js";
 import { beginTotpEnrollment, createOwner, finishTotpEnrollment } from "../scripts/ownerSetup.js";
 import { startApiServer } from "./apiServer.js";
 
@@ -51,13 +52,18 @@ export function cookiesOf(source: Response | Headers) {
 export const cookieHeader = (cookies: Map<string, string>) =>
   [...cookies].map(([name, value]) => `${name}=${value}`).join("; ");
 
-export async function startAuthApi(database: BetterAuthOptions["database"], env = authEnv()) {
+export async function startAuthApi(
+  database: BetterAuthOptions["database"],
+  env = authEnv(),
+  // Tests sign in far more often than the owner would.
+  signInBudget: SignInBudget = { perMinute: 1_000_000, perHour: 1_000_000 },
+) {
   const settings = parseAuthConfig(env, [ORIGIN]);
   if (!("config" in settings)) {
     throw new Error("Test auth settings are invalid.");
   }
   const scriptAuth = createAuth(settings.config, database, "script");
-  const api = await startApiServer(createApp({ env, authDatabase: database }));
+  const api = await startApiServer(createApp({ env, authDatabase: database, signInBudget }));
   let ipCounter = 0;
 
   /** POST to /api/auth from the site's origin, like the browser; a fresh client IP unless one is given. */

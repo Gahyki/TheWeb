@@ -23,6 +23,7 @@ import { parseContact } from "./contactInput.js";
 import { createGithubService } from "./getGithubApi.js";
 import { createRequireOwner } from "./ownerGate.js";
 import { getProfileAge, parseProfileBirthMonth } from "./profileAge.js";
+import { SIGN_IN_BUDGET, type SignInBudget, takeSignInBudget } from "./signInBudget.js";
 
 // Better Auth's default basePath, which createAuthOptions keeps.
 const AUTH_PATH = "/api/auth";
@@ -31,6 +32,7 @@ type AppOptions = {
   env?: NodeJS.ProcessEnv;
   sendEmail?: (message: ContactMessage) => Promise<void>;
   contactRateLimit?: number;
+  signInBudget?: SignInBudget;
   githubFetch?: typeof fetch;
   /** Replaces the Postgres pool, e.g. with an in-memory adapter in tests. */
   authDatabase?: BetterAuthOptions["database"];
@@ -146,6 +148,15 @@ export function createApp(options: AppOptions = {}) {
       if (SECOND_FACTOR_PATHS.has(path) && !hasCookie("two_factor")) {
         const { code, message } = TWO_FACTOR_ERROR_CODES.INVALID_TWO_FACTOR_COOKIE;
         response.status(401).json({ message, code });
+        return;
+      }
+    }
+    if (path === "/sign-in/email") {
+      const retryAfter = await takeSignInBudget(auth, options.signInBudget ?? SIGN_IN_BUDGET);
+      if (retryAfter !== undefined) {
+        // Better Auth's own 429, so clients read it the same way.
+        response.setHeader("X-Retry-After", String(retryAfter));
+        response.status(429).json({ message: "Too many requests. Please try again later." });
         return;
       }
     }

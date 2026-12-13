@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
-import { after, before, describe, test } from "node:test";
+import { after, before, describe, mock, test } from "node:test";
 import { memoryAdapter } from "better-auth/adapters/memory";
 import { parseAuthConfig } from "../server/authConfig.js";
 import { createApp } from "../server/app.js";
@@ -461,6 +461,43 @@ describe("which sign-in requests reach the database", () => {
         assert.equal(response.status, 503);
         assert.equal((await response.json()).code, "unavailable");
       }
+    }
+  });
+});
+
+describe("the global sign-in budget", () => {
+  test("caps password checks per minute, then per day, across clients", async () => {
+    const db = emptyMemoryDb();
+    mock.timers.enable({ apis: ["Date"], now: Date.UTC(2026, 11, 13) });
+    const harness = await startAuthApi(memoryAdapter(db), authEnv(), { signInBudget: { perMinute: 3, perDay: 5 } });
+    // One client, so Better Auth's own window resets and prunes along the way.
+    const ip = "198.51.100.77";
+    const attempt = () => harness.post("/sign-in/email", { email: OWNER_EMAIL, password: "not the password" }, { ip });
+    const ownRow = () => (db.rateLimit as unknown as { key: string; count: number }[]).find((row) => row.key === `${ip}|/sign-in/email`);
+    try {
+      for (let index = 0; index < 3; index += 1) {
+        assert.equal((await attempt()).status, 401);
+      }
+      const seen = ownRow()?.count;
+      const minute = await attempt();
+      assert.equal(minute.status, 429);
+      assert.equal(minute.headers.get("x-retry-after"), "60");
+      assert.equal(ownRow()?.count, seen);
+
+      // Past Better Auth's longest window, so its cleanup runs; the day's count must survive it.
+      mock.timers.tick(2 * 60_000);
+      for (let index = 0; index < 2; index += 1) {
+        assert.equal((await attempt()).status, 401);
+      }
+      const day = await attempt();
+      assert.equal(day.status, 429);
+      assert.equal(day.headers.get("x-retry-after"), null);
+
+      mock.timers.tick(24 * 60 * 60_000);
+      assert.equal((await attempt()).status, 401);
+    } finally {
+      mock.timers.reset();
+      await harness.api.close();
     }
   });
 });

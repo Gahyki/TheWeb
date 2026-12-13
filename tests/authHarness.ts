@@ -51,13 +51,19 @@ export function cookiesOf(source: Response | Headers) {
 export const cookieHeader = (cookies: Map<string, string>) =>
   [...cookies].map(([name, value]) => `${name}=${value}`).join("; ");
 
-export async function startAuthApi(database: BetterAuthOptions["database"], env = authEnv()) {
+export async function startAuthApi(
+  database: BetterAuthOptions["database"],
+  env = authEnv(),
+  appOptions: Omit<Parameters<typeof createApp>[0], "env" | "authDatabase"> = {},
+) {
   const settings = parseAuthConfig(env, [ORIGIN]);
   if (!("config" in settings)) {
     throw new Error("Test auth settings are invalid.");
   }
   const scriptAuth = createAuth(settings.config, database, "script");
-  const api = await startApiServer(createApp({ env, authDatabase: database }));
+  // Tests sign in far more often than the owner would.
+  const signInBudget = { perMinute: 1_000_000, perDay: 1_000_000 };
+  const api = await startApiServer(createApp({ signInBudget, ...appOptions, env, authDatabase: database }));
   let ipCounter = 0;
 
   /** POST to /api/auth from the site's origin, like the browser; a fresh client IP unless one is given. */

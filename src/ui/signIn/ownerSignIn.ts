@@ -65,9 +65,14 @@ async function read(response: Response): Promise<Reply> {
 
 function tooMany(retryAfter: string | null) {
   const seconds = Number(retryAfter);
-  return Number.isInteger(seconds) && seconds >= 1
-    ? `Too many tries. Try again in ${seconds} ${seconds === 1 ? "second" : "seconds"}.`
-    : "Too many tries. Try again later.";
+  if (!Number.isInteger(seconds) || seconds < 1) {
+    return "Too many tries. Try again later.";
+  }
+  // The sign-in budget can refuse until the hour ends.
+  if (seconds > 60) {
+    return `Too many tries. Try again in ${Math.ceil(seconds / 60)} minutes.`;
+  }
+  return `Too many tries. Try again in ${seconds} ${seconds === 1 ? "second" : "seconds"}.`;
 }
 
 export function createOwnerSignIn(send: Send = (url, init) => fetch(url, init)): OwnerSignIn {

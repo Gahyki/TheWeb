@@ -22,8 +22,8 @@ import {
 import { parseContact } from "./contactInput.js";
 import { createGithubService } from "./getGithubApi.js";
 import { createRequireOwner } from "./ownerGate.js";
-import { SIGN_IN_BUDGET, type SignInBudget, takeSignInBudget } from "./signInBudget.js";
 import { getProfileAge, parseProfileBirthMonth } from "./profileAge.js";
+import { SIGN_IN_BUDGET, type SignInBudget, takeSignInBudget } from "./signInBudget.js";
 
 // Better Auth's default basePath, which createAuthOptions keeps.
 const AUTH_PATH = "/api/auth";

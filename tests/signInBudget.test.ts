@@ -5,7 +5,7 @@ import { takeSignInBudget } from "../server/signInBudget.js";
 
 type Row = { key: string; count: number; lastRequest: number };
 type Where = { field: string; value: unknown }[];
-const NOW = Date.UTC(2026, 11, 13) + 30_500;
+const NOW = Date.UTC(2026, 11, 13) + 30_700;
 
 /** A rateLimit table where, once per key, another instance creates the row between this request's reads. */
 function racingAuth(race?: "after-update" | "before-create") {
@@ -65,4 +65,39 @@ test("a budget of 0 refuses every request", async () => {
     day.rows.map((row) => row.count),
     [1],
   );
+});
+
+test("a refused request in a full window makes one update and one read", async () => {
+  const calls: string[] = [];
+  const adapter = {
+    incrementOne: async () => {
+      calls.push("incrementOne");
+      return null;
+    },
+    findMany: async () => {
+      calls.push("findMany");
+      return [{ count: 20 }];
+    },
+  };
+  const auth = { $context: Promise.resolve({ adapter }) } as unknown as Auth;
+  assert.equal(await takeSignInBudget(auth, { perMinute: 20, perDay: 1000 }, NOW), 30);
+  assert.deepEqual(calls, ["incrementOne", "findMany"]);
+});
+
+test("a create that fails twice in a row is an error", async () => {
+  let creates = 0;
+  const adapter = {
+    incrementOne: async () => null,
+    findMany: async () => [],
+    create: async ({ data }: { data: unknown }) => {
+      creates += 1;
+      if (creates <= 2) {
+        throw new Error("permission denied");
+      }
+      return data;
+    },
+  };
+  const auth = { $context: Promise.resolve({ adapter }) } as unknown as Auth;
+  await assert.rejects(takeSignInBudget(auth, { perMinute: 20, perDay: 1000 }, NOW), /permission denied/);
+  assert.equal(creates, 2);
 });

@@ -468,10 +468,11 @@ describe("which sign-in requests reach the database", () => {
 describe("the global sign-in budget", () => {
   test("caps sign-in requests per minute, then per day, across clients", async () => {
     const db = emptyMemoryDb();
-    mock.timers.enable({ apis: ["Date"], now: Date.UTC(2026, 11, 13) + 30_500 });
+    mock.timers.enable({ apis: ["Date"], now: Date.UTC(2026, 11, 13) + 30_700 });
     try {
-      const harness = await startAuthApi(memoryAdapter(db), authEnv(), { signInBudget: { perMinute: 3, perDay: 5 } });
-      const attempt = (ip: string) => harness.post("/sign-in/email", { email: OWNER_EMAIL, password: "not the password" }, { ip });
+      const harness = await startAuthApi(memoryAdapter(db), authEnv(), { perMinute: 4, perDay: 6 });
+      const attempt = (ip: string, cookie?: string) =>
+        harness.post("/sign-in/email", { email: OWNER_EMAIL, password: "not the password" }, { ip, cookie });
       const ownRow = (ip: string) =>
         (db.rateLimit as unknown as { key: string; count: number }[]).find((row) => row.key === `${ip}|/sign-in/email`);
       try {
@@ -482,10 +483,15 @@ describe("the global sign-in budget", () => {
         for (let index = 0; index < 3; index += 1) {
           assert.equal((await attempt("198.51.100.1")).status, 401);
         }
+        const perIp = await attempt("198.51.100.1");
+        assert.equal(perIp.status, 429);
+        assert.equal(perIp.headers.get("x-retry-after"), "10");
         const minute = await attempt("198.51.100.2");
         assert.equal(minute.status, 429);
         assert.equal(minute.headers.get("x-retry-after"), "30");
+        assert.deepEqual(await minute.json(), await perIp.json());
         assert.equal(ownRow("198.51.100.2"), undefined);
+        assert.equal((await attempt("198.51.100.4", "better-auth.session_token=x")).status, 429);
 
         // Past Better Auth's longest window, so its cleanup runs; the day's count must survive it.
         mock.timers.tick(2 * 60_000);

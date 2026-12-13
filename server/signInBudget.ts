@@ -14,6 +14,9 @@ type Adapter = Awaited<Auth["$context"]>["adapter"];
  * `lastRequest` holds the window's end, so Better Auth prunes the row only once it's over.
  */
 async function take(adapter: Adapter, key: string, max: number, end: number, retried = false): Promise<boolean> {
+  if (max < 1) {
+    return false;
+  }
   const where = [{ field: "key", value: key }];
   const taken = await adapter.incrementOne({
     model: "rateLimit",
@@ -24,9 +27,9 @@ async function take(adapter: Adapter, key: string, max: number, end: number, ret
     return true;
   }
   const [row] = await adapter.findMany<{ count: number }>({ model: "rateLimit", where, limit: 1 });
-  if (row || max < 1) {
+  if (row) {
     // Another instance may have created the row since the update; count against it if it has room.
-    return !retried && row !== undefined && row.count < max && take(adapter, key, max, end, true);
+    return !retried && row.count < max && take(adapter, key, max, end, true);
   }
   try {
     await adapter.create({ model: "rateLimit", data: { key, count: 1, lastRequest: end } });

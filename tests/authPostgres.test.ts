@@ -33,7 +33,8 @@ describe("owner sign-in on Postgres", { skip: !databaseUrl && "TEST_DATABASE_URL
 
     const marked = await pool?.query('select "twoFactorVerified" from "session"');
     assert.deepEqual(marked?.rows.map((row) => row.twoFactorVerified), [true, true]);
-    const limits = await pool?.query('select count(*)::int as rows from "rateLimit"');
+    // Better Auth's per-IP rows only, not the sign-in budget's.
+    const limits = await pool?.query('select count(*)::int as rows from "rateLimit" where key not like $1', ["global|%"]);
     assert.ok((limits?.rows[0].rows ?? 0) > 0);
   });
 

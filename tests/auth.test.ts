@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
-import { after, before, describe, mock, test } from "node:test";
+import { after, before, describe, test } from "node:test";
 import { memoryAdapter } from "better-auth/adapters/memory";
 import { parseAuthConfig } from "../server/authConfig.js";
 import { createApp } from "../server/app.js";
@@ -466,56 +466,52 @@ describe("which sign-in requests reach the database", () => {
 });
 
 describe("the global sign-in budget", () => {
-  test("caps sign-in requests per minute, then per day, across clients", async () => {
+  test("caps sign-in requests per minute, then per day, across clients", async (t) => {
     const db = emptyMemoryDb();
-    mock.timers.enable({ apis: ["Date"], now: Date.UTC(2026, 11, 13) + 30_700 });
+    t.mock.timers.enable({ apis: ["Date"], now: Date.UTC(2026, 11, 13) + 30_700 });
+    const harness = await startAuthApi(memoryAdapter(db), authEnv(), { perMinute: 4, perDay: 6 });
+    const attempt = (ip: string, cookie?: string) =>
+      harness.post("/sign-in/email", { email: OWNER_EMAIL, password: "not the password" }, { ip, cookie });
+    const ownRow = (ip: string) =>
+      (db.rateLimit as unknown as { key: string; count: number }[]).find((row) => row.key === `${ip}|/sign-in/email`);
     try {
-      const harness = await startAuthApi(memoryAdapter(db), authEnv(), { perMinute: 4, perDay: 6 });
-      const attempt = (ip: string, cookie?: string) =>
-        harness.post("/sign-in/email", { email: OWNER_EMAIL, password: "not the password" }, { ip, cookie });
-      const ownRow = (ip: string) =>
-        (db.rateLimit as unknown as { key: string; count: number }[]).find((row) => row.key === `${ip}|/sign-in/email`);
-      try {
-        // Other auth requests don't spend it.
-        for (const [path, body, cookie, status] of [
-          ["/sign-out", {}, "better-auth.session_token=x", 200],
-          ["/two-factor/verify-totp", { code: "123456" }, "better-auth.two_factor=x", 401],
-          ["/two-factor/verify-backup-code", { code: "abcde-fghij" }, "better-auth.two_factor=x", 401],
-        ] as const) {
-          assert.equal((await harness.post(path, body, { cookie })).status, status, path);
-        }
-        const session = await fetch(`${harness.api.baseUrl}/api/auth/get-session`, {
-          headers: { cookie: "better-auth.session_token=x" },
-        });
-        assert.equal(session.status, 200);
-        for (let index = 0; index < 3; index += 1) {
-          assert.equal((await attempt("198.51.100.1")).status, 401);
-        }
-        const perIp = await attempt("198.51.100.1");
-        assert.equal(perIp.status, 429);
-        assert.equal(perIp.headers.get("x-retry-after"), "10");
-        const minute = await attempt("198.51.100.2");
-        assert.equal(minute.status, 429);
-        assert.equal(minute.headers.get("x-retry-after"), "30");
-        assert.deepEqual(await minute.json(), await perIp.json());
-        assert.equal(ownRow("198.51.100.2"), undefined);
-        assert.equal((await attempt("198.51.100.4", "better-auth.session_token=x")).status, 429);
-
-        // Past Better Auth's longest window, so its cleanup runs; the day's count must survive it.
-        mock.timers.tick(2 * 60_000);
-        assert.equal((await attempt("198.51.100.1")).status, 401);
-        assert.equal((await attempt("198.51.100.2")).status, 401);
-        const day = await attempt("198.51.100.3");
-        assert.equal(day.status, 429);
-        assert.equal(day.headers.get("x-retry-after"), String(24 * 60 * 60 - 150));
-
-        mock.timers.tick(24 * 60 * 60_000);
-        assert.equal((await attempt("198.51.100.3")).status, 401);
-      } finally {
-        await harness.api.close();
+      // Other auth requests don't spend it.
+      for (const [path, body, cookie, status] of [
+        ["/sign-out", {}, "better-auth.session_token=x", 200],
+        ["/two-factor/verify-totp", { code: "123456" }, "better-auth.two_factor=x", 401],
+        ["/two-factor/verify-backup-code", { code: "abcde-fghij" }, "better-auth.two_factor=x", 401],
+      ] as const) {
+        assert.equal((await harness.post(path, body, { cookie })).status, status, path);
       }
+      const session = await fetch(`${harness.api.baseUrl}/api/auth/get-session`, {
+        headers: { cookie: "better-auth.session_token=x" },
+      });
+      assert.equal(session.status, 200);
+      for (let index = 0; index < 3; index += 1) {
+        assert.equal((await attempt("198.51.100.1")).status, 401);
+      }
+      const perIp = await attempt("198.51.100.1");
+      assert.equal(perIp.status, 429);
+      assert.equal(perIp.headers.get("x-retry-after"), "10");
+      const minute = await attempt("198.51.100.2");
+      assert.equal(minute.status, 429);
+      assert.equal(minute.headers.get("x-retry-after"), "30");
+      assert.deepEqual(await minute.json(), await perIp.json());
+      assert.equal(ownRow("198.51.100.2"), undefined);
+      assert.equal((await attempt("198.51.100.4", "better-auth.session_token=x")).status, 429);
+
+      // Past Better Auth's longest window, so its cleanup runs; the day's count must survive it.
+      t.mock.timers.tick(2 * 60_000);
+      assert.equal((await attempt("198.51.100.1")).status, 401);
+      assert.equal((await attempt("198.51.100.2")).status, 401);
+      const day = await attempt("198.51.100.3");
+      assert.equal(day.status, 429);
+      assert.equal(day.headers.get("x-retry-after"), String(24 * 60 * 60 - 150));
+
+      t.mock.timers.tick(24 * 60 * 60_000);
+      assert.equal((await attempt("198.51.100.3")).status, 401);
     } finally {
-      mock.timers.reset();
+      await harness.api.close();
     }
   });
 

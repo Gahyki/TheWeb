@@ -56,7 +56,7 @@ export async function beginTotpEnrollment(auth: Auth, email: string, password: s
     throw new Error("No account with that email.");
   }
   if ((existing.user as { twoFactorEnabled?: boolean | null }).twoFactorEnabled) {
-    throw new Error("Two-factor sign-in is already set up for this account.");
+    throw new Error("Two-factor sign-in is already set up for this account. To start over, run npm run owner:reset.");
   }
   const signIn = await auth.api.signInEmail({ body: { email, password }, returnHeaders: true });
   const headers = cookieHeader(signIn.headers);
@@ -182,8 +182,8 @@ export async function resetOwner(auth: Auth, email: string, prompts: ResetPrompt
     prompts.say(`The record changed while you typed; save this one too:\n${JSON.stringify(latest, null, 2)}`);
   }
   prompts.say(
-    "Deleting the account. If this stops before the new code is accepted, run npm run owner:create to finish." +
-      " If it stops later, run npm run owner:reset again with another new password.",
+    "Deleting the account. If this stops, run npm run owner:create to finish. If that says two-factor sign-in" +
+      " is already set up, run npm run owner:reset again with another new password.",
   );
   await deleteOwner(auth, email);
   await createOwner(auth, email, password);

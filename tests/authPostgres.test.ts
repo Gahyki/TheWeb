@@ -79,7 +79,7 @@ describe("owner sign-in on Postgres", { skip: !databaseUrl && !process.env.GITHU
   });
 
   test("a reset deletes the owner's rows and sets the account up again", async () => {
-    const before = await pool?.query('select id from "user"');
+    const oldUser = await pool?.query('select id from "user"');
     const prompts = resetPrompts(async () => NEW_PASSWORD);
     assert.equal(await resetOwner(harness.scriptAuth, OWNER_EMAIL, prompts), NEW_PASSWORD);
     assert.equal(printedRecord(prompts.said[0]).sessions.length, 2);
@@ -89,9 +89,9 @@ describe("owner sign-in on Postgres", { skip: !databaseUrl && !process.env.GITHU
       'select (select count(*) from "session")::int as sessions, (select count(*) from "twoFactor")::int as "twoFactors",' +
         ' (select count(*) from "account")::int as accounts, (select id from "user") as id',
     );
-    const { id, ...counts } = left?.rows[0];
+    const { id, ...counts } = left?.rows[0] ?? {};
     assert.deepEqual(counts, { sessions: 0, twoFactors: 0, accounts: 1 });
-    assert.notEqual(id, before?.rows[0].id);
+    assert.notEqual(id, oldUser?.rows[0].id);
     const fresh = await beginTotpEnrollment(harness.scriptAuth, OWNER_EMAIL, NEW_PASSWORD);
     await finishTotpEnrollment(harness.scriptAuth, fresh, () => totpCode(fresh.totpURI));
     const step = cookieHeader(

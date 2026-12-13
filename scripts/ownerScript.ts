@@ -37,15 +37,15 @@ export async function ask(
 }
 
 /** Asks for a password twice and returns it once both match. */
-export async function askNewPassword(label: string) {
-  const password = await ask(`${label}: `, true);
-  if ((await ask("Repeat the password: ", true)) !== password) {
+export async function askNewPassword(label: string, terminal?: Terminal) {
+  const password = await ask(`${label}: `, true, terminal);
+  if ((await ask("Repeat the password: ", true, terminal)) !== password) {
     throw new Error("The passwords do not match.");
   }
   return password;
 }
 
-/** The settings and auth instance for a script, on the direct database connection. */
+/** The settings and auth instance for a script; prefers the direct (unpooled) database URL. */
 export function openScriptAuth() {
   const env = { ...process.env, DATABASE_URL: process.env.DATABASE_URL_UNPOOLED || process.env.DATABASE_URL };
   const settings = parseAuthConfig(env, []);

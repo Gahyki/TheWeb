@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
-import { PassThrough, Readable } from "node:stream";
+import { PassThrough } from "node:stream";
 import { after, before, describe, test } from "node:test";
 import { memoryAdapter } from "better-auth/adapters/memory";
 import { isAPIError } from "better-auth/api";
 import { parseAuthConfig } from "../server/authConfig.js";
 import { createApp } from "../server/app.js";
 import { createAuth } from "../server/betterAuth.js";
-import { ask } from "../scripts/ownerScript.js";
+import { ask, askNewPassword } from "../scripts/ownerScript.js";
 import {
   beginTotpEnrollment,
   createOwner,
@@ -574,7 +574,6 @@ describe("resetting the owner", () => {
       [resetPrompts(async () => NEW_PASSWORD, async () => "someone@example.com"), /Not confirmed/],
       [resetPrompts(async () => "too short"), /must be 12/],
       [resetPrompts(async () => OWNER_PASSWORD), /current password/],
-      [resetPrompts(() => Promise.reject(new Error("The passwords do not match."))), /do not match/],
     ];
     for (const [prompts, message] of refused) {
       await assert.rejects(resetOwner(harness.scriptAuth, OWNER_EMAIL, prompts), message);
@@ -634,7 +633,7 @@ describe("resetting the owner", () => {
     assert.equal(printedRecord(prompts.said[1]).sessions.length, 2);
     assert.match(prompts.said[2] ?? "", /^Deleting the account/);
     assert.notEqual(users()[0]?.id, oldId);
-    assert.deepEqual([db.user, db.session, db.account, db.twoFactor].map((rows) => rows.length), [1, 0, 1, 0]);
+    assert.deepEqual([db.user, db.session, db.account, db.twoFactor].map((table) => table.length), [1, 0, 1, 0]);
     const fresh = await beginTotpEnrollment(harness.scriptAuth, OWNER_EMAIL, NEW_PASSWORD);
     await finishTotpEnrollment(harness.scriptAuth, fresh, () => totpCode(fresh.totpURI));
 
@@ -712,6 +711,10 @@ describe("the first TOTP code in the owner scripts", () => {
     await finishTotpEnrollment(harness.scriptAuth, enrollment, typo.next);
     assert.deepEqual(typo.retries, [false, true]);
     assert.equal(owner()?.twoFactorEnabled, true);
+    await assert.rejects(
+      beginTotpEnrollment(harness.scriptAuth, OWNER_EMAIL, OWNER_PASSWORD),
+      /already set up for this account\. To start over, run npm run owner:reset\./,
+    );
     assert.equal(db.session.length, 0);
   });
 
@@ -726,11 +729,37 @@ describe("the first TOTP code in the owner scripts", () => {
   });
 });
 
+/** A terminal that types each line once a prompt shows; `shown` is what it displays. */
+function typist(...lines: string[]) {
+  const input = Object.assign(new PassThrough(), { isTTY: true });
+  const output = new PassThrough();
+  const terminal = { input, output, shown: "" };
+  output.on("data", (chunk) => {
+    terminal.shown += chunk;
+    // Typed in the same tick, a line would arrive before ask mutes the echo.
+    if (String(chunk).endsWith(": ")) {
+      setImmediate(() => input.write(`${lines.shift() ?? ""}\r`));
+    }
+  });
+  return terminal;
+}
+
 describe("owner script prompts", () => {
-  test("hidden answers keep their spaces, as sign-in does; visible ones are trimmed", async () => {
-    const typed = (line: string) => ({ input: Readable.from([line]), output: new PassThrough() });
-    assert.equal(await ask("Password: ", true, typed("pass word  \n")), "pass word  ");
-    assert.equal(await ask("Email: ", false, typed("  owner@example.com \n")), "owner@example.com");
+  test("a new password must match its repeat, keeps its spaces and never shows", async () => {
+    const mistyped = typist("first one here", "first one herE");
+    await assert.rejects(askNewPassword("New password", mistyped), /do not match/);
+    const typed = typist("same words  ", "same words  ");
+    assert.equal(await askNewPassword("New password", typed), "same words  ");
+    for (const { shown } of [mistyped, typed]) {
+      assert.match(shown, /New password: .*Repeat the password: /s);
+      assert.doesNotMatch(shown, /first|same/);
+    }
+  });
+
+  test("visible answers show as typed and are trimmed", async () => {
+    const terminal = typist("  owner@example.com ");
+    assert.equal(await ask("Email: ", false, terminal), "owner@example.com");
+    assert.match(terminal.shown, /Email: .*owner@example\.com/s);
   });
 });
 

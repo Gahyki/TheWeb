@@ -9,7 +9,9 @@ try {
   const context = await auth.$context;
   const existing = await context.internalAdapter.findUserByEmail(config.ownerEmail);
   if ((existing?.user as { twoFactorEnabled?: boolean | null } | undefined)?.twoFactorEnabled) {
-    throw new Error(`Two-factor sign-in is already set up for ${config.ownerEmail}.`);
+    throw new Error(
+      `Two-factor sign-in is already set up for ${config.ownerEmail}. To start over, run npm run owner:reset.`,
+    );
   }
   let password: string;
   if (existing) {

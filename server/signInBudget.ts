@@ -1,4 +1,4 @@
-import type { Auth } from "./betterAuth.js";
+import type { Auth, AuthAdapter } from "./betterAuth.js";
 
 /** Sign-in requests allowed across every client, so a flood can't run enough password checks to use up Hobby's CPU allowance. */
 export type SignInBudget = { perMinute: number; perHour: number };
@@ -7,13 +7,11 @@ export const SIGN_IN_BUDGET: SignInBudget = { perMinute: 20, perHour: 40 };
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 
-type Adapter = Awaited<Auth["$context"]>["adapter"];
-
 /**
  * Takes one slot from a fixed window counted in Better Auth's rateLimit table.
  * `lastRequest` holds the window's end, so Better Auth prunes the row only once it's over.
  */
-export async function takeSlot(adapter: Adapter, key: string, max: number, end: number, retried = false): Promise<boolean> {
+export async function takeSlot(adapter: AuthAdapter, key: string, max: number, end: number, retried = false): Promise<boolean> {
   if (max < 1) {
     return false;
   }

@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { readdir, readFile } from "node:fs/promises";
 import { after, before, describe, test } from "node:test";
 import { createPool } from "../server/betterAuth.js";
 import { resetOwner } from "../scripts/ownerSetup.js";
@@ -8,6 +7,7 @@ import {
   authEnv,
   cookieHeader,
   cookiesOf,
+  migrations,
   NEW_PASSWORD,
   OWNER_EMAIL,
   OWNER_PASSWORD,
@@ -32,9 +32,8 @@ describe("owner sign-in on Postgres", { skip: !databaseUrl && !process.env.GITHU
     if (!pool || !databaseUrl || !["localhost", "127.0.0.1"].includes(new URL(databaseUrl).hostname)) {
       throw new Error("TEST_DATABASE_URL must be set to a local database.");
     }
-    const migrations = new URL("../db/migrations/", import.meta.url);
-    for (const name of (await readdir(migrations)).filter((file) => file.endsWith(".sql")).sort()) {
-      await pool.query(await readFile(new URL(name, migrations), "utf8"));
+    for (const sql of await migrations()) {
+      await pool.query(sql);
     }
     harness = await startAuthApi(pool, authEnv(), undefined, async (subject) => {
       alerts.push(subject);

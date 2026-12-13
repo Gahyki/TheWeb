@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { createHmac, randomBytes } from "node:crypto";
+import { type AddressInfo, createServer } from "node:net";
 import { PassThrough } from "node:stream";
 import { stripVTControlCharacters } from "node:util";
 import { after, before, describe, test } from "node:test";
@@ -979,8 +980,8 @@ describe("the sign-in log", () => {
   let backupCodes: string[];
   const events = (from = db) => from.authEvent as unknown as Record<string, unknown>[];
   const shape = (rows: Record<string, unknown>[]) => rows.map((row) => [row.path, row.status, row.code ?? null]);
-  const passwordStep = async () =>
-    cookieHeader(cookiesOf(await harness.post("/sign-in/email", { email: OWNER_EMAIL, password: OWNER_PASSWORD })));
+  const passwordStep = async (ip?: string) =>
+    cookieHeader(cookiesOf(await harness.post("/sign-in/email", { email: OWNER_EMAIL, password: OWNER_PASSWORD }, { ip })));
   const wrongCode = async (path = "/two-factor/verify-totp", step?: string) =>
     harness.post(path, { code: "000000" }, { cookie: step ?? (await passwordStep()) });
   /** A code check that carries only a made-up session cookie. */
@@ -996,27 +997,31 @@ describe("the sign-in log", () => {
       },
       body: JSON.stringify({ code: "000000", ...body }),
     });
-  /** A memory adapter whose authEvent reads and writes go through `around`. */
+  type Call = { model: string; data?: { bucket?: string; key?: string }; where?: { value: unknown }[] };
+  /** A memory adapter whose reads and writes on `models` go through `around`. */
   const aroundWrites = (
     target: ReturnType<typeof emptyMemoryDb>,
-    around: (method: string, call: () => Promise<unknown>, input: { data?: { bucket?: string } }) => Promise<unknown>,
+    around: (method: string, call: () => Promise<unknown>, input: Call) => Promise<unknown>,
+    models = ["authEvent"],
   ) => {
     const memory = memoryAdapter(target);
     const adapter: typeof memory = (options) =>
       new Proxy(memory(options), {
         get(inner, key, receiver) {
           const value = Reflect.get(inner, key, receiver);
-          if (!["create", "deleteMany", "findOne", "incrementOne"].includes(String(key)) || typeof value !== "function") {
+          if (!["create", "deleteMany", "findMany", "incrementOne"].includes(String(key)) || typeof value !== "function") {
             return value;
           }
-          return (input: { model: string; data?: { bucket?: string } }) =>
-            input.model === "authEvent"
+          return (input: Call) =>
+            models.includes(input.model)
               ? around(String(key), () => value.call(inner, input), input)
               : value.call(inner, input);
         },
       });
     return adapter;
   };
+  /** Whether the call reads or takes the hour's wrong-code email slot. */
+  const claim = (input: Call) => String(input.data?.key ?? input.where?.[0]?.value).startsWith("sign-in-log|wrong-code|");
 
   before(async () => {
     harness = await startAuthApi(
@@ -1051,7 +1056,7 @@ describe("the sign-in log", () => {
     ]);
   });
 
-  test("keeps each wrong or locked-out code, and mails about the first in each clock hour", async (t) => {
+  test("keeps each wrong code, counts locked-out ones, and mails about the first in each clock hour", async (t) => {
     events().length = 0;
     alerts.length = 0;
     texts.length = 0;
@@ -1059,13 +1064,17 @@ describe("the sign-in log", () => {
     t.mock.timers.enable({ apis: ["Date"], now: Date.UTC(2026, 11, 13, 10, 55) });
     try {
       // One pending sign-in allows 5 wrong codes. The 6th is refused; as the next hour's first, it mails.
-      const step = await passwordStep();
+      const step = await passwordStep("198.51.100.93");
       for (let index = 0; index < 5; index += 1) {
         assert.equal((await (await wrongCode("/two-factor/verify-totp", step)).json()).code, "INVALID_CODE");
       }
       assert.equal((await (await wrongCode("/two-factor/verify-backup-code")).json()).code, "INVALID_BACKUP_CODE");
       assert.deepEqual(alerts, ["Wrong sign-in code"]);
       assert.match(texts[0] ?? "", /^A wrong or locked-out code was sent at 2026-12-13T10:55:00\.000Z from 198\.51\.100\.\d+ \(/);
+      // Past Better Auth's longest window, so a known client's request runs its clean-up; the hour's slot must outlast it.
+      t.mock.timers.tick(2 * 60_000);
+      assert.equal((await (await wrongCode("/two-factor/verify-totp", await passwordStep("198.51.100.93"))).json()).code, "INVALID_CODE");
+      assert.equal(alerts.length, 1);
       t.mock.timers.tick(6 * 60_000);
       assert.equal((await (await wrongCode("/two-factor/verify-totp", step)).json()).code, "TOO_MANY_ATTEMPTS_REQUEST_NEW_CODE");
       assert.equal(alerts.length, 2);
@@ -1074,18 +1083,24 @@ describe("the sign-in log", () => {
       assert.equal(alerts.length, 3);
       t.mock.timers.tick(60 * 60_000);
       twoFactor.lockedUntil = new Date(Date.now() + 60_000);
-      assert.equal((await (await wrongCode()).json()).code, "ACCOUNT_TEMPORARILY_LOCKED");
+      // A locked-out code uses up no try, so one pending sign-in can send any number of them.
+      const locked = await passwordStep();
+      for (let index = 0; index < 2; index += 1) {
+        const answer = await harness.post("/two-factor/verify-totp", { code: "000000" }, { cookie: locked, ip: "198.51.100.92" });
+        assert.equal((await answer.json()).code, "ACCOUNT_TEMPORARILY_LOCKED");
+      }
       assert.equal(alerts.length, 4);
       assert.deepEqual(
         events()
           .filter((row) => row.code)
-          .map((row) => row.code),
+          .map((row) => [row.code, row.count]),
         [
-          ...Array.from({ length: 5 }, () => "INVALID_CODE"),
-          "INVALID_BACKUP_CODE",
-          "TOO_MANY_ATTEMPTS_REQUEST_NEW_CODE",
-          "INVALID_BACKUP_CODE",
-          "ACCOUNT_TEMPORARILY_LOCKED",
+          ...Array.from({ length: 5 }, () => ["INVALID_CODE", 1]),
+          ["INVALID_BACKUP_CODE", 1],
+          ["INVALID_CODE", 1],
+          ["TOO_MANY_ATTEMPTS_REQUEST_NEW_CODE", 1],
+          ["INVALID_BACKUP_CODE", 1],
+          ["ACCOUNT_TEMPORARILY_LOCKED", 2],
         ],
       );
     } finally {
@@ -1097,19 +1112,23 @@ describe("the sign-in log", () => {
     const raceDb = emptyMemoryDb();
     const sent: string[] = [];
     const racing = await startAuthApi(
-      aroundWrites(raceDb, async (method, call, input) => {
-        // Both requests read before either writes, and the bucket is unique, as on Postgres.
-        if (method === "findOne") {
-          const found = await call();
-          await delay(100);
-          return found;
-        }
-        const bucket = input.data?.bucket;
-        if (method === "create" && bucket && events(raceDb).some((row) => row.bucket === bucket)) {
-          throw new Error("duplicate key value violates unique constraint");
-        }
-        return call();
-      }),
+      aroundWrites(
+        raceDb,
+        async (method, call, input) => {
+          // Both requests read the slot before either takes it, and the key is unique, as on Postgres.
+          if (method === "findMany" && claim(input)) {
+            const found = await call();
+            await delay(100);
+            return found;
+          }
+          const key = input.data?.key;
+          if (method === "create" && claim(input) && raceDb.rateLimit.some((row: { key: string }) => row.key === key)) {
+            throw new Error("duplicate key value violates unique constraint");
+          }
+          return call();
+        },
+        ["rateLimit"],
+      ),
       authEnv(),
       undefined,
       async (subject) => {
@@ -1187,6 +1206,29 @@ describe("the sign-in log", () => {
     assert.equal(String(events()[4]?.userAgent).length, 256);
   });
 
+  test("counts the sign-in budget's 429s", async (t) => {
+    const budgetDb = emptyMemoryDb();
+    t.mock.timers.enable({ apis: ["Date"], now: Date.UTC(2026, 11, 13, 14, 10) });
+    const limited = await startAuthApi(memoryAdapter(budgetDb), authEnv(), { perMinute: 1, perDay: 10 });
+    try {
+      const statuses = [];
+      for (let index = 0; index < 2; index += 1) {
+        const response = await limited.post("/sign-in/email", { email: OWNER_EMAIL, password: "not it" }, { ip: "198.51.100.94" });
+        statuses.push(response.status);
+      }
+      assert.deepEqual(statuses, [401, 429]);
+      assert.deepEqual(
+        events(budgetDb).map((row) => [row.status, row.count]),
+        [
+          [401, 1],
+          [429, 1],
+        ],
+      );
+    } finally {
+      await limited.api.close();
+    }
+  });
+
   test("past 50 new counted rows in an hour, clients share one row per answer", async (t) => {
     events().length = 0;
     t.mock.timers.enable({ apis: ["Date"], now: Date.UTC(2026, 11, 13, 15, 10) });
@@ -1194,14 +1236,19 @@ describe("the sign-in log", () => {
       assert.equal((await junk(`2001:db8:4:${index.toString(16)}::1`)).status, 401);
     }
     assert.equal((await junk("2001:db8:4:0::2")).status, 401);
+    // Past Better Auth's longest window, so a known client's request runs its clean-up; the hour's cap must outlast it.
+    t.mock.timers.tick(2 * 60_000);
+    assert.equal((await junk("2001:db8:4:1::1")).status, 401);
+    assert.equal((await junk("2001:db8:4:fe::1")).status, 401);
     t.mock.timers.tick(60 * 60_000);
     assert.equal((await junk("2001:db8:4:ff::1")).status, 401);
     assert.deepEqual(
       events().map((row) => [row.ipAddress, row.userAgent, row.count]),
       [
         ["2001:db8:4:0::1", "node", 2],
-        ...Array.from({ length: 49 }, (_, index) => [`2001:db8:4:${(index + 1).toString(16)}::1`, "node", 1]),
-        [null, null, 2],
+        ["2001:db8:4:1::1", "node", 2],
+        ...Array.from({ length: 48 }, (_, index) => [`2001:db8:4:${(index + 2).toString(16)}::1`, "node", 1]),
+        [null, null, 3],
         ["2001:db8:4:ff::1", "node", 1],
       ],
     );
@@ -1233,7 +1280,7 @@ describe("the sign-in log", () => {
     }
   });
 
-  test("holds the answer until its row is written", async () => {
+  test("holds the answer until its row, own or counted, is written", async () => {
     const slowDb = emptyMemoryDb();
     const slow = await startAuthApi(
       aroundWrites(slowDb, (method, write) => (method === "create" ? delay(100).then(write) : write())),
@@ -1241,6 +1288,8 @@ describe("the sign-in log", () => {
     try {
       await slow.post("/sign-in/email", { email: OWNER_EMAIL, password: "not it" });
       assert.equal(slowDb.authEvent.length, 1);
+      await junk("198.51.100.7", { api: slow.api });
+      assert.equal(slowDb.authEvent.length, 2);
     } finally {
       await slow.api.close();
     }
@@ -1266,7 +1315,74 @@ describe("the sign-in log", () => {
     }
   });
 
-  test("a failed prune still mails", async () => {
+  test("a failed write still mails, even when the hour's slot can't be taken", async (t) => {
+    const errors = t.mock.method(console, "error", () => {});
+    const writeDb = emptyMemoryDb();
+    const sent: string[] = [];
+    const failing = await startAuthApi(
+      aroundWrites(
+        writeDb,
+        (method, call, input) =>
+          (input.model === "authEvent" && method === "create") || claim(input)
+            ? Promise.reject(new Error('relation "authEvent" does not exist'))
+            : call(),
+        ["authEvent", "rateLimit"],
+      ),
+      authEnv(),
+      undefined,
+      async (subject) => {
+        sent.push(subject);
+      },
+    );
+    try {
+      const { totpURI: uri } = await failing.setUpOwner();
+      assert.equal((await failing.signIn({ path: "/two-factor/verify-totp", code: totpCode(uri) })).second.status, 200);
+      assert.equal((await failing.signIn({ path: "/two-factor/verify-totp", code: "000000" })).second.status, 401);
+      assert.deepEqual(sent, ["Owner sign-in", "Wrong sign-in code"]);
+      // Two password steps, two code checks, and the wrong code's slot.
+      assert.deepEqual(
+        errors.mock.calls.map((call) => call.arguments[0]),
+        Array.from({ length: 5 }, () => "Sign-in log write failed."),
+      );
+      assert.equal(writeDb.authEvent.length, 0);
+    } finally {
+      await failing.api.close();
+    }
+  });
+
+  test("mails through the contact SMTP settings when no sender is given", async (t) => {
+    const errors = t.mock.method(console, "error", () => {});
+    let connections = 0;
+    const smtp = createServer((socket) => {
+      connections += 1;
+      socket.destroy();
+    });
+    await new Promise<void>((resolve) => smtp.listen(0, "127.0.0.1", resolve));
+    const { port } = smtp.address() as AddressInfo;
+    const mailing = await startAuthApi(memoryAdapter(emptyMemoryDb()), {
+      ...authEnv(),
+      SMTP_HOST: "127.0.0.1",
+      SMTP_PORT: String(port),
+      SMTP_USER: "site",
+      SMTP_PASSWORD: "not-a-real-password",
+      CONTACT_FROM: "site@example.com",
+    });
+    try {
+      const { totpURI: uri } = await mailing.setUpOwner();
+      assert.equal((await mailing.signIn({ path: "/two-factor/verify-totp", code: totpCode(uri) })).second.status, 200);
+      assert.equal(connections, 1);
+      assert.deepEqual(
+        errors.mock.calls.map((call) => call.arguments[0]),
+        ["Sign-in alert failed."],
+      );
+    } finally {
+      await mailing.api.close();
+      smtp.close();
+    }
+  });
+
+  test("a failed prune still mails, and logs as a failed prune", async (t) => {
+    const errors = t.mock.method(console, "error", () => {});
     const pruneDb = emptyMemoryDb();
     const sent: string[] = [];
     const failing = await startAuthApi(
@@ -1281,6 +1397,10 @@ describe("the sign-in log", () => {
       const { totpURI: uri } = await failing.setUpOwner();
       assert.equal((await failing.signIn({ path: "/two-factor/verify-totp", code: totpCode(uri) })).second.status, 200);
       assert.deepEqual(sent, ["Owner sign-in"]);
+      assert.deepEqual(
+        errors.mock.calls.map((call) => call.arguments[0]),
+        ["Sign-in log prune failed.", "Sign-in log prune failed."],
+      );
     } finally {
       await failing.api.close();
     }
@@ -1289,6 +1409,13 @@ describe("the sign-in log", () => {
   test("leaves out early answers, prunes rows after 90 days, and survives a failed mail", async () => {
     events().length = 0;
     assert.equal((await harness.post("/two-factor/verify-totp", { code: "123456" })).status, 401);
+    // These reach Better Auth with a made-up session cookie, but they aren't logged either.
+    const cookie = "better-auth.session_token=x";
+    assert.equal((await harness.post("/sign-out", {}, { cookie })).status, 200);
+    const session = await fetch(`${harness.api.baseUrl}/api/auth/get-session`, {
+      headers: { cookie, "x-forwarded-for": "198.51.100.96" },
+    });
+    assert.equal(session.status, 200);
     assert.equal(events().length, 0);
     const day = 24 * 60 * 60_000;
     for (const [id, age] of [

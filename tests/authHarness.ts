@@ -1,4 +1,5 @@
 import { createHmac, randomBytes } from "node:crypto";
+import { readdir, readFile } from "node:fs/promises";
 import type { BetterAuthOptions } from "better-auth";
 import { parseAuthConfig } from "../server/authConfig.js";
 import { createApp } from "../server/app.js";
@@ -21,6 +22,13 @@ export function authEnv(): NodeJS.ProcessEnv {
     DATABASE_URL: "postgres://unused@127.0.0.1:5432/unused",
     AUTH_OWNER_EMAIL: OWNER_EMAIL,
   };
+}
+
+/** The SQL of db/migrations/*.sql in name order, as scripts/db-migrate.ts applies them. */
+export async function migrations() {
+  const directory = new URL("../db/migrations/", import.meta.url);
+  const names = (await readdir(directory)).filter((name) => name.endsWith(".sql")).sort();
+  return Promise.all(names.map((name) => readFile(new URL(name, directory), "utf8")));
 }
 
 /** RFC 6238 code for an otpauth:// URI, as an authenticator app would compute it. */

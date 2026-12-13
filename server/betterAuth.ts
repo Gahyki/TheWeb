@@ -39,7 +39,7 @@ export const authEventsPlugin = {
         path: { type: "string", required: true },
         status: { type: "number", required: true },
         code: { type: "string", required: false },
-        // A counted row's key (client, path, status, code, hour; 50 new an hour, then shared), or the hour's wrong-code email claim.
+        // A counted row's key: client, path, status, code and hour (50 new an hour, then shared).
         bucket: { type: "string", required: false, unique: true },
         count: { type: "number", required: true, defaultValue: 1 },
       },
@@ -146,3 +146,4 @@ export function createAuth(config: AuthConfig, database: BetterAuthOptions["data
 }
 
 export type Auth = ReturnType<typeof createAuth>;
+export type AuthAdapter = Awaited<Auth["$context"]>["adapter"];

@@ -1,14 +1,11 @@
 import assert from "node:assert/strict";
-import { readdir, readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { getSchema } from "better-auth/db";
 import { parseAuthConfig } from "../server/authConfig.js";
 import { createAuthOptions } from "../server/betterAuth.js";
-import { authEnv } from "./authHarness.js";
+import { authEnv, migrations } from "./authHarness.js";
 
-const migrations = new URL("../db/migrations/", import.meta.url);
-const files = (await readdir(migrations)).filter((name) => name.endsWith(".sql")).sort();
-const sql = (await Promise.all(files.map((name) => readFile(new URL(name, migrations), "utf8")))).join("\n");
+const sql = (await migrations()).join("\n");
 
 /** Column lists of each `create table "name" (...)` statement, plus later `add column`s. */
 const tables = new Map(

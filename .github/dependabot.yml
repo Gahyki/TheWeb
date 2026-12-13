@@ -20,11 +20,11 @@ updates:
       # Not auto-merged: no test pins most library defaults or the TLS path
       # (docs/owner-sign-in.md, Library updates).
       auth:
-        patterns: ["better-auth", "pg"]
+        patterns: ["better-auth", "@better-auth/*", "pg"]
         update-types: [minor, patch]
       minor-and-patch:
         # Same as auth's patterns: a group with no patterns takes them too.
-        exclude-patterns: ["better-auth", "pg"]
+        exclude-patterns: ["better-auth", "@better-auth/*", "pg"]
         update-types: [minor, patch]
 
   - package-ecosystem: github-actions

@@ -53,4 +53,4 @@ To test against a real Postgres, point `TEST_DATABASE_URL` at an empty local dat
 
 ## Library updates
 
-Dependabot opens `better-auth` and `pg` minor and patch updates as one `auth` PR, and nothing merges it on its own. CI runs the Postgres suite on it, which checks that sign-in and the code-step lock still work. But most numbers in **Limits to know** are library defaults that no test pins, and no test covers the TLS connection to Neon. Before merging, read the release notes for changes to those. If the schema test fails, add a migration on that branch (**Schema changes**).
+Dependabot opens Better Auth (`better-auth`, `@better-auth/*`) and `pg` minor and patch updates as one `auth` PR, and nothing merges it on its own. CI runs the Postgres suite on it, which checks that sign-in and the code-step lock still work. But most numbers in **Limits to know** are library defaults that no test pins, and no test covers the TLS connection to Neon. Before merging, read the release notes for changes to those. If the schema test fails, add a migration on that branch (**Schema changes**).

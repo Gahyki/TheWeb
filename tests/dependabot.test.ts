@@ -18,3 +18,17 @@ function groupList(group: string, key: string) {
 test("every auth package is kept out of the auto-merged group", () => {
   assert.deepEqual(groupList("minor-and-patch", "exclude-patterns"), groupList("auth", "patterns"));
 });
+
+test("every Better Auth and pg package in package.json is in the auth group", async () => {
+  const manifest = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8"));
+  const names = Object.keys({ ...manifest.dependencies, ...manifest.devDependencies });
+  // Package names use only letters, digits, "@", "/", ".", "-" and "_".
+  const patterns = groupList("auth", "patterns").map(
+    (pattern) => new RegExp(`^${pattern.replaceAll(".", "\\.").replaceAll("*", ".*")}$`),
+  );
+  const auth = names.filter((name) => /better-auth/.test(name) || name === "pg");
+  assert.ok(auth.length > 0);
+  for (const name of auth) {
+    assert.ok(patterns.some((pattern) => pattern.test(name)), `${name} is in the auth group`);
+  }
+});

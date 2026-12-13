@@ -1,21 +1,27 @@
-// What the interactive owner scripts share: prompts, settings, and TOTP setup.
+// What the owner scripts share: settings, prompts, and TOTP setup.
 import { createInterface } from "node:readline/promises";
-import { Writable } from "node:stream";
+import { type Readable, Writable } from "node:stream";
 import { parseAuthConfig } from "../server/authConfig.js";
 import { type Auth, createAuth, createPool } from "../server/betterAuth.js";
 import { beginTotpEnrollment, finishTotpEnrollment } from "./ownerSetup.js";
 
-export async function ask(question: string, hidden = false) {
+type Terminal = { input: Readable & { isTTY?: boolean }; output: Writable };
+
+export async function ask(
+  question: string,
+  hidden = false,
+  { input, output }: Terminal = { input: process.stdin, output: process.stdout },
+) {
   let muted = false;
-  const output = new Writable({
+  const shown = new Writable({
     write(chunk, _encoding, done) {
       if (!muted) {
-        process.stdout.write(chunk);
+        output.write(chunk);
       }
       done();
     },
   });
-  const prompt = createInterface({ input: process.stdin, output, terminal: Boolean(process.stdin.isTTY) });
+  const prompt = createInterface({ input, output: shown, terminal: Boolean(input.isTTY) });
   const answer = prompt.question(question);
   muted = hidden;
   try {
@@ -25,7 +31,7 @@ export async function ask(question: string, hidden = false) {
   } finally {
     prompt.close();
     if (hidden) {
-      process.stdout.write("\n");
+      output.write("\n");
     }
   }
 }
@@ -40,7 +46,7 @@ export async function askNewPassword(label: string) {
 }
 
 /** The settings and auth instance for a script, on the direct database connection. */
-export function scriptAuth() {
+export function openScriptAuth() {
   const env = { ...process.env, DATABASE_URL: process.env.DATABASE_URL_UNPOOLED || process.env.DATABASE_URL };
   const settings = parseAuthConfig(env, []);
   if (!("config" in settings)) {
@@ -62,7 +68,9 @@ export async function enrollTotp(auth: Auth, email: string, password: string) {
   console.log("\nAdd this to your authenticator app (setup key, time-based):");
   console.log(`  Key: ${secret}`);
   console.log(`  URI: ${enrollment.totpURI}\n`);
-  await finishTotpEnrollment(auth, enrollment, await ask("Enter the 6-digit code from the app: "));
+  await finishTotpEnrollment(auth, enrollment, (retry) =>
+    ask(retry ? "That code is wrong; try again: " : "Enter the 6-digit code from the app: "),
+  );
 
   console.log("\nTwo-factor sign-in is on, and every session was signed out.");
   console.log("Backup codes (each works once; store them offline now, they are not shown again):");

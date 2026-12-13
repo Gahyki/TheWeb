@@ -10,6 +10,7 @@ import { startApiServer } from "./apiServer.js";
 export const ORIGIN = "http://localhost:5173";
 export const OWNER_EMAIL = "owner@example.com";
 export const OWNER_PASSWORD = "correct horse battery staple";
+export const NEW_PASSWORD = "a different long passphrase";
 
 export function authEnv(): NodeJS.ProcessEnv {
   return {
@@ -88,7 +89,7 @@ export async function startAuthApi(
   const setUpOwner = async () => {
     await createOwner(scriptAuth, OWNER_EMAIL, OWNER_PASSWORD);
     const enrollment = await beginTotpEnrollment(scriptAuth, OWNER_EMAIL, OWNER_PASSWORD);
-    await finishTotpEnrollment(scriptAuth, enrollment, totpCode(enrollment.totpURI));
+    await finishTotpEnrollment(scriptAuth, enrollment, () => totpCode(enrollment.totpURI));
     return enrollment;
   };
 
@@ -102,6 +103,18 @@ export async function startAuthApi(
 
   return { api, scriptAuth, post, me, setUpOwner, signIn };
 }
+
+/** Answers for resetOwner's prompts; `said` keeps what it prints. */
+export function resetPrompts(newPassword: () => Promise<string>, confirm = async () => OWNER_EMAIL) {
+  const said: string[] = [];
+  const say = (text: string) => {
+    said.push(text);
+  };
+  return { said, say, ask: confirm, askNewPassword: newPassword };
+}
+
+/** The sign-in record a resetOwner message prints under its first line. */
+export const printedRecord = (text = "") => JSON.parse(text.slice(text.indexOf("\n") + 1));
 
 export const emptyMemoryDb = () => ({
   user: [],

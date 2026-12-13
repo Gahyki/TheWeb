@@ -1,3 +1,4 @@
+import { isAPIError } from "better-auth/api";
 import type { Auth } from "../server/betterAuth.js";
 
 export type Enrollment = { userId: string; headers: Headers; totpURI: string; backupCodes: string[] };
@@ -12,7 +13,7 @@ function cookieHeader(responseHeaders: Headers) {
 }
 
 /** Throws unless the schema is current and `password` fits the length rules. */
-export async function checkNewPassword(auth: Auth, password: string) {
+async function checkSchemaAndPassword(auth: Auth, password: string) {
   const context = await auth.$context;
   await context.explicitSchemaCheck?.();
   const { minPasswordLength, maxPasswordLength } = context.password.config;
@@ -23,7 +24,7 @@ export async function checkNewPassword(auth: Auth, password: string) {
 
 /** Creates the owner with a password. Sign-ups are off, so this goes around the HTTP route. */
 export async function createOwner(auth: Auth, email: string, password: string) {
-  await checkNewPassword(auth, password);
+  await checkSchemaAndPassword(auth, password);
   const context = await auth.$context;
   if ((await context.internalAdapter.countTotalUsers()) > 0) {
     throw new Error("An account already exists.");
@@ -69,9 +70,23 @@ export async function beginTotpEnrollment(auth: Auth, email: string, password: s
 /**
  * Confirms the first code, then signs out every session: any session made
  * before TOTP was on never passed it, and could otherwise re-enroll 2FA.
+ * A wrong code asks again, up to 3 tries; with the setup session it isn't counted.
  */
-export async function finishTotpEnrollment(auth: Auth, enrollment: Enrollment, code: string) {
-  await auth.api.verifyTOTP({ headers: enrollment.headers, body: { code } });
+export async function finishTotpEnrollment(
+  auth: Auth,
+  enrollment: Enrollment,
+  nextCode: (retry: boolean) => string | Promise<string>,
+) {
+  for (let tries = 1; ; tries += 1) {
+    try {
+      await auth.api.verifyTOTP({ headers: enrollment.headers, body: { code: await nextCode(tries > 1) } });
+      break;
+    } catch (error) {
+      if (tries === 3 || !isAPIError(error) || error.body?.code !== "INVALID_CODE") {
+        throw error;
+      }
+    }
+  }
   const context = await auth.$context;
   await context.internalAdapter.deleteUserSessions(enrollment.userId);
 }
@@ -90,7 +105,9 @@ async function ownerId(auth: Auth, email: string) {
   const context = await auth.$context;
   const existing = await context.internalAdapter.findUserByEmail(email);
   if (!existing) {
-    throw new Error("No account with that email.");
+    throw new Error(
+      `No account for ${email}. Run npm run owner:create, or if AUTH_OWNER_EMAIL changed, set it back.`,
+    );
   }
   return { context, id: existing.user.id };
 }
@@ -106,7 +123,7 @@ export async function readSignInRecord(auth: Auth, email: string) {
     model: "session",
     where,
     // findMany stops at 100 rows unless told otherwise.
-    limit: Math.max(1, await context.adapter.count({ model: "session", where })),
+    limit: await context.adapter.count({ model: "session", where }),
     sortBy: { field: "createdAt", direction: "desc" },
   });
   const twoFactor = await context.adapter.findOne<Row>({ model: "twoFactor", where });
@@ -116,12 +133,10 @@ export async function readSignInRecord(auth: Auth, email: string) {
   };
 }
 
-/** Whether `password` is the owner's current one. */
-export async function isCurrentPassword(auth: Auth, email: string, password: string) {
+/** Whether `password` is the owner's current one, by the account sign-in checks. */
+async function isCurrentPassword(auth: Auth, email: string, password: string) {
   const { context, id } = await ownerId(auth, email);
-  const hash = (await context.internalAdapter.findAccounts(id)).find(
-    (account) => account.providerId === "credential",
-  )?.password;
+  const hash = (await context.internalAdapter.findCredentialAccount(id))?.password;
   return hash ? context.password.verify({ hash, password }) : false;
 }
 
@@ -129,9 +144,48 @@ export async function isCurrentPassword(auth: Auth, email: string, password: str
  * Deletes the owner with their sessions, password and two-factor row. Sign-ins
  * still waiting for a code point at the old id, so they can't finish.
  */
-export async function deleteOwner(auth: Auth, email: string) {
+async function deleteOwner(auth: Auth, email: string) {
   const { context, id } = await ownerId(auth, email);
   await context.internalAdapter.deleteUser(id);
   // Postgres cascades this; adapters without foreign keys don't.
   await context.adapter.deleteMany({ model: "twoFactor", where: [{ field: "userId", value: id }] });
+}
+
+/** The prompts `resetOwner` needs; reset-owner.ts passes the terminal ones. */
+type ResetPrompts = {
+  say: (text: string) => void;
+  ask: (question: string) => Promise<string>;
+  askNewPassword: (label: string) => Promise<string>;
+};
+
+/**
+ * Runs owner:reset up to TOTP setup. Nothing is deleted until the email is
+ * confirmed and the new password passes every check. Returns the new password.
+ */
+export async function resetOwner(auth: Auth, email: string, prompts: ResetPrompts) {
+  const context = await auth.$context;
+  if ((await context.internalAdapter.countTotalUsers()) > 1) {
+    throw new Error("More than one account exists; nothing changed.");
+  }
+  const record = await readSignInRecord(auth, email);
+  prompts.say(`Sign-in record (save it: the reset deletes it):\n${JSON.stringify(record, null, 2)}`);
+  if ((await prompts.ask(`\nType ${email} to delete the account and set it up again: `)) !== email) {
+    throw new Error("Not confirmed; nothing changed.");
+  }
+  const password = await prompts.askNewPassword(`New password for ${email}`);
+  await checkSchemaAndPassword(auth, password);
+  if (await isCurrentPassword(auth, email, password)) {
+    throw new Error("That is the current password; choose a new one. Nothing changed.");
+  }
+  const latest = await readSignInRecord(auth, email);
+  if (JSON.stringify(latest) !== JSON.stringify(record)) {
+    prompts.say(`The record changed while you typed; save this one too:\n${JSON.stringify(latest, null, 2)}`);
+  }
+  prompts.say(
+    "Deleting the account. If this stops before the new code is accepted, run npm run owner:create to finish." +
+      " If it stops later, run npm run owner:reset again with another new password.",
+  );
+  await deleteOwner(auth, email);
+  await createOwner(auth, email, password);
+  return password;
 }

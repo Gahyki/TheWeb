@@ -1,17 +1,19 @@
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
+import { PassThrough, Readable } from "node:stream";
 import { after, before, describe, test } from "node:test";
 import { memoryAdapter } from "better-auth/adapters/memory";
+import { isAPIError } from "better-auth/api";
 import { parseAuthConfig } from "../server/authConfig.js";
 import { createApp } from "../server/app.js";
 import { createAuth } from "../server/betterAuth.js";
+import { ask } from "../scripts/ownerScript.js";
 import {
   beginTotpEnrollment,
   createOwner,
-  deleteOwner,
   finishTotpEnrollment,
-  isCurrentPassword,
   readSignInRecord,
+  resetOwner,
   signOutEverywhere,
 } from "../scripts/ownerSetup.js";
 import { createOwnerSignIn, MESSAGES } from "../src/ui/signIn/ownerSignIn.js";
@@ -22,9 +24,12 @@ import {
   cookiesOf,
   closedPool,
   emptyMemoryDb,
+  NEW_PASSWORD,
   OWNER_EMAIL,
   OWNER_PASSWORD,
   ORIGIN,
+  printedRecord,
+  resetPrompts,
   startAuthApi,
   totpCode,
 } from "./authHarness.js";
@@ -122,7 +127,7 @@ describe("owner sign-in", () => {
 
   test("setting up TOTP signs out the earlier password-only session", async () => {
     const enrollment = await beginTotpEnrollment(harness.scriptAuth, OWNER_EMAIL, OWNER_PASSWORD);
-    await finishTotpEnrollment(harness.scriptAuth, enrollment, totpCode(enrollment.totpURI));
+    await finishTotpEnrollment(harness.scriptAuth, enrollment, () => totpCode(enrollment.totpURI));
     ({ backupCodes, totpURI } = enrollment);
     assert.equal(backupCodes.length, 10);
     assert.equal((await harness.me(passwordOnlyCookie)).status, 401);
@@ -552,14 +557,44 @@ describe("the global sign-in budget", () => {
 
 describe("resetting the owner", () => {
   const db = emptyMemoryDb();
+  // The memory adapter swaps a table's array on delete, so read db.user each time.
+  const users = () => db.user as unknown as Record<string, unknown>[];
+  const rows = () => JSON.stringify([db.user, db.session, db.account, db.twoFactor]);
   let harness: Awaited<ReturnType<typeof startAuthApi>>;
+  let old: Awaited<ReturnType<typeof harness.setUpOwner>>;
   before(async () => {
     harness = await startAuthApi(memoryAdapter(db));
+    old = await harness.setUpOwner();
   });
   after(() => harness.api.close());
 
+  test("nothing changes until the email and the new password pass every check", async () => {
+    const unchanged = rows();
+    const refused: [ReturnType<typeof resetPrompts>, RegExp][] = [
+      [resetPrompts(async () => NEW_PASSWORD, async () => "someone@example.com"), /Not confirmed/],
+      [resetPrompts(async () => "too short"), /must be 12/],
+      [resetPrompts(async () => OWNER_PASSWORD), /current password/],
+      [resetPrompts(() => Promise.reject(new Error("The passwords do not match."))), /do not match/],
+    ];
+    for (const [prompts, message] of refused) {
+      await assert.rejects(resetOwner(harness.scriptAuth, OWNER_EMAIL, prompts), message);
+      assert.equal(rows(), unchanged);
+    }
+    await assert.rejects(
+      resetOwner(harness.scriptAuth, "new@example.com", resetPrompts(async () => NEW_PASSWORD)),
+      /No account for new@example.com\. .*AUTH_OWNER_EMAIL changed/,
+    );
+    users().push({ ...users()[0], id: "second-user", email: "second@example.com" });
+    const withSecond = rows();
+    await assert.rejects(
+      resetOwner(harness.scriptAuth, OWNER_EMAIL, resetPrompts(async () => NEW_PASSWORD)),
+      /More than one account/,
+    );
+    assert.equal(rows(), withSecond);
+    users().pop();
+  });
+
   test("only the new password and TOTP sign in afterwards", async () => {
-    const old = await harness.setUpOwner();
     const { cookies } = await harness.signIn({ path: "/two-factor/verify-totp", code: totpCode(old.totpURI) });
     assert.equal((await harness.me(cookieHeader(cookies))).status, 200);
     const pending = cookieHeader(
@@ -582,20 +617,36 @@ describe("resetting the owner", () => {
     assert.equal(record.sessions[0]?.twoFactorVerified, true);
     assert.equal(record.twoFactor?.failedVerificationCount, 1);
 
-    const password = "a different long passphrase";
-    assert.equal(await isCurrentPassword(harness.scriptAuth, OWNER_EMAIL, OWNER_PASSWORD), true);
-    assert.equal(await isCurrentPassword(harness.scriptAuth, OWNER_EMAIL, password), false);
-    await deleteOwner(harness.scriptAuth, OWNER_EMAIL);
-    assert.deepEqual([db.user, db.session, db.account, db.twoFactor].map((rows) => rows.length), [0, 0, 0, 0]);
-    await createOwner(harness.scriptAuth, OWNER_EMAIL, password);
-    const fresh = await beginTotpEnrollment(harness.scriptAuth, OWNER_EMAIL, password);
-    await finishTotpEnrollment(harness.scriptAuth, fresh, totpCode(fresh.totpURI));
+    const oldId = users()[0]?.id;
+    let during = "";
+    const prompts = resetPrompts(
+      async () => NEW_PASSWORD,
+      async () => {
+        const signedIn = await harness.signIn({ path: "/two-factor/verify-totp", code: totpCode(old.totpURI) });
+        during = cookieHeader(signedIn.cookies);
+        return OWNER_EMAIL;
+      },
+    );
+    assert.equal(await resetOwner(harness.scriptAuth, OWNER_EMAIL, prompts), NEW_PASSWORD);
+    // The sign-in made during the prompts is printed before the delete.
+    assert.equal(printedRecord(prompts.said[0]).sessions.length, 1);
+    assert.match(prompts.said[1] ?? "", /^The record changed/);
+    assert.equal(printedRecord(prompts.said[1]).sessions.length, 2);
+    assert.match(prompts.said[2] ?? "", /^Deleting the account/);
+    assert.notEqual(users()[0]?.id, oldId);
+    assert.deepEqual([db.user, db.session, db.account, db.twoFactor].map((rows) => rows.length), [1, 0, 1, 0]);
+    const fresh = await beginTotpEnrollment(harness.scriptAuth, OWNER_EMAIL, NEW_PASSWORD);
+    await finishTotpEnrollment(harness.scriptAuth, fresh, () => totpCode(fresh.totpURI));
 
-    assert.equal((await harness.me(cookieHeader(cookies))).status, 401);
+    for (const cookie of [cookieHeader(cookies), during]) {
+      assert.equal((await harness.me(cookie)).status, 401);
+    }
     assert.equal((await harness.post("/sign-in/email", { email: OWNER_EMAIL, password: OWNER_PASSWORD })).status, 401);
     const late = await harness.post("/two-factor/verify-totp", { code: totpCode(fresh.totpURI) }, { cookie: pending });
     assert.equal((await late.json()).code, "INVALID_TWO_FACTOR_COOKIE");
-    const step = cookieHeader(cookiesOf(await harness.post("/sign-in/email", { email: OWNER_EMAIL, password })));
+    const step = cookieHeader(
+      cookiesOf(await harness.post("/sign-in/email", { email: OWNER_EMAIL, password: NEW_PASSWORD })),
+    );
     const oldKey = await harness.post("/two-factor/verify-totp", { code: totpCode(old.totpURI) }, { cookie: step });
     assert.equal(oldKey.status, 401);
     const oldBackup = await harness.post("/two-factor/verify-backup-code", { code: old.backupCodes[0] }, { cookie: step });
@@ -606,12 +657,11 @@ describe("resetting the owner", () => {
 
   test("the sign-in record holds every session, newest first", async () => {
     const sessions = db.session as unknown as Record<string, unknown>[];
-    const [owner] = db.user as unknown as { id: string }[];
     const base = Date.now() - 1_000_000;
     for (let index = 0; index < 150; index += 1) {
       sessions.push({
         id: `extra-${index}`,
-        userId: owner?.id,
+        userId: users()[0]?.id,
         token: `extra-token-${index}`,
         createdAt: new Date(base + index * 1000),
         updatedAt: new Date(base + index * 1000),
@@ -623,6 +673,64 @@ describe("resetting the owner", () => {
     assert.equal(record.sessions.length, sessions.length);
     const times = record.sessions.map((session) => new Date(session?.createdAt as string | Date).getTime());
     assert.deepEqual(times, [...times].sort((a, b) => b - a));
+  });
+});
+
+/** A code source for finishTotpEnrollment that keeps each call's `retry` flag. */
+function codeSource(code: (retry: boolean) => string) {
+  const retries: boolean[] = [];
+  const next = (retry: boolean) => {
+    retries.push(retry);
+    return code(retry);
+  };
+  return { retries, next };
+}
+
+const hasCode = (code: string) => (error: unknown) => isAPIError(error) && error.body?.code === code;
+
+describe("the first TOTP code in the owner scripts", () => {
+  const db = emptyMemoryDb();
+  const owner = () => (db.user as unknown as { twoFactorEnabled?: boolean }[])[0];
+  let harness: Awaited<ReturnType<typeof startAuthApi>>;
+  before(async () => {
+    harness = await startAuthApi(memoryAdapter(db));
+    await createOwner(harness.scriptAuth, OWNER_EMAIL, OWNER_PASSWORD);
+  });
+  after(() => harness.api.close());
+
+  test("a wrong code asks again, isn't counted, and gives up after 3 tries", async () => {
+    const enrollment = await beginTotpEnrollment(harness.scriptAuth, OWNER_EMAIL, OWNER_PASSWORD);
+    const wrong = codeSource(() => "000000");
+    await assert.rejects(finishTotpEnrollment(harness.scriptAuth, enrollment, wrong.next), hasCode("INVALID_CODE"));
+    assert.deepEqual(wrong.retries, [false, true, true]);
+    assert.equal(owner()?.twoFactorEnabled, false);
+    const [twoFactor] = db.twoFactor as unknown as { failedVerificationCount?: number }[];
+    assert.equal(twoFactor?.failedVerificationCount ?? 0, 0);
+
+    // The same key still works, so a typo needs no new authenticator entry.
+    const typo = codeSource((retry) => (retry ? totpCode(enrollment.totpURI) : "000000"));
+    await finishTotpEnrollment(harness.scriptAuth, enrollment, typo.next);
+    assert.deepEqual(typo.retries, [false, true]);
+    assert.equal(owner()?.twoFactorEnabled, true);
+    assert.equal(db.session.length, 0);
+  });
+
+  test("any other error stops at once", async () => {
+    const noSession = { userId: "none", headers: new Headers(), totpURI: "", backupCodes: [] };
+    const codes = codeSource(() => "000000");
+    await assert.rejects(
+      finishTotpEnrollment(harness.scriptAuth, noSession, codes.next),
+      hasCode("INVALID_TWO_FACTOR_COOKIE"),
+    );
+    assert.deepEqual(codes.retries, [false]);
+  });
+});
+
+describe("owner script prompts", () => {
+  test("hidden answers keep their spaces, as sign-in does; visible ones are trimmed", async () => {
+    const typed = (line: string) => ({ input: Readable.from([line]), output: new PassThrough() });
+    assert.equal(await ask("Password: ", true, typed("pass word  \n")), "pass word  ");
+    assert.equal(await ask("Email: ", false, typed("  owner@example.com \n")), "owner@example.com");
   });
 });
 

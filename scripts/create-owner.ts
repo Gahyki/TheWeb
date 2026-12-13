@@ -1,9 +1,9 @@
 // Creates the owner account (if missing) and sets up TOTP. Run it once, with
 // the same BETTER_AUTH_SECRET as production: it encrypts the TOTP secret.
-import { ask, askNewPassword, enrollTotp, scriptAuth } from "./ownerPrompt.js";
+import { ask, askNewPassword, enrollTotp, openScriptAuth } from "./ownerScript.js";
 import { createOwner } from "./ownerSetup.js";
 
-const { config, pool, auth } = scriptAuth();
+const { config, pool, auth } = openScriptAuth();
 
 try {
   const context = await auth.$context;

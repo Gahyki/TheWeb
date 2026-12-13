@@ -10,6 +10,9 @@ const databaseUrl = process.env.TEST_DATABASE_URL;
 
 describe("owner sign-in on Postgres", { skip: !databaseUrl && !process.env.GITHUB_ACTIONS && "TEST_DATABASE_URL is not set" }, () => {
   const pool = databaseUrl ? createPool(databaseUrl) : undefined;
+  const twoFactorRow = async () =>
+    (await pool?.query('select "failedVerificationCount", "lockedUntil" from "twoFactor"'))?.rows[0];
+  const setFailures = (count: number) => pool?.query('update "twoFactor" set "failedVerificationCount" = $1', [count]);
   let harness: Awaited<ReturnType<typeof startAuthApi>>;
 
   before(async () => {
@@ -24,12 +27,16 @@ describe("owner sign-in on Postgres", { skip: !databaseUrl && !process.env.GITHU
     await pool?.end();
   });
 
-  test("set-up, password + TOTP, backup code, and the session marker all persist", async () => {
+  test("set-up, password + TOTP, backup code and the session marker all persist, and a correct code resets the count", async () => {
     const enrollment = await harness.setUpOwner();
+    await setFailures(9);
     const totp = await harness.signIn({ path: "/two-factor/verify-totp", code: totpCode(enrollment.totpURI) });
     assert.equal((await harness.me(cookieHeader(totp.cookies))).status, 200);
+    assert.equal((await twoFactorRow())?.failedVerificationCount, 0);
+    await setFailures(9);
     const backup = await harness.signIn({ path: "/two-factor/verify-backup-code", code: enrollment.backupCodes[0] });
     assert.equal((await harness.me(cookieHeader(backup.cookies))).status, 200);
+    assert.equal((await twoFactorRow())?.failedVerificationCount, 0);
 
     const marked = await pool?.query('select "twoFactorVerified" from "session"');
     assert.deepEqual(marked?.rows.map((row) => row.twoFactorVerified), [true, true]);
@@ -38,17 +45,19 @@ describe("owner sign-in on Postgres", { skip: !databaseUrl && !process.env.GITHU
     assert.ok((limits?.rows[0].rows ?? 0) > 0);
   });
 
-  test("wrong codes are counted on Postgres and the tenth locks the code step", async (t) => {
+  test("wrong codes are counted on Postgres, the tenth locks the code step, and an ended lock clears", async (t) => {
     t.after(() => pool?.query('update "twoFactor" set "failedVerificationCount" = 0, "lockedUntil" = null'));
-    await pool?.query('update "twoFactor" set "failedVerificationCount" = 9');
+    await setFailures(9);
     const wrong = { path: "/two-factor/verify-backup-code", code: "not-a-backup-code" };
     assert.equal((await harness.signIn(wrong)).second.status, 401);
-    const row = await pool?.query('select "failedVerificationCount", "lockedUntil" from "twoFactor"');
-    assert.equal(row?.rows[0].failedVerificationCount, 10);
-    assert.ok(row?.rows[0].lockedUntil);
+    assert.equal((await twoFactorRow())?.failedVerificationCount, 10);
     const locked = (await harness.signIn(wrong)).second;
     assert.equal(locked.status, 429);
     assert.equal((await locked.json()).code, "ACCOUNT_TEMPORARILY_LOCKED");
+
+    await pool?.query('update "twoFactor" set "lockedUntil" = $1', [new Date(Date.now() - 60_000)]);
+    assert.equal((await harness.signIn(wrong)).second.status, 401);
+    assert.deepEqual(await twoFactorRow(), { failedVerificationCount: 1, lockedUntil: null });
   });
 
   test("the sign-in budget lets exactly its cap through when requests race", async () => {

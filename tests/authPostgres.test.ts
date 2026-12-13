@@ -14,7 +14,7 @@ describe("owner sign-in on Postgres", { skip: !databaseUrl && !process.env.GITHU
 
   before(async () => {
     if (!pool || !databaseUrl || !["localhost", "127.0.0.1"].includes(new URL(databaseUrl).hostname)) {
-      throw new Error("TEST_DATABASE_URL must be a local database.");
+      throw new Error("TEST_DATABASE_URL must be set to a local database.");
     }
     await pool.query(await readFile(new URL("../db/migrations/0001_better_auth.sql", import.meta.url), "utf8"));
     harness = await startAuthApi(pool);
@@ -36,6 +36,19 @@ describe("owner sign-in on Postgres", { skip: !databaseUrl && !process.env.GITHU
     // Better Auth's per-IP rows only, not the sign-in budget's.
     const limits = await pool?.query('select count(*)::int as rows from "rateLimit" where key not like $1', ["global|%"]);
     assert.ok((limits?.rows[0].rows ?? 0) > 0);
+  });
+
+  test("wrong codes are counted on Postgres and the tenth locks the code step", async (t) => {
+    t.after(() => pool?.query('update "twoFactor" set "failedVerificationCount" = 0, "lockedUntil" = null'));
+    await pool?.query('update "twoFactor" set "failedVerificationCount" = 9');
+    const wrong = { path: "/two-factor/verify-backup-code", code: "not-a-backup-code" };
+    assert.equal((await harness.signIn(wrong)).second.status, 401);
+    const row = await pool?.query('select "failedVerificationCount", "lockedUntil" from "twoFactor"');
+    assert.equal(row?.rows[0].failedVerificationCount, 10);
+    assert.ok(row?.rows[0].lockedUntil);
+    const locked = (await harness.signIn(wrong)).second;
+    assert.equal(locked.status, 429);
+    assert.equal((await locked.json()).code, "ACCOUNT_TEMPORARILY_LOCKED");
   });
 
   test("the sign-in budget lets exactly its cap through when requests race", async () => {

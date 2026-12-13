@@ -17,7 +17,7 @@ updates:
       react-major:
         patterns: ["react", "react-dom", "@types/react", "@types/react-dom"]
         update-types: [major]
-      # Not auto-merged: no test covers the library defaults or the TLS path
+      # Not auto-merged: no test pins most library defaults or the TLS path
       # (docs/owner-sign-in.md, Library updates).
       auth:
         patterns: ["better-auth", "pg"]

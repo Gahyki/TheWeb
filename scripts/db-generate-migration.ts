@@ -1,5 +1,5 @@
 // Prints the SQL that brings DATABASE_URL up to the schema Better Auth expects.
-// Run it against an empty database (e.g. a fresh Neon branch) for a full file.
+// Run it against a database at the current schema (docs/owner-sign-in.md, Schema changes).
 import { randomBytes } from "node:crypto";
 import { getMigrations } from "better-auth/db/migration";
 import { parseDatabaseUrl } from "../server/authConfig.js";

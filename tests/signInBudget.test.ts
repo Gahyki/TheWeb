@@ -6,6 +6,7 @@ import { takeSignInBudget } from "../server/signInBudget.js";
 type Row = { key: string; count: number; lastRequest: number };
 type Where = { field: string; value: unknown }[];
 const NOW = Date.UTC(2026, 11, 13) + 30_700;
+const authWith = (adapter: object) => ({ $context: Promise.resolve({ adapter }) }) as unknown as Auth;
 
 /** A rateLimit table where, once per key, another instance creates the row between this request's reads. */
 function racingAuth(race?: "after-update" | "before-create") {
@@ -41,7 +42,7 @@ function racingAuth(race?: "after-update" | "before-create") {
       return data;
     },
   };
-  return { rows, auth: { $context: Promise.resolve({ adapter }) } as unknown as Auth };
+  return { rows, auth: authWith(adapter) };
 }
 
 for (const race of ["after-update", "before-create"] as const) {
@@ -67,21 +68,35 @@ test("a budget of 0 refuses every request", async () => {
   );
 });
 
-test("a refused request in a full window makes one update and one read", async () => {
+/** A rateLimit table whose update always misses and whose read shows `count`; it throws rather than retry forever. */
+function missedUpdateAuth(count: number) {
   const calls: string[] = [];
   const adapter = {
     incrementOne: async () => {
       calls.push("incrementOne");
+      if (calls.length > 4) {
+        throw new Error("retried again");
+      }
       return null;
     },
     findMany: async () => {
       calls.push("findMany");
-      return [{ count: 20 }];
+      return [{ count }];
     },
   };
-  const auth = { $context: Promise.resolve({ adapter }) } as unknown as Auth;
+  return { calls, auth: authWith(adapter) };
+}
+
+test("a refused request in a full window makes one update and one read", async () => {
+  const { calls, auth } = missedUpdateAuth(20);
   assert.equal(await takeSignInBudget(auth, { perMinute: 20, perDay: 1000 }, NOW), 30);
   assert.deepEqual(calls, ["incrementOne", "findMany"]);
+});
+
+test("a row that shows room after a missed update is tried once more, then refused", async () => {
+  const { calls, auth } = missedUpdateAuth(0);
+  assert.equal(await takeSignInBudget(auth, { perMinute: 20, perDay: 1000 }, NOW), 30);
+  assert.deepEqual(calls, ["incrementOne", "findMany", "incrementOne", "findMany"]);
 });
 
 test("a create that fails twice in a row is an error", async () => {
@@ -97,7 +112,6 @@ test("a create that fails twice in a row is an error", async () => {
       return data;
     },
   };
-  const auth = { $context: Promise.resolve({ adapter }) } as unknown as Auth;
-  await assert.rejects(takeSignInBudget(auth, { perMinute: 20, perDay: 1000 }, NOW), /permission denied/);
+  await assert.rejects(takeSignInBudget(authWith(adapter), { perMinute: 20, perDay: 1000 }, NOW), /permission denied/);
   assert.equal(creates, 2);
 });

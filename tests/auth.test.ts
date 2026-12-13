@@ -476,10 +476,18 @@ describe("the global sign-in budget", () => {
       const ownRow = (ip: string) =>
         (db.rateLimit as unknown as { key: string; count: number }[]).find((row) => row.key === `${ip}|/sign-in/email`);
       try {
-        for (let index = 0; index < 3; index += 1) {
-          // Other auth requests don't spend it.
-          assert.equal((await harness.post("/sign-out", {}, { cookie: "better-auth.session_token=x" })).status, 200);
+        // Other auth requests don't spend it.
+        for (const [path, body, cookie, status] of [
+          ["/sign-out", {}, "better-auth.session_token=x", 200],
+          ["/two-factor/verify-totp", { code: "123456" }, "better-auth.two_factor=x", 401],
+          ["/two-factor/verify-backup-code", { code: "abcde-fghij" }, "better-auth.two_factor=x", 401],
+        ] as const) {
+          assert.equal((await harness.post(path, body, { cookie })).status, status, path);
         }
+        const session = await fetch(`${harness.api.baseUrl}/api/auth/get-session`, {
+          headers: { cookie: "better-auth.session_token=x" },
+        });
+        assert.equal(session.status, 200);
         for (let index = 0; index < 3; index += 1) {
           assert.equal((await attempt("198.51.100.1")).status, 401);
         }
@@ -508,6 +516,32 @@ describe("the global sign-in budget", () => {
       }
     } finally {
       mock.timers.reset();
+    }
+  });
+
+  test("the app's own budget is 20 a minute and 1,000 a day, in the rows the docs' clean-up matches", async (t) => {
+    const minuteEnd = Date.UTC(2026, 11, 13, 0, 1);
+    const dayEnd = Date.UTC(2026, 11, 14);
+    const db = emptyMemoryDb();
+    (db.rateLimit as unknown[]).push(
+      { id: "minute", key: `global|/sign-in/email|minute|${minuteEnd}`, count: 19, lastRequest: minuteEnd },
+      { id: "day", key: `global|/sign-in/email|day|${dayEnd}`, count: 999, lastRequest: dayEnd },
+    );
+    t.mock.timers.enable({ apis: ["Date"], now: minuteEnd - 30_000 });
+    const api = await startApiServer(createApp({ env: authEnv(), authDatabase: memoryAdapter(db) }));
+    const attempt = () =>
+      fetch(`${api.baseUrl}/api/auth/sign-in/email`, {
+        method: "POST",
+        headers: { "content-type": "application/json", origin: ORIGIN, "x-forwarded-for": "198.51.100.9" },
+        body: JSON.stringify({ email: OWNER_EMAIL, password: "not the password" }),
+      });
+    try {
+      assert.equal((await attempt()).status, 401);
+      assert.equal((await attempt()).headers.get("x-retry-after"), "30");
+      t.mock.timers.tick(60_000);
+      assert.equal((await attempt()).headers.get("x-retry-after"), String(24 * 60 * 60 - 90));
+    } finally {
+      await api.close();
     }
   });
 });

@@ -152,12 +152,10 @@ export function createApp(options: AppOptions = {}) {
       }
     }
     if (path === "/sign-in/email") {
-      const { allowed, retryAfter } = await takeSignInBudget(auth, options.signInBudget ?? SIGN_IN_BUDGET);
-      if (!allowed) {
+      const retryAfter = await takeSignInBudget(auth, options.signInBudget ?? SIGN_IN_BUDGET);
+      if (retryAfter !== undefined) {
         // Better Auth's own 429, so clients read it the same way.
-        if (retryAfter !== undefined) {
-          response.setHeader("X-Retry-After", String(retryAfter));
-        }
+        response.setHeader("X-Retry-After", String(retryAfter));
         response.status(429).json({ message: "Too many requests. Please try again later." });
         return;
       }

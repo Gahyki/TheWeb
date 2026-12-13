@@ -1,6 +1,6 @@
 import type { Auth } from "./betterAuth.js";
 
-/** Password checks allowed across every client, so a flood can't use up Hobby's CPU allowance. */
+/** Sign-in requests allowed across every client, so a flood can't run enough password checks to use up Hobby's CPU allowance. */
 export type SignInBudget = { perMinute: number; perDay: number };
 export const SIGN_IN_BUDGET: SignInBudget = { perMinute: 20, perDay: 1000 };
 
@@ -23,8 +23,10 @@ async function take(adapter: Adapter, key: string, max: number, end: number, ret
   if (taken) {
     return true;
   }
-  if ((await adapter.findMany({ model: "rateLimit", where, limit: 1 })).length > 0) {
-    return false;
+  const [row] = await adapter.findMany<{ count: number }>({ model: "rateLimit", where, limit: 1 });
+  if (row || max < 1) {
+    // Another instance may have created the row since the update; count against it if it has room.
+    return !retried && row !== undefined && row.count < max && take(adapter, key, max, end, true);
   }
   try {
     await adapter.create({ model: "rateLimit", data: { key, count: 1, lastRequest: end } });
@@ -39,18 +41,20 @@ async function take(adapter: Adapter, key: string, max: number, end: number, ret
 }
 
 /**
- * Spends one password check from the global budget. The day's budget is only
- * spent by checks the minute's cap lets through, so a burst can't drain it.
+ * Spends one sign-in request from the global budget, and returns undefined, or
+ * the seconds until the refusing window ends. The day's budget is only spent by
+ * requests the minute's cap lets through, so a burst can't drain it.
  */
 export async function takeSignInBudget(auth: Auth, budget: SignInBudget, now = Date.now()) {
   const { adapter } = await auth.$context;
-  const minute = Math.floor(now / MINUTE);
-  const day = Math.floor(now / DAY);
-  if (!(await take(adapter, `global|/sign-in/email|minute|${minute}`, budget.perMinute, (minute + 1) * MINUTE))) {
-    return { allowed: false, retryAfter: Math.ceil(((minute + 1) * MINUTE - now) / 1000) };
+  const minuteEnd = (Math.floor(now / MINUTE) + 1) * MINUTE;
+  const dayEnd = (Math.floor(now / DAY) + 1) * DAY;
+  const wait = (end: number) => Math.ceil((end - now) / 1000);
+  if (!(await take(adapter, `global|/sign-in/email|minute|${minuteEnd}`, budget.perMinute, minuteEnd))) {
+    return wait(minuteEnd);
   }
-  if (!(await take(adapter, `global|/sign-in/email|day|${day}`, budget.perDay, (day + 1) * DAY))) {
-    return { allowed: false, retryAfter: undefined };
+  if (!(await take(adapter, `global|/sign-in/email|day|${dayEnd}`, budget.perDay, dayEnd))) {
+    return wait(dayEnd);
   }
-  return { allowed: true, retryAfter: undefined };
+  return undefined;
 }

@@ -54,7 +54,7 @@ export const cookieHeader = (cookies: Map<string, string>) =>
 export async function startAuthApi(
   database: BetterAuthOptions["database"],
   env = authEnv(),
-  appOptions: Omit<Parameters<typeof createApp>[0], "env" | "authDatabase"> = {},
+  appOptions: Omit<NonNullable<Parameters<typeof createApp>[0]>, "env" | "authDatabase"> = {},
 ) {
   const settings = parseAuthConfig(env, [ORIGIN]);
   if (!("config" in settings)) {

@@ -23,8 +23,8 @@ Only `POST sign-in/email`, `POST sign-out`, `GET get-session`, `POST two-factor/
 ## Limits to know
 
 - Wrong passwords are only rate-limited (3 per 10 s per IP, plus the Firewall rule from Set up step 6). Wrong codes lock the code step for 15 minutes after 10 failures, but with the password, requests sent at the same time can go past the lock.
-- All clients together get 20 sign-in requests a minute and 1,000 a day (UTC). They are counted before the per-IP limit. Past either cap, sign-in answers 429 until the minute or the day ends. This keeps password checks well under Hobby's CPU allowance.
-- A flood, even from one client, can use up the day's count and block sign-in until midnight UTC. Once the flood stops, you can sign in sooner by clearing the day's count with `delete from "rateLimit" where key like 'global|/sign-in/email|day|%';`. Refused requests still run the function, so only the Firewall rule keeps a flood from using CPU.
+- All clients together get 20 sign-in requests a minute and 40 an hour (clock hours, UTC). They are counted before the per-IP limit. Past either cap, sign-in answers 429 until the minute or the hour ends. This keeps password checks well under Hobby's CPU allowance.
+- A flood, even from one client, can use up the hour's count and block sign-in until the hour ends. Once the flood stops, you can sign in sooner by clearing the hour's count with `delete from "rateLimit" where key like 'global|/sign-in/email|hour|%';`. Refused requests still run the function, so only the Firewall rule keeps a flood from using CPU.
 - A TOTP code can be reused for up to about a minute after it appears.
 - A signed-in session ends 24 hours after sign-in, and nothing extends it. `npm run owner:sign-out` (same settings as `owner:create`) ends every session, but leaves the password, TOTP and backup codes as they are, and a sign-in still waiting for its code can finish for up to 10 minutes. For a lost or stolen device, use **Recovery** below.
 - Running out of Neon compute hours takes sign-in down, and running out of Vercel Active CPU takes the whole site down. Check both usage pages now and then.

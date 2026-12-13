@@ -1,11 +1,11 @@
 import type { Auth } from "./betterAuth.js";
 
 /** Sign-in requests allowed across every client, so a flood can't run enough password checks to use up Hobby's CPU allowance. */
-export type SignInBudget = { perMinute: number; perDay: number };
-export const SIGN_IN_BUDGET: SignInBudget = { perMinute: 20, perDay: 1000 };
+export type SignInBudget = { perMinute: number; perHour: number };
+export const SIGN_IN_BUDGET: SignInBudget = { perMinute: 20, perHour: 40 };
 
 const MINUTE = 60_000;
-const DAY = 24 * 60 * MINUTE;
+const HOUR = 60 * MINUTE;
 
 type Adapter = Awaited<Auth["$context"]>["adapter"];
 
@@ -45,19 +45,19 @@ async function take(adapter: Adapter, key: string, max: number, end: number, ret
 
 /**
  * Spends one sign-in request from the global budget, and returns undefined, or
- * the seconds until the refusing window ends. The day's budget is only spent by
+ * the seconds until the refusing window ends. The hour's budget is only spent by
  * requests the minute's cap lets through, so a burst can't drain it.
  */
 export async function takeSignInBudget(auth: Auth, budget: SignInBudget, now = Date.now()) {
   const { adapter } = await auth.$context;
   const minuteEnd = (Math.floor(now / MINUTE) + 1) * MINUTE;
-  const dayEnd = (Math.floor(now / DAY) + 1) * DAY;
+  const hourEnd = (Math.floor(now / HOUR) + 1) * HOUR;
   const wait = (end: number) => Math.ceil((end - now) / 1000);
   if (!(await take(adapter, `global|/sign-in/email|minute|${minuteEnd}`, budget.perMinute, minuteEnd))) {
     return wait(minuteEnd);
   }
-  if (!(await take(adapter, `global|/sign-in/email|day|${dayEnd}`, budget.perDay, dayEnd))) {
-    return wait(dayEnd);
+  if (!(await take(adapter, `global|/sign-in/email|hour|${hourEnd}`, budget.perHour, hourEnd))) {
+    return wait(hourEnd);
   }
   return undefined;
 }

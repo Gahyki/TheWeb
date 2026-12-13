@@ -466,10 +466,10 @@ describe("which sign-in requests reach the database", () => {
 });
 
 describe("the global sign-in budget", () => {
-  test("caps sign-in requests per minute, then per day, across clients", async (t) => {
+  test("caps sign-in requests per minute, then per hour, across clients", async (t) => {
     const db = emptyMemoryDb();
     t.mock.timers.enable({ apis: ["Date"], now: Date.UTC(2026, 11, 13) + 30_700 });
-    const harness = await startAuthApi(memoryAdapter(db), authEnv(), { perMinute: 4, perDay: 6 });
+    const harness = await startAuthApi(memoryAdapter(db), authEnv(), { perMinute: 4, perHour: 6 });
     const attempt = (ip: string, cookie?: string) =>
       harness.post("/sign-in/email", { email: OWNER_EMAIL, password: "not the password" }, { ip, cookie });
     const ownRow = (ip: string) =>
@@ -500,28 +500,28 @@ describe("the global sign-in budget", () => {
       assert.equal(ownRow("198.51.100.2"), undefined);
       assert.equal((await attempt("198.51.100.4", "better-auth.session_token=x")).status, 429);
 
-      // Past Better Auth's longest window, so its cleanup runs; the day's count must survive it.
+      // Past Better Auth's longest window, so its cleanup runs; the hour's count must survive it.
       t.mock.timers.tick(2 * 60_000);
       assert.equal((await attempt("198.51.100.1")).status, 401);
       assert.equal((await attempt("198.51.100.2")).status, 401);
-      const day = await attempt("198.51.100.3");
-      assert.equal(day.status, 429);
-      assert.equal(day.headers.get("x-retry-after"), String(24 * 60 * 60 - 150));
+      const hour = await attempt("198.51.100.3");
+      assert.equal(hour.status, 429);
+      assert.equal(hour.headers.get("x-retry-after"), String(60 * 60 - 150));
 
-      t.mock.timers.tick(24 * 60 * 60_000);
+      t.mock.timers.tick(60 * 60_000);
       assert.equal((await attempt("198.51.100.3")).status, 401);
     } finally {
       await harness.api.close();
     }
   });
 
-  test("the app's own budget is 20 a minute and 1,000 a day, in the rows the docs' clean-up matches", async (t) => {
+  test("the app's own budget is 20 a minute and 40 an hour, in the rows the docs' clean-up matches", async (t) => {
     const minuteEnd = Date.UTC(2026, 11, 13, 0, 1);
-    const dayEnd = Date.UTC(2026, 11, 14);
+    const hourEnd = Date.UTC(2026, 11, 13, 1);
     const db = emptyMemoryDb();
     (db.rateLimit as unknown[]).push(
       { id: "minute", key: `global|/sign-in/email|minute|${minuteEnd}`, count: 19, lastRequest: minuteEnd },
-      { id: "day", key: `global|/sign-in/email|day|${dayEnd}`, count: 999, lastRequest: dayEnd },
+      { id: "hour", key: `global|/sign-in/email|hour|${hourEnd}`, count: 39, lastRequest: hourEnd },
     );
     t.mock.timers.enable({ apis: ["Date"], now: minuteEnd - 30_000 });
     const api = await startApiServer(createApp({ env: authEnv(), authDatabase: memoryAdapter(db) }));
@@ -535,7 +535,7 @@ describe("the global sign-in budget", () => {
       assert.equal((await attempt()).status, 401);
       assert.equal((await attempt()).headers.get("x-retry-after"), "30");
       t.mock.timers.tick(60_000);
-      assert.equal((await attempt()).headers.get("x-retry-after"), String(24 * 60 * 60 - 90));
+      assert.equal((await attempt()).headers.get("x-retry-after"), String(60 * 60 - 90));
     } finally {
       await api.close();
     }

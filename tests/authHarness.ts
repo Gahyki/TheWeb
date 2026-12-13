@@ -56,7 +56,7 @@ export async function startAuthApi(
   database: BetterAuthOptions["database"],
   env = authEnv(),
   // Tests sign in far more often than the owner would.
-  signInBudget: SignInBudget = { perMinute: 1_000_000, perDay: 1_000_000 },
+  signInBudget: SignInBudget = { perMinute: 1_000_000, perHour: 1_000_000 },
 ) {
   const settings = parseAuthConfig(env, [ORIGIN]);
   if (!("config" in settings)) {

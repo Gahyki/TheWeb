@@ -87,8 +87,8 @@ export async function startAuthApi(database: BetterAuthOptions["database"], env 
   };
 
   /** Password step, then the second factor: returns the final response and cookies. */
-  const signIn = async (secondFactor: { path: string; code: string }) => {
-    const first = await post("/sign-in/email", { email: OWNER_EMAIL, password: OWNER_PASSWORD });
+  const signIn = async (secondFactor: { path: string; code: string }, passwordStep: Record<string, unknown> = {}) => {
+    const first = await post("/sign-in/email", { email: OWNER_EMAIL, password: OWNER_PASSWORD, ...passwordStep });
     const pending = cookiesOf(first);
     const second = await post(secondFactor.path, { code: secondFactor.code }, { cookie: cookieHeader(pending) });
     return { first, second, cookies: cookiesOf(second) };

@@ -65,7 +65,7 @@ export function createAuthOptions(
       minPasswordLength: 12,
     },
     session: {
-      // A day after sign-in, with no refresh; rememberMe: false gets a fixed day either way.
+      // A day after sign-in, with no refresh. rememberMe: false gets a fixed day from Better Auth, not from here.
       expiresIn: 24 * 60 * 60,
       disableSessionRefresh: true,
       additionalFields: {

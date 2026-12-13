@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
-import { after, before, describe, mock, test } from "node:test";
+import { after, before, describe, test } from "node:test";
 import { memoryAdapter } from "better-auth/adapters/memory";
 import { parseAuthConfig } from "../server/authConfig.js";
 import { createApp } from "../server/app.js";
@@ -248,33 +248,40 @@ describe("owner sign-in", () => {
     assert.equal((await harness.me(cookie)).status, 200);
   });
 
-  test("a session ends 24 hours after sign-in, however it is used", async () => {
-    const { second, cookies } = await harness.signIn({ path: "/two-factor/verify-totp", code: totpCode(totpURI) });
-    const cookie = cookieHeader(cookies);
-    const [name = "", value = ""] = [...cookies].find(([cookieName]) => cookieName.endsWith("session_token")) ?? [];
-    const set = second.headers.getSetCookie().find((header) => header.startsWith(`${name}=`)) ?? "";
-    assert.match(set, /Max-Age=86400(;|$)/);
-    const token = decodeURIComponent(value).split(".")[0];
-    const row = () => (db.session as unknown as Record<string, unknown>[]).find((s) => s.token === token) ?? {};
-    const time = (field: string) => new Date(row()[field] as string | Date).getTime();
-    assert.ok(Math.abs(time("expiresAt") - time("createdAt") - 24 * 60 * 60 * 1000) < 1000);
-    // Its last millisecond: a setup that refreshes sessions would start a new day here.
-    const now = Date.now();
-    row().expiresAt = new Date(now);
-    mock.timers.enable({ apis: ["Date"], now });
-    try {
+  for (const rememberMe of [undefined, false]) {
+    test(`a session ends 24 hours after sign-in, however it is used (rememberMe: ${rememberMe ?? "unset"})`, async (t) => {
+      const day = 24 * 60 * 60;
+      const { second, cookies } = await harness.signIn(
+        { path: "/two-factor/verify-totp", code: totpCode(totpURI) },
+        { rememberMe },
+      );
+      const cookie = cookieHeader(cookies);
+      const [name = "", value = ""] = [...cookies].find(([cookieName]) => cookieName.endsWith("session_token")) ?? [];
+      const set = second.headers.getSetCookie().find((header) => header.startsWith(`${name}=`)) ?? "";
+      // rememberMe: false makes a browser-session cookie; Better Auth sets that row's day itself.
+      assert.equal(set.match(/Max-Age=(\d+)/)?.[1], rememberMe === false ? undefined : `${day}`);
+      const token = decodeURIComponent(value).split(".")[0];
+      const row = () => (db.session as unknown as Record<string, unknown>[]).find((s) => s.token === token) ?? {};
+      const time = (field: string) => new Date(row()[field] as string | Date).getTime();
+      assert.ok(Math.abs(time("expiresAt") - time("createdAt") - day * 1000) < 1000);
+      // Its last millisecond: a setup that refreshes sessions would start a new day here.
+      const end = time("expiresAt");
+      t.mock.timers.enable({ apis: ["Date"], now: end });
       const session = await fetch(`${harness.api.baseUrl}/api/auth/get-session`, { headers: { cookie } });
       assert.ok((await session.json())?.session);
       assert.ok(!cookiesOf(session).has(name));
-      const code = await harness.post("/two-factor/verify-totp", { code: "000000" }, { cookie, origin: ORIGIN });
-      assert.equal((await code.json()).code, "INVALID_CODE");
+      const code = await harness.post(
+        "/two-factor/verify-totp",
+        { code: totpCode(totpURI) },
+        { cookie, origin: ORIGIN },
+      );
+      assert.equal(code.status, 200);
       assert.ok(!cookiesOf(code).has(name));
-      assert.equal(time("expiresAt"), now);
-    } finally {
-      mock.timers.reset();
-    }
-    assert.equal((await harness.me(cookie)).status, 401);
-  });
+      assert.equal(time("expiresAt"), end);
+      t.mock.timers.tick(1);
+      assert.equal((await harness.me(cookie)).status, 401);
+    });
+  }
 
   test("sign-out ends the session", async () => {
     const { cookies } = await harness.signIn({ path: "/two-factor/verify-totp", code: totpCode(totpURI) });

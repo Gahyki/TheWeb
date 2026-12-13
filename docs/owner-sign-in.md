@@ -47,6 +47,10 @@ Run these with the Set up values and `DATABASE_URL_UNPOOLED` in your shell:
 
 ## Schema changes
 
-After a Better Auth upgrade or an options change, run `npm run db:generate` against an empty database (or a database at the current schema, for just the difference), save the output as the next `db/migrations/NNNN_*.sql`, and apply it with `npm run db:migrate` before deploying the code that needs it. `tests/authSchema.test.ts` fails if the committed SQL misses a table or column.
+After a Better Auth upgrade or an options change, run `npm run db:generate` against a database at the current schema, such as a local one after `npm run db:migrate`. It prints only what is missing. Save that as the next `db/migrations/NNNN_*.sql`, and apply it with `npm run db:migrate` before deploying the code that needs it. Don't generate against an empty database: that prints the whole schema again, which fails on a database that already has the tables. `tests/authSchema.test.ts` fails if the committed SQL misses a table or column.
 
-To test against a real Postgres, point `TEST_DATABASE_URL` at an empty local database and run `npm test`.
+To test against a real Postgres, point `TEST_DATABASE_URL` at an empty local database and run `npm test`. CI does this on every PR.
+
+## Library updates
+
+Dependabot opens `better-auth` and `pg` minor and patch updates as one `auth` PR, and nothing merges it on its own. CI runs the Postgres suite on it, but no test covers the library defaults (the code-step lockout and how long a pending sign-in lasts) or the TLS connection to Neon. Before merging, read the release notes for changes to those. If the schema test fails, add a migration on that branch (**Schema changes**).

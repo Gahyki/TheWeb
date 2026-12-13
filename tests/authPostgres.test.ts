@@ -5,10 +5,10 @@ import { createPool } from "../server/betterAuth.js";
 import { takeSignInBudget } from "../server/signInBudget.js";
 import { cookieHeader, startAuthApi, totpCode } from "./authHarness.js";
 
-// Opt-in: TEST_DATABASE_URL must point at an EMPTY database on this machine.
+// Opt-in locally, required in CI: TEST_DATABASE_URL must point at an EMPTY database on this machine.
 const databaseUrl = process.env.TEST_DATABASE_URL;
 
-describe("owner sign-in on Postgres", { skip: !databaseUrl && "TEST_DATABASE_URL is not set" }, () => {
+describe("owner sign-in on Postgres", { skip: !databaseUrl && !process.env.GITHUB_ACTIONS && "TEST_DATABASE_URL is not set" }, () => {
   const pool = databaseUrl ? createPool(databaseUrl) : undefined;
   let harness: Awaited<ReturnType<typeof startAuthApi>>;
 

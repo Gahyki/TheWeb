@@ -1213,7 +1213,7 @@ describe("the sign-in log", () => {
   test("counts the sign-in budget's 429s", async (t) => {
     const budgetDb = emptyMemoryDb();
     t.mock.timers.enable({ apis: ["Date"], now: Date.UTC(2026, 11, 13, 14, 10) });
-    const limited = await startAuthApi(memoryAdapter(budgetDb), authEnv(), { perMinute: 1, perDay: 10 });
+    const limited = await startAuthApi(memoryAdapter(budgetDb), authEnv(), { perMinute: 1, perHour: 10 });
     try {
       const statuses = [];
       for (let index = 0; index < 2; index += 1) {

@@ -1,14 +1,13 @@
 // Deletes the owner and sets the account up again with a new password and
 // TOTP. Run it with the production BETTER_AUTH_SECRET, after any rotation.
-import { ask, askNewPassword, enrollTotp, openScriptAuth } from "./ownerScript.js";
-import { resetOwner } from "./ownerSetup.js";
+import { openScriptAuth, terminalPrompts } from "./ownerScript.js";
+import { enrollTotp, resetOwner } from "./ownerSetup.js";
 
 const { config, pool, auth } = openScriptAuth();
 
 try {
-  const say = (text: string) => console.log(text);
-  const password = await resetOwner(auth, config.ownerEmail, { say, ask, askNewPassword });
-  await enrollTotp(auth, config.ownerEmail, password);
+  const password = await resetOwner(auth, config.ownerEmail, terminalPrompts);
+  await enrollTotp(auth, config.ownerEmail, password, terminalPrompts);
 } finally {
   await pool.end();
 }

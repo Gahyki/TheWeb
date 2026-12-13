@@ -1,9 +1,9 @@
-// What the owner scripts share: settings, prompts, and TOTP setup.
+// What the owner scripts share: settings and terminal prompts.
 import { createInterface } from "node:readline/promises";
 import { type Readable, Writable } from "node:stream";
 import { parseAuthConfig } from "../server/authConfig.js";
-import { type Auth, createAuth, createPool } from "../server/betterAuth.js";
-import { beginTotpEnrollment, finishTotpEnrollment } from "./ownerSetup.js";
+import { createAuth, createPool } from "../server/betterAuth.js";
+import type { Prompts } from "./ownerSetup.js";
 
 type Terminal = { input: Readable & { isTTY?: boolean }; output: Writable };
 
@@ -61,20 +61,4 @@ export function openScriptAuth() {
   return { config, pool, auth: createAuth(config, pool, "script") };
 }
 
-/** Sets up TOTP for the owner, then prints the backup codes once. */
-export async function enrollTotp(auth: Auth, email: string, password: string) {
-  const enrollment = await beginTotpEnrollment(auth, email, password);
-  const secret = new URL(enrollment.totpURI).searchParams.get("secret");
-  console.log("\nAdd this to your authenticator app (setup key, time-based):");
-  console.log(`  Key: ${secret}`);
-  console.log(`  URI: ${enrollment.totpURI}\n`);
-  await finishTotpEnrollment(auth, enrollment, (retry) =>
-    ask(retry ? "That code is wrong; try again: " : "Enter the 6-digit code from the app: "),
-  );
-
-  console.log("\nTwo-factor sign-in is on, and every session was signed out.");
-  console.log("Backup codes (each works once; store them offline now, they are not shown again):");
-  for (const code of enrollment.backupCodes) {
-    console.log(`  ${code}`);
-  }
-}
+export const terminalPrompts: Prompts = { say: (text) => console.log(text), ask, askNewPassword };

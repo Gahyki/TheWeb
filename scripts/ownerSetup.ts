@@ -3,6 +3,13 @@ import type { Auth } from "../server/betterAuth.js";
 
 export type Enrollment = { userId: string; headers: Headers; totpURI: string; backupCodes: string[] };
 
+/** The prompts the owner scripts use; the scripts pass the terminal ones. */
+export type Prompts = {
+  say: (text: string) => void;
+  ask: (question: string, hidden?: boolean) => Promise<string>;
+  askNewPassword: (label: string) => Promise<string>;
+};
+
 /** Session cookies from a server-side auth call, as a request Cookie header. */
 function cookieHeader(responseHeaders: Headers) {
   const cookies = responseHeaders
@@ -48,14 +55,29 @@ export async function createOwner(auth: Auth, email: string, password: string) {
   return user;
 }
 
-/** Signs in with the password and starts TOTP setup: returns the otpauth:// URI and backup codes. */
-export async function beginTotpEnrollment(auth: Auth, email: string, password: string): Promise<Enrollment> {
+/**
+ * Runs owner:create up to TOTP setup: creates the owner, or asks the password
+ * of one without TOTP yet. Returns the password.
+ */
+export async function createOwnerIfMissing(auth: Auth, email: string, prompts: Prompts) {
   const context = await auth.$context;
   const existing = await context.internalAdapter.findUserByEmail(email);
-  if (!existing) {
-    throw new Error("No account with that email.");
+  if ((existing?.user as { twoFactorEnabled?: boolean | null } | undefined)?.twoFactorEnabled) {
+    throw new Error(`Two-factor sign-in is already set up for ${email}. To start over, run npm run owner:reset.`);
   }
-  if ((existing.user as { twoFactorEnabled?: boolean | null }).twoFactorEnabled) {
+  if (existing) {
+    return prompts.ask(`Password for ${email}: `, true);
+  }
+  const password = await prompts.askNewPassword(`Password for ${email}`);
+  await createOwner(auth, email, password);
+  prompts.say("Account created.");
+  return password;
+}
+
+/** Signs in with the password and starts TOTP setup: returns the otpauth:// URI and backup codes. */
+export async function beginTotpEnrollment(auth: Auth, email: string, password: string): Promise<Enrollment> {
+  const { id, user } = await ownerId(auth, email);
+  if ((user as { twoFactorEnabled?: boolean | null }).twoFactorEnabled) {
     throw new Error("Two-factor sign-in is already set up for this account. To start over, run npm run owner:reset.");
   }
   const signIn = await auth.api.signInEmail({ body: { email, password }, returnHeaders: true });
@@ -64,7 +86,7 @@ export async function beginTotpEnrollment(auth: Auth, email: string, password: s
   if (enabled.method !== "totp") {
     throw new Error("Expected a TOTP setup.");
   }
-  return { userId: existing.user.id, headers, totpURI: enabled.totpURI, backupCodes: enabled.backupCodes };
+  return { userId: id, headers, totpURI: enabled.totpURI, backupCodes: enabled.backupCodes };
 }
 
 /**
@@ -91,6 +113,24 @@ export async function finishTotpEnrollment(
   await context.internalAdapter.deleteUserSessions(enrollment.userId);
 }
 
+/** Sets up TOTP for the owner, then prints the backup codes once. */
+export async function enrollTotp(auth: Auth, email: string, password: string, { say, ask }: Prompts) {
+  const enrollment = await beginTotpEnrollment(auth, email, password);
+  const secret = new URL(enrollment.totpURI).searchParams.get("secret");
+  say("\nAdd this to your authenticator app (setup key, time-based):");
+  say(`  Key: ${secret}`);
+  say(`  URI: ${enrollment.totpURI}\n`);
+  await finishTotpEnrollment(auth, enrollment, (retry) =>
+    ask(retry ? "That code is wrong; try again: " : "Enter the 6-digit code from the app: "),
+  );
+
+  say("\nTwo-factor sign-in is on, and every session was signed out.");
+  say("Backup codes (each works once; store them offline now, they are not shown again):");
+  for (const code of enrollment.backupCodes) {
+    say(`  ${code}`);
+  }
+}
+
 /** Ends every session of the owner; the password and TOTP stay as they are. */
 export async function signOutEverywhere(auth: Auth, email: string) {
   const { context, id } = await ownerId(auth, email);
@@ -109,7 +149,7 @@ async function ownerId(auth: Auth, email: string) {
       `No account for ${email}. Run npm run owner:create, or if AUTH_OWNER_EMAIL changed, set it back.`,
     );
   }
-  return { context, id: existing.user.id };
+  return { context, id: existing.user.id, user: existing.user };
 }
 
 const SESSION_RECORD_FIELDS = ["createdAt", "updatedAt", "ipAddress", "userAgent", "twoFactorVerified"];
@@ -151,18 +191,11 @@ async function deleteOwner(auth: Auth, email: string) {
   await context.adapter.deleteMany({ model: "twoFactor", where: [{ field: "userId", value: id }] });
 }
 
-/** The prompts `resetOwner` needs; reset-owner.ts passes the terminal ones. */
-type ResetPrompts = {
-  say: (text: string) => void;
-  ask: (question: string) => Promise<string>;
-  askNewPassword: (label: string) => Promise<string>;
-};
-
 /**
  * Runs owner:reset up to TOTP setup. Nothing is deleted until the email is
  * confirmed and the new password passes every check. Returns the new password.
  */
-export async function resetOwner(auth: Auth, email: string, prompts: ResetPrompts) {
+export async function resetOwner(auth: Auth, email: string, prompts: Prompts) {
   const context = await auth.$context;
   if ((await context.internalAdapter.countTotalUsers()) > 1) {
     throw new Error("More than one account exists; nothing changed.");
@@ -182,8 +215,8 @@ export async function resetOwner(auth: Auth, email: string, prompts: ResetPrompt
     prompts.say(`The record changed while you typed; save this one too:\n${JSON.stringify(latest, null, 2)}`);
   }
   prompts.say(
-    "Deleting the account. If this stops, run npm run owner:create to finish. If that says two-factor sign-in" +
-      " is already set up, run npm run owner:reset again with another new password.",
+    "Deleting the account. If this stops, run npm run owner:create to finish. If that fails," +
+      " run npm run owner:reset again with another new password.",
   );
   await deleteOwner(auth, email);
   await createOwner(auth, email, password);

@@ -11,6 +11,8 @@ import { ask, askNewPassword } from "../scripts/ownerScript.js";
 import {
   beginTotpEnrollment,
   createOwner,
+  createOwnerIfMissing,
+  enrollTotp,
   finishTotpEnrollment,
   readSignInRecord,
   resetOwner,
@@ -729,16 +731,127 @@ describe("the first TOTP code in the owner scripts", () => {
   });
 });
 
+/** Prompts that answer like the owner: `password`, or a code for the key shown. `log` keeps what was said and asked. */
+function ownerAnswers(password: string) {
+  const log: string[] = [];
+  return {
+    log,
+    say: (text: string) => {
+      log.push(text);
+    },
+    ask: async (question: string, hidden = false) => {
+      log.push(`${hidden ? "hidden" : "ask"}: ${question}`);
+      return /code/.test(question) ? totpCode(log.join("\n").match(/URI: (\S+)/)?.[1] ?? "") : password;
+    },
+    askNewPassword: async (label: string) => {
+      log.push(`new: ${label}`);
+      return password;
+    },
+  };
+}
+
+describe("owner:create and the end of owner:reset", () => {
+  const db = emptyMemoryDb();
+  const owner = () => (db.user as unknown as { twoFactorEnabled?: boolean }[])[0];
+  let harness: Awaited<ReturnType<typeof startAuthApi>>;
+  before(async () => {
+    harness = await startAuthApi(memoryAdapter(db));
+  });
+  after(() => harness.api.close());
+
+  test("owner:create makes the account and prints backup codes only after a code is accepted", async () => {
+    const prompts = ownerAnswers(OWNER_PASSWORD);
+    const password = await createOwnerIfMissing(harness.scriptAuth, OWNER_EMAIL, prompts);
+    await enrollTotp(harness.scriptAuth, OWNER_EMAIL, password, prompts);
+    assert.equal(owner()?.twoFactorEnabled, true);
+    const asked = prompts.log.indexOf("ask: Enter the 6-digit code from the app: ");
+    const [untilCode, afterCode] = [prompts.log.slice(0, asked), prompts.log.slice(asked + 1)];
+    assert.deepEqual(untilCode.slice(0, 2), ["new: Password for owner@example.com", "Account created."]);
+    assert.match(
+      untilCode.slice(2).join("\n"),
+      /^\nAdd this to your authenticator app[^\n]*\n {2}Key: \w+\n {2}URI: otpauth:\S+\n$/,
+    );
+    // The backup codes show only once the code is accepted.
+    assert.match(afterCode.join("\n"), /^\nTwo-factor sign-in is on[^\n]*\nBackup codes[^\n]*(\n {2}\w{5}-\w{5}){10}$/);
+    const backupCode = prompts.log.at(-1)?.trim() ?? "";
+    const { cookies } = await harness.signIn({ path: "/two-factor/verify-backup-code", code: backupCode });
+    assert.equal((await harness.me(cookieHeader(cookies))).status, 200);
+
+    const again = ownerAnswers(OWNER_PASSWORD);
+    await assert.rejects(
+      createOwnerIfMissing(harness.scriptAuth, OWNER_EMAIL, again),
+      /already set up for owner@example\.com\. To start over, run npm run owner:reset\./,
+    );
+    assert.deepEqual(again.log, []);
+  });
+
+  test("after a reset stops past the create, owner:create asks the password and finishes", async () => {
+    await resetOwner(harness.scriptAuth, OWNER_EMAIL, resetPrompts(async () => NEW_PASSWORD));
+    const prompts = ownerAnswers(NEW_PASSWORD);
+    const password = await createOwnerIfMissing(harness.scriptAuth, OWNER_EMAIL, prompts);
+    assert.deepEqual(prompts.log, ["hidden: Password for owner@example.com: "]);
+    await enrollTotp(harness.scriptAuth, OWNER_EMAIL, password, prompts);
+    assert.equal(owner()?.twoFactorEnabled, true);
+    assert.equal(db.user.length, 1);
+  });
+
+  test("a reset that stops inside the create, leaving no password, is finished by running it again", async () => {
+    const { internalAdapter } = await harness.scriptAuth.$context;
+    const { linkAccount, deleteUser } = internalAdapter;
+    // The connection drops after the new user is written, so the password and the cleanup both fail.
+    let deletes = 0;
+    internalAdapter.linkAccount = async () => {
+      throw new Error("Connection lost.");
+    };
+    internalAdapter.deleteUser = async (id) => {
+      deletes += 1;
+      if (deletes > 1) {
+        throw new Error("Connection lost.");
+      }
+      return deleteUser(id);
+    };
+    const stopped = resetPrompts(async () => "a third long passphrase");
+    try {
+      await assert.rejects(resetOwner(harness.scriptAuth, OWNER_EMAIL, stopped), /Connection lost/);
+    } finally {
+      Object.assign(internalAdapter, { linkAccount, deleteUser });
+    }
+    assert.deepEqual([db.user.length, db.account.length], [1, 0]);
+    assert.match(stopped.said.at(-1) ?? "", /If that fails, run npm run owner:reset again with another new password\./);
+
+    const create = ownerAnswers("a third long passphrase");
+    const typed = await createOwnerIfMissing(harness.scriptAuth, OWNER_EMAIL, create);
+    await assert.rejects(enrollTotp(harness.scriptAuth, OWNER_EMAIL, typed, create), /Invalid email or password/);
+    const again = resetPrompts(async () => "a fourth long passphrase");
+    const password = await resetOwner(harness.scriptAuth, OWNER_EMAIL, again);
+    await enrollTotp(harness.scriptAuth, OWNER_EMAIL, password, ownerAnswers(password));
+    assert.equal(owner()?.twoFactorEnabled, true);
+  });
+});
+
 /** A terminal that types each line once a prompt shows; `shown` is what it displays. */
 function typist(...lines: string[]) {
-  const input = Object.assign(new PassThrough(), { isTTY: true });
+  let raw = false;
+  const input = Object.assign(new PassThrough(), {
+    isTTY: true,
+    setRawMode: (on: boolean) => {
+      raw = on;
+    },
+  });
   const output = new PassThrough();
   const terminal = { input, output, shown: "" };
   output.on("data", (chunk) => {
     terminal.shown += chunk;
     // Typed in the same tick, a line would arrive before ask mutes the echo.
     if (String(chunk).endsWith(": ")) {
-      setImmediate(() => input.write(`${lines.shift() ?? ""}\r`));
+      setImmediate(() => {
+        const line = lines.shift() ?? "";
+        // Outside raw mode a real terminal shows what is typed by itself.
+        if (!raw) {
+          terminal.shown += line;
+        }
+        input.write(`${line}\r`);
+      });
     }
   });
   return terminal;

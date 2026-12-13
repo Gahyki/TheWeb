@@ -12,10 +12,6 @@
 
 Gaps found in a review of the owner sign-in server ([#26](https://github.com/Gahyki/TheWeb/pull/26)). Test-only gaps are not listed here.
 
-### Do first
-
-- [ ] **Log sign-ins and alert the owner.** Better Auth only logs "Invalid password" or "User not found", with no IP. Nothing keeps a lasting record of a correct password, a wrong code, a lockout or a finished sign-in. Vercel Hobby keeps runtime logs (path, status, user agent) for only 1 hour, and a session row's IP and user agent go when the session is deleted. Fix: record every `/api/auth` response on the Express side (time, status, path, IP, user agent, on `finish`). `hooks.after` misses Origin refusals, our own `hooks.before` refusals, plain errors and rate-limit 429s, so use it only to add the outcome. Count a finished sign-in only from a 200 on `verify-totp` or `verify-backup-code`. Store refused requests as one count per IP per hour, so attacker traffic can't fill the database, and leave out the early answers for cookieless requests (console only), or that traffic wakes the database again. Don't cascade the table from `user`, so Recovery keeps it, and prune it after about 90 days. Email the owner (the contact SMTP) on each finished sign-in, and about wrong codes at most once per lock or per hour.
-
 ### Smaller
 
 - [ ] **Pin the sign-in limits.** Today a pending sign-in lasts 10 minutes, works once and allows 5 wrong codes. 10 wrong codes in a row lock the code step for 15 minutes. Each IP gets 3 tries per 10 s on `/sign-in/email` and on `/two-factor/*`. These are library defaults, so an upgrade can change them, except the 15 minutes: `server/betterAuth.ts` sets that, because the sign-in form's lock message names it. Fix: in `twoFactor({...})`, set `twoFactorCookieMaxAge: 600` and add `enabled: true, maxFailedAttempts: 10` to `accountLockout`, and set `rateLimit.customRules: { "/sign-in/email": { window: 10, max: 3 }, "/two-factor/*": { window: 10, max: 3 } }`. The 5 per pending sign-in is fixed in the library.

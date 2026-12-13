@@ -16,11 +16,13 @@ import {
 } from "./betterAuth.js";
 import {
   getSmtpConfig,
+  sendOwnerAlert,
   sendContactMessage,
   type ContactMessage,
 } from "./contact.js";
 import { parseContact } from "./contactInput.js";
 import { createGithubService } from "./getGithubApi.js";
+import { logAuthResponse, type SendAlert } from "./authLog.js";
 import { createRequireOwner } from "./ownerGate.js";
 import { getProfileAge, parseProfileBirthMonth } from "./profileAge.js";
 import { SIGN_IN_BUDGET, type SignInBudget, takeSignInBudget } from "./signInBudget.js";
@@ -31,6 +33,8 @@ const AUTH_PATH = "/api/auth";
 type AppOptions = {
   env?: NodeJS.ProcessEnv;
   sendEmail?: (message: ContactMessage) => Promise<void>;
+  /** Mails the owner about sign-ins; defaults to the contact SMTP when it is set up. */
+  sendAlert?: SendAlert;
   contactRateLimit?: number;
   signInBudget?: SignInBudget;
   githubFetch?: typeof fetch;
@@ -59,6 +63,9 @@ function parseInteger(
 export function createApp(options: AppOptions = {}) {
   const env = options.env ?? process.env;
   const smtpConfig = getSmtpConfig(env);
+  const sendAlert =
+    options.sendAlert ??
+    (smtpConfig ? (subject: string, text: string) => sendOwnerAlert(smtpConfig, subject, text) : undefined);
   const profileBirthMonth = parseProfileBirthMonth(
     env.PROFILE_BIRTH_YEAR,
     env.PROFILE_BIRTH_MONTH,
@@ -151,6 +158,7 @@ export function createApp(options: AppOptions = {}) {
         return;
       }
     }
+    logAuthResponse(auth, request, response, path, sendAlert);
     if (path === "/sign-in/email") {
       const retryAfter = await takeSignInBudget(auth, options.signInBudget ?? SIGN_IN_BUDGET);
       if (retryAfter !== undefined) {

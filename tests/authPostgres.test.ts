@@ -1,10 +1,21 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
 import { after, before, describe, test } from "node:test";
 import { createPool } from "../server/betterAuth.js";
 import { resetOwner } from "../scripts/ownerSetup.js";
 import { takeSignInBudget } from "../server/signInBudget.js";
-import { cookieHeader, NEW_PASSWORD, printedRecord, resetPrompts, startAuthApi, totpCode } from "./authHarness.js";
+import {
+  authEnv,
+  cookieHeader,
+  cookiesOf,
+  NEW_PASSWORD,
+  OWNER_EMAIL,
+  OWNER_PASSWORD,
+  printedRecord,
+  resetPrompts,
+  startAuthApi,
+  totpCode,
+} from "./authHarness.js";
 
 // Opt-in locally, required in CI: TEST_DATABASE_URL must point at an EMPTY database on this machine.
 const databaseUrl = process.env.TEST_DATABASE_URL;
@@ -15,13 +26,19 @@ describe("owner sign-in on Postgres", { skip: !databaseUrl && !process.env.GITHU
     (await pool?.query('select "failedVerificationCount", "lockedUntil" from "twoFactor"'))?.rows[0];
   const setFailures = (count: number) => pool?.query('update "twoFactor" set "failedVerificationCount" = $1', [count]);
   let harness: Awaited<ReturnType<typeof startAuthApi>>;
+  const alerts: string[] = [];
 
   before(async () => {
     if (!pool || !databaseUrl || !["localhost", "127.0.0.1"].includes(new URL(databaseUrl).hostname)) {
       throw new Error("TEST_DATABASE_URL must be set to a local database.");
     }
-    await pool.query(await readFile(new URL("../db/migrations/0001_better_auth.sql", import.meta.url), "utf8"));
-    harness = await startAuthApi(pool);
+    const migrations = new URL("../db/migrations/", import.meta.url);
+    for (const name of (await readdir(migrations)).filter((file) => file.endsWith(".sql")).sort()) {
+      await pool.query(await readFile(new URL(name, migrations), "utf8"));
+    }
+    harness = await startAuthApi(pool, authEnv(), undefined, async (subject) => {
+      alerts.push(subject);
+    });
   });
   after(async () => {
     await harness?.api.close();
@@ -44,6 +61,48 @@ describe("owner sign-in on Postgres", { skip: !databaseUrl && !process.env.GITHU
     // Better Auth's per-IP rows only, not the sign-in budget's.
     const limits = await pool?.query('select count(*)::int as rows from "rateLimit" where key not like $1', ["global|%"]);
     assert.ok((limits?.rows[0].rows ?? 0) > 0);
+  });
+
+  test("the sign-in log writes rows and counts refused requests in one row", async () => {
+    const steps = await pool?.query('select path, status from "authEvent" where bucket is null order by "createdAt"');
+    assert.deepEqual(
+      steps?.rows.map((row) => [row.path, row.status]),
+      [
+        ["/sign-in/email", 200],
+        ["/two-factor/verify-totp", 200],
+        ["/sign-in/email", 200],
+        ["/two-factor/verify-backup-code", 200],
+      ],
+    );
+    // Sent at once, so instances race to create the one row.
+    const answers = await Promise.all(
+      Array.from({ length: 20 }, () =>
+        harness.post("/sign-in/email", { email: OWNER_EMAIL, password: "not it" }, { ip: "198.51.100.88" }),
+      ),
+    );
+    const limited = answers.filter((answer) => answer.status === 429).length;
+    assert.ok(limited > 0);
+    const refused = await pool?.query('select count from "authEvent" where bucket is not null');
+    assert.deepEqual(refused?.rows.map((row) => row.count), [limited]);
+  });
+
+  test("wrong codes in one hour mail the owner once", async () => {
+    alerts.length = 0;
+    const steps = [];
+    for (let index = 0; index < 3; index += 1) {
+      const step = await harness.post("/sign-in/email", { email: OWNER_EMAIL, password: OWNER_PASSWORD });
+      steps.push(cookieHeader(cookiesOf(step)));
+    }
+    const answers = await Promise.all(
+      steps.map((cookie) => harness.post("/two-factor/verify-totp", { code: "000000" }, { cookie })),
+    );
+    assert.deepEqual(
+      await Promise.all(answers.map(async (answer) => (await answer.json()).code)),
+      ["INVALID_CODE", "INVALID_CODE", "INVALID_CODE"],
+    );
+    assert.deepEqual(alerts, ["Wrong sign-in code"]);
+    const kept = await pool?.query(`select count(*)::int as rows from "authEvent" where code = 'INVALID_CODE'`);
+    assert.equal(kept?.rows[0].rows, 3);
   });
 
   test("wrong codes are counted on Postgres, the tenth locks the code step, and an ended lock clears", async (t) => {

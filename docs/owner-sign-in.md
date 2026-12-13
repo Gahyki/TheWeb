@@ -30,6 +30,14 @@ Only `POST sign-in/email`, `POST sign-out`, `GET get-session`, `POST two-factor/
 - Running out of Neon compute hours takes sign-in down, and running out of Vercel Active CPU takes the whole site down. Check both usage pages now and then.
 - These and the other open gaps, with their planned fixes, are in [TODO.md](../TODO.md#owner-sign-in-follow-ups).
 
+## Sign-in log
+
+The `authEvent` table keeps a row for 90 days for each `sign-in/email` answer that passed the sign-in budget, and for each code check that got past the password (a correct, wrong or locked-out code): time, IP, user agent, path, status and error code. Other answers, such as 429s or a code check with a stale cookie, share one row per client, path, status and clock hour, with a count; an IPv6 client is its /64, as in Better Auth's limiter. Requests refused before Better Auth sees them (a code check with neither sign-in cookie, a wrong method or content type, bad JSON) aren't kept. The table has no link to the user, so **Recovery** keeps it. If a write fails, the answer still goes out and the logs show "Sign-in log write failed.".
+
+Read it with `select "createdAt", "ipAddress", "userAgent", "path", "status", "code", "count" from "authEvent" order by "createdAt" desc limit 50;`.
+
+With the contact SMTP settings in place, `CONTACT_TO` gets an "Owner sign-in" email for each correct code, and a "Wrong sign-in code" email for the first wrong or locked-out code in each clock hour (UTC); later ones that hour are only in the log. The answer waits up to 3 seconds for the email. A failed email doesn't fail the sign-in; the logs show "Sign-in alert failed.". A "Wrong sign-in code" email you didn't cause means someone has the password: follow **Recovery**.
+
 ## Recovery
 
 Use this for a lost or stolen device, a lost authenticator, used-up backup codes, a leaked password, or a lost, leaked or possibly wrong secret.

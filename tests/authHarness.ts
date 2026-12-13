@@ -2,6 +2,7 @@ import { createHmac, randomBytes } from "node:crypto";
 import type { BetterAuthOptions } from "better-auth";
 import { parseAuthConfig } from "../server/authConfig.js";
 import { createApp } from "../server/app.js";
+import type { SendAlert } from "../server/authLog.js";
 import { createAuth, createPool } from "../server/betterAuth.js";
 import type { SignInBudget } from "../server/signInBudget.js";
 import { beginTotpEnrollment, createOwner, finishTotpEnrollment } from "../scripts/ownerSetup.js";
@@ -58,13 +59,14 @@ export async function startAuthApi(
   env = authEnv(),
   // Tests sign in far more often than the owner would.
   signInBudget: SignInBudget = { perMinute: 1_000_000, perHour: 1_000_000 },
+  sendAlert?: SendAlert,
 ) {
   const settings = parseAuthConfig(env, [ORIGIN]);
   if (!("config" in settings)) {
     throw new Error("Test auth settings are invalid.");
   }
   const scriptAuth = createAuth(settings.config, database, "script");
-  const api = await startApiServer(createApp({ env, authDatabase: database, signInBudget }));
+  const api = await startApiServer(createApp({ env, authDatabase: database, signInBudget, sendAlert }));
   let ipCounter = 0;
 
   /** POST to /api/auth from the site's origin, like the browser; a fresh client IP unless one is given. */
@@ -136,6 +138,7 @@ export const emptyMemoryDb = () => ({
   verification: [],
   twoFactor: [],
   rateLimit: [],
+  authEvent: [],
 });
 
 /** A pg pool on a closed port that counts connection attempts; each attempt fails at once. */

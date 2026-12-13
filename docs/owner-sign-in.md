@@ -24,7 +24,7 @@ Only `POST sign-in/email`, `POST sign-out`, `GET get-session`, `POST two-factor/
 
 - Wrong passwords are only rate-limited (3 per 10 s per IP, plus the Firewall rule from Set up step 6). Wrong codes lock the code step for 15 minutes after 10 failures, but with the password, requests sent at the same time can go past the lock.
 - A TOTP code can be reused for up to about a minute after it appears.
-- Sessions last 7 days, and a `get-session` or code-step call that carries the cookie more than a day after the last refresh extends them again, with no hard end. Opening `/void` doesn't: the site only asks `/api/me`, which never extends them. `npm run owner:sign-out` (same settings as `owner:create`) ends every session, but leaves the password, TOTP and backup codes as they are, and a sign-in still waiting for its code can finish for up to 10 minutes. For a lost or stolen device, use **Recovery** below.
+- A signed-in session ends 24 hours after sign-in, and nothing extends it. `npm run owner:sign-out` (same settings as `owner:create`) ends every session, but leaves the password, TOTP and backup codes as they are, and a sign-in still waiting for its code can finish for up to 10 minutes. For a lost or stolen device, use **Recovery** below.
 - Running out of Neon compute hours takes sign-in down, and running out of Vercel Active CPU takes the whole site down. Check both usage pages now and then.
 - These and the other open gaps, with their planned fixes, are in [TODO.md](../TODO.md#owner-sign-in-follow-ups).
 

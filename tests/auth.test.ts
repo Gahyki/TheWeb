@@ -968,23 +968,24 @@ describe("owner script prompts", () => {
 describe("the sign-in log", () => {
   const db = emptyMemoryDb();
   const alerts: string[] = [];
-  const record = async (subject: string) => {
+  const texts: string[] = [];
+  const record = async (subject: string, text = "") => {
     alerts.push(subject);
+    texts.push(text);
   };
   let sendAlert = record;
   let harness: Awaited<ReturnType<typeof startAuthApi>>;
   let totpURI: string;
+  let backupCodes: string[];
   const events = (from = db) => from.authEvent as unknown as Record<string, unknown>[];
   const shape = (rows: Record<string, unknown>[]) => rows.map((row) => [row.path, row.status, row.code ?? null]);
-  const wrongCode = async (path = "/two-factor/verify-totp") => {
-    const step = cookieHeader(
-      cookiesOf(await harness.post("/sign-in/email", { email: OWNER_EMAIL, password: OWNER_PASSWORD })),
-    );
-    return harness.post(path, { code: "000000" }, { cookie: step });
-  };
+  const passwordStep = async () =>
+    cookieHeader(cookiesOf(await harness.post("/sign-in/email", { email: OWNER_EMAIL, password: OWNER_PASSWORD })));
+  const wrongCode = async (path = "/two-factor/verify-totp", step?: string) =>
+    harness.post(path, { code: "000000" }, { cookie: step ?? (await passwordStep()) });
   /** A code check that carries only a made-up session cookie. */
-  const junk = (ip: string, userAgent = "node") =>
-    fetch(`${harness.api.baseUrl}/api/auth/two-factor/verify-totp`, {
+  const junk = (ip: string, { userAgent = "node", path = "/two-factor/verify-totp", body = {}, api = harness.api } = {}) =>
+    fetch(`${api.baseUrl}/api/auth${path}`, {
       method: "POST",
       headers: {
         "content-type": "application/json",
@@ -993,7 +994,7 @@ describe("the sign-in log", () => {
         "user-agent": userAgent,
         cookie: "better-auth.session_token=x",
       },
-      body: JSON.stringify({ code: "000000" }),
+      body: JSON.stringify({ code: "000000", ...body }),
     });
   /** A memory adapter whose authEvent reads and writes go through `around`. */
   const aroundWrites = (
@@ -1005,7 +1006,7 @@ describe("the sign-in log", () => {
       new Proxy(memory(options), {
         get(inner, key, receiver) {
           const value = Reflect.get(inner, key, receiver);
-          if (!["create", "deleteMany", "findOne"].includes(String(key)) || typeof value !== "function") {
+          if (!["create", "deleteMany", "findOne", "incrementOne"].includes(String(key)) || typeof value !== "function") {
             return value;
           }
           return (input: { model: string; data?: { bucket?: string } }) =>
@@ -1022,49 +1023,70 @@ describe("the sign-in log", () => {
       memoryAdapter(db),
       { ...authEnv(), TRUST_PROXY_HOPS: "1" },
       undefined,
-      (subject) => sendAlert(subject),
+      (subject, text) => sendAlert(subject, text),
     );
-    ({ totpURI } = await harness.setUpOwner());
+    ({ totpURI, backupCodes } = await harness.setUpOwner());
   });
   after(() => harness.api.close());
 
-  test("records each password and code answer, and mails each correct code", async () => {
+  test("records each password and code answer, and mails each correct code", async (t) => {
     events().length = 0;
     alerts.length = 0;
+    texts.length = 0;
+    t.mock.timers.enable({ apis: ["Date"], now: Date.UTC(2026, 11, 13, 9) });
     await harness.signIn({ path: "/two-factor/verify-totp", code: totpCode(totpURI) });
+    await harness.signIn({ path: "/two-factor/verify-backup-code", code: backupCodes[0] });
     assert.deepEqual(shape(events()), [
       ["/sign-in/email", 200, null],
       ["/two-factor/verify-totp", 200, null],
+      ["/sign-in/email", 200, null],
+      ["/two-factor/verify-backup-code", 200, null],
     ]);
-    assert.match(String(events()[0]?.ipAddress), /^198\.51\.100\./);
-    assert.deepEqual(alerts, ["Owner sign-in"]);
+    const [, totp, , backup] = events();
+    assert.match(String(totp?.ipAddress), /^198\.51\.100\./);
+    assert.deepEqual(alerts, ["Owner sign-in", "Owner sign-in"]);
+    assert.deepEqual(texts, [
+      `A correct TOTP code was accepted at 2026-12-13T09:00:00.000Z from ${totp?.ipAddress} (${totp?.userAgent}).`,
+      `A correct backup code was accepted at 2026-12-13T09:00:00.000Z from ${backup?.ipAddress} (${backup?.userAgent}).`,
+    ]);
   });
 
   test("keeps each wrong or locked-out code, and mails about the first in each clock hour", async (t) => {
     events().length = 0;
     alerts.length = 0;
+    texts.length = 0;
     const twoFactor = db.twoFactor[0] as unknown as { lockedUntil: Date | null };
-    t.mock.timers.enable({ apis: ["Date"], now: Date.UTC(2026, 11, 13, 10, 50) });
+    t.mock.timers.enable({ apis: ["Date"], now: Date.UTC(2026, 11, 13, 10, 55) });
     try {
-      assert.equal((await (await wrongCode()).json()).code, "INVALID_CODE");
+      // One pending sign-in allows 5 wrong codes. The 6th is refused; as the next hour's first, it mails.
+      const step = await passwordStep();
+      for (let index = 0; index < 5; index += 1) {
+        assert.equal((await (await wrongCode("/two-factor/verify-totp", step)).json()).code, "INVALID_CODE");
+      }
       assert.equal((await (await wrongCode("/two-factor/verify-backup-code")).json()).code, "INVALID_BACKUP_CODE");
       assert.deepEqual(alerts, ["Wrong sign-in code"]);
-      // A busy hour doesn't hide the next one.
-      for (let index = 0; index < 150; index += 1) {
-        events().push({ id: `busy-${index}`, createdAt: new Date(), path: "/sign-in/email", status: 401, count: 1 });
-      }
-      t.mock.timers.tick(11 * 60_000);
-      await wrongCode("/two-factor/verify-backup-code");
+      assert.match(texts[0] ?? "", /^A wrong or locked-out code was sent at 2026-12-13T10:55:00\.000Z from 198\.51\.100\.\d+ \(/);
+      t.mock.timers.tick(6 * 60_000);
+      assert.equal((await (await wrongCode("/two-factor/verify-totp", step)).json()).code, "TOO_MANY_ATTEMPTS_REQUEST_NEW_CODE");
       assert.equal(alerts.length, 2);
+      t.mock.timers.tick(60 * 60_000);
+      await wrongCode("/two-factor/verify-backup-code");
+      assert.equal(alerts.length, 3);
       t.mock.timers.tick(60 * 60_000);
       twoFactor.lockedUntil = new Date(Date.now() + 60_000);
       assert.equal((await (await wrongCode()).json()).code, "ACCOUNT_TEMPORARILY_LOCKED");
-      assert.equal(alerts.length, 3);
+      assert.equal(alerts.length, 4);
       assert.deepEqual(
         events()
           .filter((row) => row.code)
           .map((row) => row.code),
-        ["INVALID_CODE", "INVALID_BACKUP_CODE", "INVALID_BACKUP_CODE", "ACCOUNT_TEMPORARILY_LOCKED"],
+        [
+          ...Array.from({ length: 5 }, () => "INVALID_CODE"),
+          "INVALID_BACKUP_CODE",
+          "TOO_MANY_ATTEMPTS_REQUEST_NEW_CODE",
+          "INVALID_BACKUP_CODE",
+          "ACCOUNT_TEMPORARILY_LOCKED",
+        ],
       );
     } finally {
       twoFactor.lockedUntil = null;
@@ -1115,7 +1137,7 @@ describe("the sign-in log", () => {
     }
   });
 
-  test("counts other answers in one row per client, path, status and clock hour", async (t) => {
+  test("counts other answers in one row per client, path, status, code and clock hour", async (t) => {
     events().length = 0;
     t.mock.timers.enable({ apis: ["Date"], now: Date.UTC(2026, 11, 13, 12, 10) });
     const statuses = [];
@@ -1124,33 +1146,91 @@ describe("the sign-in log", () => {
       statuses.push(response.status);
     }
     assert.deepEqual(statuses, [401, 401, 401, 429, 429]);
-    // An IPv6 client is its /64, as in Better Auth's limiter.
-    for (const ip of ["198.51.100.89", "198.51.100.89", "2001:db8:1:2::1", "2001:db8:1:2::2", "2001:db8:1:3::1"]) {
-      assert.equal((await junk(ip, "x".repeat(8000))).status, 401);
+    // A client is its address as Better Auth's limiter reads it: an IPv6 client is its /64.
+    for (const ip of ["198.51.100.89", "::ffff:198.51.100.89", "2001:db8:1:2::1", "2001:DB8:1:2::2", "2001:db8:1:3::1"]) {
+      assert.equal((await junk(ip, { userAgent: "x".repeat(8000) })).status, 401);
     }
     const limited = [];
     for (let index = 0; index < 4; index += 1) {
       limited.push((await junk("198.51.100.90")).status);
     }
     assert.deepEqual(limited, [401, 401, 401, 429]);
+    assert.equal((await junk("198.51.100.91", { path: "/two-factor/verify-backup-code" })).status, 401);
+    assert.equal((await junk("198.51.100.91")).status, 401);
+    assert.equal((await junk("198.51.100.91", { body: { trustDevice: true } })).status, 400);
+    assert.equal((await junk("198.51.100.91", { body: { code: 0 } })).status, 400);
+    assert.equal((await junk("198.51.100.91")).status, 429);
     t.mock.timers.tick(60 * 60_000);
     assert.equal((await junk("198.51.100.89")).status, 401);
+    const totp = "/two-factor/verify-totp";
+    const stale = "INVALID_TWO_FACTOR_COOKIE";
     assert.deepEqual(
-      events().map((row) => [row.ipAddress, row.status, row.count]),
+      events().map((row) => [row.ipAddress, row.path, row.status, row.code ?? null, row.count]),
       [
-        ["198.51.100.88", 401, 1],
-        ["198.51.100.88", 401, 1],
-        ["198.51.100.88", 401, 1],
-        ["198.51.100.88", 429, 2],
-        ["198.51.100.89", 401, 2],
-        ["2001:db8:1:2::1", 401, 2],
-        ["2001:db8:1:3::1", 401, 1],
-        ["198.51.100.90", 401, 3],
-        ["198.51.100.90", 429, 1],
-        ["198.51.100.89", 401, 1],
+        ["198.51.100.88", "/sign-in/email", 401, "INVALID_EMAIL_OR_PASSWORD", 1],
+        ["198.51.100.88", "/sign-in/email", 401, "INVALID_EMAIL_OR_PASSWORD", 1],
+        ["198.51.100.88", "/sign-in/email", 401, "INVALID_EMAIL_OR_PASSWORD", 1],
+        ["198.51.100.88", "/sign-in/email", 429, null, 2],
+        ["198.51.100.89", totp, 401, stale, 2],
+        ["2001:db8:1:2::1", totp, 401, stale, 2],
+        ["2001:db8:1:3::1", totp, 401, stale, 1],
+        ["198.51.100.90", totp, 401, stale, 3],
+        ["198.51.100.90", totp, 429, null, 1],
+        ["198.51.100.91", "/two-factor/verify-backup-code", 401, stale, 1],
+        ["198.51.100.91", totp, 401, stale, 1],
+        ["198.51.100.91", totp, 400, null, 1],
+        ["198.51.100.91", totp, 400, "VALIDATION_ERROR", 1],
+        ["198.51.100.91", totp, 429, null, 1],
+        ["198.51.100.89", totp, 401, stale, 1],
       ],
     );
     assert.equal(String(events()[4]?.userAgent).length, 256);
+  });
+
+  test("past 50 new counted rows in an hour, clients share one row per answer", async (t) => {
+    events().length = 0;
+    t.mock.timers.enable({ apis: ["Date"], now: Date.UTC(2026, 11, 13, 15, 10) });
+    for (let index = 0; index < 52; index += 1) {
+      assert.equal((await junk(`2001:db8:4:${index.toString(16)}::1`)).status, 401);
+    }
+    assert.equal((await junk("2001:db8:4:0::2")).status, 401);
+    t.mock.timers.tick(60 * 60_000);
+    assert.equal((await junk("2001:db8:4:ff::1")).status, 401);
+    assert.deepEqual(
+      events().map((row) => [row.ipAddress, row.userAgent, row.count]),
+      [
+        ["2001:db8:4:0::1", "node", 2],
+        ...Array.from({ length: 49 }, (_, index) => [`2001:db8:4:${(index + 1).toString(16)}::1`, "node", 1]),
+        [null, null, 2],
+        ["2001:db8:4:ff::1", "node", 1],
+      ],
+    );
+    assert.deepEqual(shape(events().slice(50, 51)), [["/two-factor/verify-totp", 401, "INVALID_TWO_FACTOR_COOKIE"]]);
+  });
+
+  test("counts against a row another instance created first", async () => {
+    const raceDb = emptyMemoryDb();
+    let raced = false;
+    const racing = await startAuthApi(
+      aroundWrites(raceDb, (method, call, input) => {
+        if (method === "create" && input.data?.bucket && !raced) {
+          // Another instance creates the row between this one's update and create.
+          raced = true;
+          events(raceDb).push({ id: "other", ...input.data });
+          return Promise.reject(new Error("duplicate key value violates unique constraint"));
+        }
+        return call();
+      }),
+    );
+    try {
+      assert.equal((await junk("198.51.100.7", { api: racing.api })).status, 401);
+      assert.deepEqual(
+        events(raceDb).map((row) => [row.id, row.count]),
+        [["other", 2]],
+      );
+    } finally {
+      await racing.api.close();
+    }
   });
 
   test("holds the answer until its row is written", async () => {
@@ -1166,15 +1246,21 @@ describe("the sign-in log", () => {
     }
   });
 
-  test("holds the answer for a slow mail, but not for one that never finishes", { timeout: 20_000 }, async () => {
+  test("holds the answer for a slow mail, but not for one that never finishes", { timeout: 20_000 }, async (t) => {
+    const errors = t.mock.method(console, "error", () => {});
     try {
       sendAlert = (subject) => delay(100).then(() => record(subject));
       alerts.length = 0;
       await harness.signIn({ path: "/two-factor/verify-totp", code: totpCode(totpURI) });
       assert.deepEqual(alerts, ["Owner sign-in"]);
+      assert.equal(errors.mock.callCount(), 0);
       sendAlert = () => new Promise(() => {});
       const { second } = await harness.signIn({ path: "/two-factor/verify-totp", code: totpCode(totpURI) });
       assert.equal(second.status, 200);
+      assert.deepEqual(
+        errors.mock.calls.map((call) => call.arguments),
+        [["Sign-in alert still sending after 3 s."]],
+      );
     } finally {
       sendAlert = record;
     }

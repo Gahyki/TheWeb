@@ -13,7 +13,7 @@ type Adapter = Awaited<Auth["$context"]>["adapter"];
  * Takes one slot from a fixed window counted in Better Auth's rateLimit table.
  * `lastRequest` holds the window's end, so Better Auth prunes the row only once it's over.
  */
-async function take(adapter: Adapter, key: string, max: number, end: number, retried = false): Promise<boolean> {
+export async function takeSlot(adapter: Adapter, key: string, max: number, end: number, retried = false): Promise<boolean> {
   if (max < 1) {
     return false;
   }
@@ -29,7 +29,7 @@ async function take(adapter: Adapter, key: string, max: number, end: number, ret
   const [row] = await adapter.findMany<{ count: number }>({ model: "rateLimit", where, limit: 1 });
   if (row) {
     // Another instance may have created the row since the update; count against it if it has room.
-    return !retried && row.count < max && take(adapter, key, max, end, true);
+    return !retried && row.count < max && takeSlot(adapter, key, max, end, true);
   }
   try {
     await adapter.create({ model: "rateLimit", data: { key, count: 1, lastRequest: end } });
@@ -39,7 +39,7 @@ async function take(adapter: Adapter, key: string, max: number, end: number, ret
     if (retried) {
       throw error;
     }
-    return take(adapter, key, max, end, true);
+    return takeSlot(adapter, key, max, end, true);
   }
 }
 
@@ -53,10 +53,10 @@ export async function takeSignInBudget(auth: Auth, budget: SignInBudget, now = D
   const minuteEnd = (Math.floor(now / MINUTE) + 1) * MINUTE;
   const hourEnd = (Math.floor(now / HOUR) + 1) * HOUR;
   const wait = (end: number) => Math.ceil((end - now) / 1000);
-  if (!(await take(adapter, `global|/sign-in/email|minute|${minuteEnd}`, budget.perMinute, minuteEnd))) {
+  if (!(await takeSlot(adapter, `global|/sign-in/email|minute|${minuteEnd}`, budget.perMinute, minuteEnd))) {
     return wait(minuteEnd);
   }
-  if (!(await take(adapter, `global|/sign-in/email|hour|${hourEnd}`, budget.perHour, hourEnd))) {
+  if (!(await takeSlot(adapter, `global|/sign-in/email|hour|${hourEnd}`, budget.perHour, hourEnd))) {
     return wait(hourEnd);
   }
   return undefined;

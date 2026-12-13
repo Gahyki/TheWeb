@@ -55,6 +55,7 @@ describe("owner sign-in on Postgres", { skip: !databaseUrl && !process.env.GITHU
     const backup = await harness.signIn({ path: "/two-factor/verify-backup-code", code: enrollment.backupCodes[0] });
     assert.equal((await harness.me(cookieHeader(backup.cookies))).status, 200);
     assert.equal((await twoFactorRow())?.failedVerificationCount, 0);
+    assert.deepEqual(alerts, ["Owner sign-in", "Owner sign-in"]);
 
     const marked = await pool?.query('select "twoFactorVerified" from "session"');
     assert.deepEqual(marked?.rows.map((row) => row.twoFactorVerified), [true, true]);

@@ -1,71 +1,70 @@
-import { isIPv6 } from "node:net";
 import { setTimeout as delay } from "node:timers/promises";
+import { normalizeIP } from "@better-auth/core/utils/ip";
+import { TWO_FACTOR_ERROR_CODES } from "better-auth/plugins/two-factor";
 import type { Request, Response } from "express";
 import { type Auth, SECOND_FACTOR_PATHS } from "./betterAuth.js";
+import { takeSlot } from "./signInBudget.js";
 
 const HOUR = 60 * 60_000;
 const RETENTION = 90 * 24 * HOUR;
 const ALERT_WAIT = 3_000;
-const LOGGED_PATHS: ReadonlySet<string> = new Set([
-  "/sign-in/email",
-  "/two-factor/verify-totp",
-  "/two-factor/verify-backup-code",
-]);
-const WRONG_CODE: ReadonlySet<string> = new Set([
-  "INVALID_CODE",
-  "INVALID_BACKUP_CODE",
-  "TOO_MANY_ATTEMPTS_REQUEST_NEW_CODE",
-  "ACCOUNT_TEMPORARILY_LOCKED",
-]);
+/** Past this many new counted rows in an hour, clients share one row per answer. */
+const COUNTED_ROWS_PER_HOUR = 50;
+const LOGGED_PATHS: ReadonlySet<string> = new Set(["/sign-in/email", ...SECOND_FACTOR_PATHS]);
+const WRONG_CODE: ReadonlySet<string> = new Set(
+  (
+    ["INVALID_CODE", "INVALID_BACKUP_CODE", "TOO_MANY_ATTEMPTS_REQUEST_NEW_CODE", "ACCOUNT_TEMPORARILY_LOCKED"] as const
+  ).map((key) => TWO_FACTOR_ERROR_CODES[key].code),
+);
 
 export type SendAlert = (subject: string, text: string) => Promise<void>;
 
 type Adapter = Awaited<Auth["$context"]>["adapter"];
-type Event = { ipAddress: string | null; userAgent: string | null; path: string; status: number; code: string | null };
+type AuthEvent = { ipAddress: string | null; userAgent: string | null; path: string; status: number; code: string | null };
 
-/** Better Auth limits an IPv6 client by its /64, so count it the same way. */
-function client(ip: string | null) {
-  if (!ip || !isIPv6(ip) || ip.includes(".")) {
-    return ip;
-  }
-  const [head, tail] = ip.split("%")[0].split("::");
-  const left = head ? head.split(":") : [];
-  const right = tail ? tail.split(":") : [];
-  const groups = tail === undefined ? left : [...left, ...Array.from({ length: 8 - left.length - right.length }, () => "0"), ...right];
-  return `${groups
-    .slice(0, 4)
-    .map((group) => group.padStart(4, "0"))
-    .join(":")
-    .toLowerCase()}::/64`;
-}
-
-/** A row each for sign-ins that passed the budget and code checks past the password; the rest are counted. */
-function kept(event: Event) {
+/** Own row for each sign-in answer but a 429, and each correct, wrong or locked-out code; the rest are counted. */
+function ownRow(event: AuthEvent) {
   if (event.path === "/sign-in/email") {
     return event.status !== 429;
   }
   return event.status === 200 || WRONG_CODE.has(event.code ?? "");
 }
 
-async function countRefused(adapter: Adapter, event: Event, now: number, retried = false): Promise<void> {
-  const bucket = [client(event.ipAddress), event.path, event.status, event.code ?? "", Math.floor(now / HOUR)].join("|");
-  const where = [{ field: "bucket", value: bucket }];
-  if (await adapter.incrementOne({ model: "authEvent", where, increment: { count: 1 } })) {
-    return;
-  }
+const addOne = (adapter: Adapter, bucket: string) =>
+  adapter.incrementOne({ model: "authEvent", where: [{ field: "bucket", value: bucket }], increment: { count: 1 } });
+
+/** Creates the bucket's row, or counts against it if another instance created it first. */
+async function createCounted(adapter: Adapter, bucket: string, row: AuthEvent, now: number) {
   try {
-    await adapter.create({ model: "authEvent", data: { ...event, createdAt: new Date(now), bucket, count: 1 } });
+    await adapter.create({ model: "authEvent", data: { ...row, createdAt: new Date(now), bucket, count: 1 } });
   } catch (error) {
-    // Another instance created the row first; count against it instead.
-    if (retried) {
+    if (!(await addOne(adapter, bucket))) {
       throw error;
     }
-    await countRefused(adapter, event, now, true);
+  }
+}
+
+async function countRefused(adapter: Adapter, event: AuthEvent, now: number) {
+  const hour = Math.floor(now / HOUR);
+  const answer = [event.path, event.status, event.code ?? "", hour].join("|");
+  // Better Auth limits an IPv6 client by its /64, so count it the same way.
+  const own = `${normalizeIP(event.ipAddress ?? "", { ipv6Subnet: 64 })}|${answer}`;
+  if (await addOne(adapter, own)) {
+    return;
+  }
+  const hourEnd = (hour + 1) * HOUR;
+  if (await takeSlot(adapter, `sign-in-log|counted-rows|${hourEnd}`, COUNTED_ROWS_PER_HOUR, hourEnd)) {
+    await createCounted(adapter, own, event, now);
+    return;
+  }
+  const shared = `*|${answer}`;
+  if (!(await addOne(adapter, shared))) {
+    await createCounted(adapter, shared, { ...event, ipAddress: null, userAgent: null }, now);
   }
 }
 
 /** Writes the row; the hour's first wrong code claims a unique bucket, so codes sent at once mail only once. */
-async function store(adapter: Adapter, event: Event, now: number) {
+async function store(adapter: Adapter, event: AuthEvent, now: number) {
   const row = { ...event, createdAt: new Date(now), count: 1 };
   if (WRONG_CODE.has(event.code ?? "")) {
     const bucket = `wrong-code|${Math.floor(now / HOUR)}`;
@@ -83,7 +82,7 @@ async function store(adapter: Adapter, event: Event, now: number) {
   return false;
 }
 
-function alertFor(event: Event, now: number, firstWrongCode: boolean) {
+function alertFor(event: AuthEvent, now: number, firstWrongCode: boolean) {
   const when = new Date(now).toISOString();
   const from = `${event.ipAddress ?? "unknown IP"} (${event.userAgent ?? "unknown browser"})`;
   if (SECOND_FACTOR_PATHS.has(event.path) && event.status === 200) {
@@ -94,26 +93,29 @@ function alertFor(event: Event, now: number, firstWrongCode: boolean) {
     return {
       subject: "Wrong sign-in code",
       text:
-        `A wrong or locked-out code was sent at ${when} from ${from}. It only gets that far after a correct password.` +
+        `A wrong or locked-out code was sent at ${when} from ${from}. It only gets that far after a correct password or with a live session.` +
         " Later ones this hour send no email; the sign-in log has them. If that wasn't you, follow Recovery in docs/owner-sign-in.md.",
     };
   }
 }
 
-async function record(auth: Auth, event: Event, sendAlert: SendAlert | undefined) {
+async function record(auth: Auth, event: AuthEvent, sendAlert: SendAlert | undefined) {
   const { adapter } = await auth.$context;
   const now = Date.now();
-  if (!kept(event)) {
+  if (!ownRow(event)) {
     await countRefused(adapter, event, now);
     return;
   }
-  const mail = alertFor(event, now, await store(adapter, event, now));
+  const firstWrongCode = await store(adapter, event, now);
+  const mail = alertFor(event, now, firstWrongCode);
   if (mail && sendAlert) {
     const sent = sendAlert(mail.subject, mail.text).catch((error: unknown) => {
       console.error("Sign-in alert failed.", error instanceof Error ? error.message : error);
     });
     // A slow mail server holds the answer this long at most.
-    await Promise.race([sent, delay(ALERT_WAIT, undefined, { ref: false })]);
+    if ((await Promise.race([sent, delay(ALERT_WAIT, "late", { ref: false })])) === "late") {
+      console.error("Sign-in alert still sending after 3 s.");
+    }
   }
   await adapter
     .deleteMany({ model: "authEvent", where: [{ field: "createdAt", operator: "lt", value: new Date(now - RETENTION) }] })
@@ -154,7 +156,7 @@ export function logAuthResponse(auth: Auth, request: Request, response: Response
     } catch {
       // Not JSON: keep the status alone.
     }
-    const event: Event = {
+    const event: AuthEvent = {
       ipAddress: request.ip?.slice(0, 64) ?? null,
       userAgent: request.get("user-agent")?.slice(0, 256) ?? null,
       path,

@@ -5,7 +5,7 @@ import { parseAuthConfig } from "../server/authConfig.js";
 import { createAuth, createPool } from "../server/betterAuth.js";
 import type { Prompts } from "./ownerSetup.js";
 
-type Terminal = { input: Readable & { isTTY?: boolean }; output: Writable };
+type Terminal = { input: Readable & { isTTY?: boolean }; output: Writable & { columns?: number } };
 
 export async function ask(
   question: string,
@@ -21,6 +21,8 @@ export async function ask(
       done();
     },
   });
+  // readline needs the width to redraw an answer that wraps.
+  Object.defineProperty(shown, "columns", { get: () => output.columns });
   const prompt = createInterface({ input, output: shown, terminal: Boolean(input.isTTY) });
   const answer = prompt.question(question);
   muted = hidden;

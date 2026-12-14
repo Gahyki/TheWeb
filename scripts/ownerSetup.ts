@@ -1,4 +1,6 @@
 import { isAPIError } from "better-auth/api";
+import { symmetricDecrypt } from "better-auth/crypto";
+import type { AuthConfig } from "../server/authConfig.js";
 import type { Auth } from "../server/betterAuth.js";
 
 export type Enrollment = { userId: string; headers: Headers; totpURI: string; backupCodes: string[] };
@@ -76,17 +78,19 @@ export async function createOwnerIfMissing(auth: Auth, email: string, prompts: P
 
 /** Signs in with the password and starts TOTP setup: returns the otpauth:// URI and backup codes. */
 export async function beginTotpEnrollment(auth: Auth, email: string, password: string): Promise<Enrollment> {
-  const { id, user } = await ownerId(auth, email);
+  const { context, user } = await requireOwner(auth, email);
   if ((user as { twoFactorEnabled?: boolean | null }).twoFactorEnabled) {
     throw new Error("Two-factor sign-in is already set up for this account. To start over, run npm run owner:reset.");
   }
   const signIn = await auth.api.signInEmail({ body: { email, password }, returnHeaders: true });
   const headers = cookieHeader(signIn.headers);
-  const enabled = await auth.api.enableTwoFactor({ headers, body: { password, method: "totp" } });
+  // The setup date tells this authenticator entry from older ones.
+  const issuer = `${context.appName}-${new Date().toISOString().slice(0, 10)}`;
+  const enabled = await auth.api.enableTwoFactor({ headers, body: { password, method: "totp", issuer } });
   if (enabled.method !== "totp") {
     throw new Error("Expected a TOTP setup.");
   }
-  return { userId: id, headers, totpURI: enabled.totpURI, backupCodes: enabled.backupCodes };
+  return { userId: user.id, headers, totpURI: enabled.totpURI, backupCodes: enabled.backupCodes };
 }
 
 /**
@@ -133,23 +137,28 @@ export async function enrollTotp(auth: Auth, email: string, password: string, { 
 
 /** Ends every session of the owner; the password and TOTP stay as they are. */
 export async function signOutEverywhere(auth: Auth, email: string) {
-  const { context, id } = await ownerId(auth, email);
-  await context.internalAdapter.deleteUserSessions(id);
+  const { context, user } = await requireOwner(auth, email);
+  await context.internalAdapter.deleteUserSessions(user.id);
 }
 
 type Row = Record<string, unknown>;
 const pick = (row: Row | null, fields: string[]) =>
   row ? Object.fromEntries(fields.map((field) => [field, row[field] ?? null])) : null;
 
-async function ownerId(auth: Auth, email: string) {
+/** The owner's user; if missing, the error says what to fix. */
+async function requireOwner(auth: Auth, email: string) {
   const context = await auth.$context;
   const existing = await context.internalAdapter.findUserByEmail(email);
-  if (!existing) {
+  if (existing) {
+    return { context, user: existing.user };
+  }
+  const [only, another] = await context.internalAdapter.listUsers(2);
+  if (only && !another) {
     throw new Error(
-      `No account for ${email}. Run npm run owner:create, or if AUTH_OWNER_EMAIL changed, set it back.`,
+      `The account here is for ${only.email}; set AUTH_OWNER_EMAIL to it, or change the account's email.`,
     );
   }
-  return { context, id: existing.user.id, user: existing.user };
+  throw new Error(`No account for ${email}.${only ? "" : " Run npm run owner:create."}`);
 }
 
 const SESSION_RECORD_FIELDS = ["createdAt", "updatedAt", "ipAddress", "userAgent", "twoFactorVerified"];
@@ -157,8 +166,8 @@ const TWO_FACTOR_RECORD_FIELDS = ["failedVerificationCount", "lockedUntil"];
 
 /** What the database knows about past sign-ins, newest first, which deleting the owner removes. */
 export async function readSignInRecord(auth: Auth, email: string) {
-  const { context, id } = await ownerId(auth, email);
-  const where = [{ field: "userId", value: id }];
+  const { context, user } = await requireOwner(auth, email);
+  const where = [{ field: "userId", value: user.id }];
   const sessions = await context.adapter.findMany<Row>({
     model: "session",
     where,
@@ -175,9 +184,28 @@ export async function readSignInRecord(auth: Auth, email: string) {
 
 /** Whether `password` is the owner's current one, by the account sign-in checks. */
 async function isCurrentPassword(auth: Auth, email: string, password: string) {
-  const { context, id } = await ownerId(auth, email);
-  const hash = (await context.internalAdapter.findCredentialAccount(id))?.password;
+  const { context, user } = await requireOwner(auth, email);
+  const hash = (await context.internalAdapter.findCredentialAccount(user.id))?.password;
   return hash ? context.password.verify({ hash, password }) : false;
+}
+
+/** Whether this BETTER_AUTH_SECRET can read the owner's TOTP secret; true if there is none. */
+async function readsTotpSecret(auth: Auth, email: string) {
+  const { context, user } = await requireOwner(auth, email);
+  const twoFactor = await context.adapter.findOne<{ secret: string }>({
+    model: "twoFactor",
+    where: [{ field: "userId", value: user.id }],
+  });
+  if (!twoFactor) {
+    return true;
+  }
+  try {
+    // How the two-factor plugin reads it at the code step.
+    await symmetricDecrypt({ key: context.secretConfig, data: twoFactor.secret });
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -185,24 +213,39 @@ async function isCurrentPassword(auth: Auth, email: string, password: string) {
  * still waiting for a code point at the old id, so they can't finish.
  */
 async function deleteOwner(auth: Auth, email: string) {
-  const { context, id } = await ownerId(auth, email);
-  await context.internalAdapter.deleteUser(id);
+  const { context, user } = await requireOwner(auth, email);
+  await context.internalAdapter.deleteUser(user.id);
   // Postgres cascades this; adapters without foreign keys don't.
-  await context.adapter.deleteMany({ model: "twoFactor", where: [{ field: "userId", value: id }] });
+  await context.adapter.deleteMany({ model: "twoFactor", where: [{ field: "userId", value: user.id }] });
 }
 
 /**
- * Runs owner:reset up to TOTP setup. Nothing is deleted until the email is
- * confirmed and the new password passes every check. Returns the new password.
+ * Runs owner:reset up to TOTP setup on the owner and database of `config`.
+ * Nothing is deleted until the secret, the email and the new password pass
+ * every check. Returns the new password.
  */
-export async function resetOwner(auth: Auth, email: string, prompts: Prompts) {
+export async function resetOwner(
+  auth: Auth,
+  { ownerEmail: email, databaseUrl }: Pick<AuthConfig, "ownerEmail" | "databaseUrl">,
+  prompts: Prompts,
+) {
   const context = await auth.$context;
   if ((await context.internalAdapter.countTotalUsers()) > 1) {
     throw new Error("More than one account exists; nothing changed.");
   }
+  if (
+    !(await readsTotpSecret(auth, email)) &&
+    (await prompts.ask(
+      "This BETTER_AUTH_SECRET can't read the current TOTP secret. If you made a new secret on purpose, type rotated: ",
+    )) !== "rotated"
+  ) {
+    throw new Error("Check BETTER_AUTH_SECRET; nothing changed.");
+  }
   const record = await readSignInRecord(auth, email);
   prompts.say(`Sign-in record (save it: the reset deletes it):\n${JSON.stringify(record, null, 2)}`);
-  if ((await prompts.ask(`\nType ${email} to delete the account and set it up again: `)) !== email) {
+  // The host only: the URL carries the database password.
+  prompts.say(`\nDatabase: ${new URL(databaseUrl).host}`);
+  if ((await prompts.ask(`Type ${email} to delete the account and set it up again: `)) !== email) {
     throw new Error("Not confirmed; nothing changed.");
   }
   const password = await prompts.askNewPassword(`New password for ${email}`);

@@ -6,7 +6,7 @@ import { enrollTotp, resetOwner } from "./ownerSetup.js";
 const { config, pool, auth } = openScriptAuth();
 
 try {
-  const password = await resetOwner(auth, config.ownerEmail, terminalPrompts);
+  const password = await resetOwner(auth, config, terminalPrompts);
   await enrollTotp(auth, config.ownerEmail, password, terminalPrompts);
 } finally {
   await pool.end();

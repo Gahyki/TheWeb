@@ -85,12 +85,17 @@ export async function startAuthApi(
   const me = (cookie?: string) =>
     fetch(`${api.baseUrl}/api/me`, { headers: cookie ? { cookie } : {} });
 
+  /** Sets up TOTP for the owner the way the owner scripts do, with the app's code. */
+  const enrollOwner = async (password = OWNER_PASSWORD) => {
+    const enrollment = await beginTotpEnrollment(scriptAuth, OWNER_EMAIL, password);
+    await finishTotpEnrollment(scriptAuth, enrollment, () => totpCode(enrollment.totpURI));
+    return enrollment;
+  };
+
   /** Creates the owner and sets up TOTP the way scripts/create-owner.ts does. */
   const setUpOwner = async () => {
     await createOwner(scriptAuth, OWNER_EMAIL, OWNER_PASSWORD);
-    const enrollment = await beginTotpEnrollment(scriptAuth, OWNER_EMAIL, OWNER_PASSWORD);
-    await finishTotpEnrollment(scriptAuth, enrollment, () => totpCode(enrollment.totpURI));
-    return enrollment;
+    return enrollOwner();
   };
 
   /** Password step, then the second factor: returns the final response and cookies. */
@@ -101,16 +106,24 @@ export async function startAuthApi(
     return { first, second, cookies: cookiesOf(second) };
   };
 
-  return { api, scriptAuth, post, me, setUpOwner, signIn };
+  return { api, config: settings.config, scriptAuth, post, me, enrollOwner, setUpOwner, signIn };
 }
 
-/** Answers for resetOwner's prompts; `said` keeps what it prints. */
-export function resetPrompts(newPassword: () => Promise<string>, confirm = async () => OWNER_EMAIL) {
+/** Answers for resetOwner's prompts; `said` and `asked` keep what it prints and asks. */
+export function resetPrompts(
+  newPassword: () => Promise<string>,
+  answer = async (_question: string) => OWNER_EMAIL,
+) {
   const said: string[] = [];
+  const asked: string[] = [];
   const say = (text: string) => {
     said.push(text);
   };
-  return { said, say, ask: confirm, askNewPassword: newPassword };
+  const ask = (question: string) => {
+    asked.push(question);
+    return answer(question);
+  };
+  return { said, asked, say, ask, askNewPassword: newPassword };
 }
 
 /** The sign-in record a resetOwner message prints under its first line. */

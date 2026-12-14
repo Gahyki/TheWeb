@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
-import { createHmac } from "node:crypto";
+import { createHmac, randomBytes } from "node:crypto";
 import { PassThrough } from "node:stream";
+import { stripVTControlCharacters } from "node:util";
 import { after, before, describe, test } from "node:test";
 import { memoryAdapter } from "better-auth/adapters/memory";
 import { isAPIError } from "better-auth/api";
@@ -128,8 +129,7 @@ describe("owner sign-in", () => {
   });
 
   test("setting up TOTP signs out the earlier password-only session", async () => {
-    const enrollment = await beginTotpEnrollment(harness.scriptAuth, OWNER_EMAIL, OWNER_PASSWORD);
-    await finishTotpEnrollment(harness.scriptAuth, enrollment, () => totpCode(enrollment.totpURI));
+    const enrollment = await harness.enrollOwner();
     ({ backupCodes, totpURI } = enrollment);
     assert.equal(backupCodes.length, 10);
     assert.equal((await harness.me(passwordOnlyCookie)).status, 401);
@@ -572,23 +572,33 @@ describe("resetting the owner", () => {
 
   test("nothing changes until the email and the new password pass every check", async () => {
     const unchanged = rows();
+    const target = {
+      ...harness.config,
+      databaseUrl: "postgres://owner:db-password@db.example.com:5432/neondb?sslmode=verify-full",
+    };
+    const notConfirmed = resetPrompts(async () => NEW_PASSWORD, async () => "someone@example.com");
     const refused: [ReturnType<typeof resetPrompts>, RegExp][] = [
-      [resetPrompts(async () => NEW_PASSWORD, async () => "someone@example.com"), /Not confirmed/],
+      [notConfirmed, /Not confirmed/],
       [resetPrompts(async () => "too short"), /must be 12/],
       [resetPrompts(async () => OWNER_PASSWORD), /current password/],
     ];
     for (const [prompts, message] of refused) {
-      await assert.rejects(resetOwner(harness.scriptAuth, OWNER_EMAIL, prompts), message);
+      await assert.rejects(resetOwner(harness.scriptAuth, target, prompts), message);
       assert.equal(rows(), unchanged);
     }
+    // The database is named last before the confirm, by its host alone.
+    assert.deepEqual(notConfirmed.said.slice(1), ["\nDatabase: db.example.com:5432"]);
+    assert.doesNotMatch([...notConfirmed.said, ...notConfirmed.asked].join("\n"), /db-password/);
+
+    const otherEmail = { ...harness.config, ownerEmail: "new@example.com" };
     await assert.rejects(
-      resetOwner(harness.scriptAuth, "new@example.com", resetPrompts(async () => NEW_PASSWORD)),
-      /No account for new@example.com\. .*AUTH_OWNER_EMAIL changed/,
+      resetOwner(harness.scriptAuth, otherEmail, resetPrompts(async () => NEW_PASSWORD)),
+      /The account here is for owner@example\.com; set AUTH_OWNER_EMAIL to it, or change the account's email\./,
     );
     users().push({ ...users()[0], id: "second-user", email: "second@example.com" });
     const withSecond = rows();
     await assert.rejects(
-      resetOwner(harness.scriptAuth, OWNER_EMAIL, resetPrompts(async () => NEW_PASSWORD)),
+      resetOwner(harness.scriptAuth, harness.config, resetPrompts(async () => NEW_PASSWORD)),
       /More than one account/,
     );
     assert.equal(rows(), withSecond);
@@ -620,24 +630,22 @@ describe("resetting the owner", () => {
 
     const oldId = users()[0]?.id;
     let during = "";
-    const prompts = resetPrompts(
-      async () => NEW_PASSWORD,
-      async () => {
-        const signedIn = await harness.signIn({ path: "/two-factor/verify-totp", code: totpCode(old.totpURI) });
-        during = cookieHeader(signedIn.cookies);
-        return OWNER_EMAIL;
-      },
-    );
-    assert.equal(await resetOwner(harness.scriptAuth, OWNER_EMAIL, prompts), NEW_PASSWORD);
-    // The sign-in made during the prompts is printed before the delete.
+    const prompts = resetPrompts(async () => {
+      const signedIn = await harness.signIn({ path: "/two-factor/verify-totp", code: totpCode(old.totpURI) });
+      during = cookieHeader(signedIn.cookies);
+      return NEW_PASSWORD;
+    });
+    assert.equal(await resetOwner(harness.scriptAuth, harness.config, prompts), NEW_PASSWORD);
+    // With the right secret, the email is the only question.
+    assert.deepEqual(prompts.asked, [`Type ${OWNER_EMAIL} to delete the account and set it up again: `]);
+    // The sign-in made during the password prompts is printed before the delete.
     assert.equal(printedRecord(prompts.said[0]).sessions.length, 1);
-    assert.match(prompts.said[1] ?? "", /^The record changed/);
-    assert.equal(printedRecord(prompts.said[1]).sessions.length, 2);
-    assert.match(prompts.said[2] ?? "", /^Deleting the account/);
+    assert.match(prompts.said[2] ?? "", /^The record changed/);
+    assert.equal(printedRecord(prompts.said[2]).sessions.length, 2);
+    assert.match(prompts.said[3] ?? "", /^Deleting the account/);
     assert.notEqual(users()[0]?.id, oldId);
     assert.deepEqual([db.user, db.session, db.account, db.twoFactor].map((table) => table.length), [1, 0, 1, 0]);
-    const fresh = await beginTotpEnrollment(harness.scriptAuth, OWNER_EMAIL, NEW_PASSWORD);
-    await finishTotpEnrollment(harness.scriptAuth, fresh, () => totpCode(fresh.totpURI));
+    const fresh = await harness.enrollOwner(NEW_PASSWORD);
 
     for (const cookie of [cookieHeader(cookies), during]) {
       assert.equal((await harness.me(cookie)).status, 401);
@@ -674,6 +682,40 @@ describe("resetting the owner", () => {
     assert.equal(record.sessions.length, sessions.length);
     const times = record.sessions.map((session) => new Date(session?.createdAt as string | Date).getTime());
     assert.deepEqual(times, [...times].sort((a, b) => b - a));
+  });
+});
+
+describe("a reset whose secret can't read the TOTP secret", () => {
+  const db = emptyMemoryDb();
+  const rows = () => JSON.stringify([db.user, db.session, db.account, db.twoFactor]);
+  let harness: Awaited<ReturnType<typeof startAuthApi>>;
+  before(async () => {
+    harness = await startAuthApi(memoryAdapter(db));
+    await harness.setUpOwner();
+  });
+  after(() => harness.api.close());
+
+  test("goes on only once the owner types rotated, and checks nothing once no TOTP is left", async () => {
+    const withNewSecret = { ...harness.config, secret: randomBytes(32).toString("hex") };
+    const rotated = createAuth(withNewSecret, memoryAdapter(db), "script");
+    const unchanged = rows();
+    const stopped = resetPrompts(async () => NEW_PASSWORD, async () => OWNER_EMAIL);
+    await assert.rejects(resetOwner(rotated, harness.config, stopped), /Check BETTER_AUTH_SECRET; nothing changed\./);
+    assert.equal(rows(), unchanged);
+    assert.equal(stopped.asked.length, 1);
+    assert.match(stopped.asked[0] ?? "", /^This BETTER_AUTH_SECRET can't read the current TOTP secret\..* rotated: $/);
+
+    const confirmed = resetPrompts(
+      async () => NEW_PASSWORD,
+      async (question) => (question.endsWith("type rotated: ") ? "rotated" : OWNER_EMAIL),
+    );
+    assert.equal(await resetOwner(rotated, harness.config, confirmed), NEW_PASSWORD);
+    assert.equal(confirmed.asked.length, 2);
+    assert.equal(db.twoFactor.length, 0);
+
+    const noTotp = resetPrompts(async () => "a third long passphrase");
+    await resetOwner(harness.scriptAuth, harness.config, noTotp);
+    assert.deepEqual(noTotp.asked, [`Type ${OWNER_EMAIL} to delete the account and set it up again: `]);
   });
 });
 
@@ -771,6 +813,11 @@ describe("owner:create and the end of owner:reset", () => {
       untilCode.slice(2).join("\n"),
       /^\nAdd this to your authenticator app[^\n]*\n {2}Key: \w+\n {2}URI: otpauth:\S+\n$/,
     );
+    // The authenticator entry is named with the setup date.
+    const uri = new URL(untilCode.join("\n").match(/URI: (\S+)/)?.[1] ?? "");
+    const issuer = `localhost-${new Date().toISOString().slice(0, 10)}`;
+    assert.equal(uri.pathname, `/${issuer}:${encodeURIComponent(OWNER_EMAIL)}`);
+    assert.equal(uri.searchParams.get("issuer"), issuer);
     // The backup codes show only once the code is accepted.
     assert.match(afterCode.join("\n"), /^\nTwo-factor sign-in is on[^\n]*\nBackup codes[^\n]*(\n {2}\w{5}-\w{5}){10}$/);
     const backupCode = prompts.log.at(-1)?.trim() ?? "";
@@ -785,8 +832,16 @@ describe("owner:create and the end of owner:reset", () => {
     assert.deepEqual(again.log, []);
   });
 
+  test("owner:create never makes a second account", async () => {
+    await assert.rejects(
+      createOwner(harness.scriptAuth, "second@example.com", NEW_PASSWORD),
+      /An account already exists/,
+    );
+    assert.equal(db.user.length, 1);
+  });
+
   test("after a reset stops past the create, owner:create asks the password and finishes", async () => {
-    await resetOwner(harness.scriptAuth, OWNER_EMAIL, resetPrompts(async () => NEW_PASSWORD));
+    await resetOwner(harness.scriptAuth, harness.config, resetPrompts(async () => NEW_PASSWORD));
     const prompts = ownerAnswers(NEW_PASSWORD);
     const password = await createOwnerIfMissing(harness.scriptAuth, OWNER_EMAIL, prompts);
     assert.deepEqual(prompts.log, ["hidden: Password for owner@example.com: "]);
@@ -812,7 +867,7 @@ describe("owner:create and the end of owner:reset", () => {
     };
     const stopped = resetPrompts(async () => "a third long passphrase");
     try {
-      await assert.rejects(resetOwner(harness.scriptAuth, OWNER_EMAIL, stopped), /Connection lost/);
+      await assert.rejects(resetOwner(harness.scriptAuth, harness.config, stopped), /Connection lost/);
     } finally {
       Object.assign(internalAdapter, { linkAccount, deleteUser });
     }
@@ -823,8 +878,35 @@ describe("owner:create and the end of owner:reset", () => {
     const typed = await createOwnerIfMissing(harness.scriptAuth, OWNER_EMAIL, create);
     await assert.rejects(enrollTotp(harness.scriptAuth, OWNER_EMAIL, typed, create), /Invalid email or password/);
     const again = resetPrompts(async () => "a fourth long passphrase");
-    const password = await resetOwner(harness.scriptAuth, OWNER_EMAIL, again);
+    const password = await resetOwner(harness.scriptAuth, harness.config, again);
     await enrollTotp(harness.scriptAuth, OWNER_EMAIL, password, ownerAnswers(password));
+    assert.equal(owner()?.twoFactorEnabled, true);
+  });
+
+  test("a reset whose password write fails removes the new account, so owner:create starts over", async () => {
+    const { internalAdapter } = await harness.scriptAuth.$context;
+    const { linkAccount } = internalAdapter;
+    internalAdapter.linkAccount = async () => {
+      throw new Error("Connection lost.");
+    };
+    try {
+      await assert.rejects(
+        resetOwner(harness.scriptAuth, harness.config, resetPrompts(async () => "a fifth long passphrase")),
+        /Connection lost/,
+      );
+    } finally {
+      internalAdapter.linkAccount = linkAccount;
+    }
+    assert.deepEqual([db.user.length, db.account.length], [0, 0]);
+    await assert.rejects(
+      resetOwner(harness.scriptAuth, harness.config, resetPrompts(async () => NEW_PASSWORD)),
+      /No account for owner@example\.com\. Run npm run owner:create\./,
+    );
+
+    const create = ownerAnswers("a fifth long passphrase");
+    const password = await createOwnerIfMissing(harness.scriptAuth, OWNER_EMAIL, create);
+    assert.deepEqual(create.log, ["new: Password for owner@example.com", "Account created."]);
+    await enrollTotp(harness.scriptAuth, OWNER_EMAIL, password, create);
     assert.equal(owner()?.twoFactorEnabled, true);
   });
 });
@@ -858,21 +940,20 @@ function typist(...lines: string[]) {
 }
 
 describe("owner script prompts", () => {
-  test("a new password must match its repeat, keeps its spaces and never shows", async () => {
+  test("a new password must match its repeat and never shows", async () => {
     const mistyped = typist("first one here", "first one herE");
     await assert.rejects(askNewPassword("New password", mistyped), /do not match/);
-    const typed = typist("same words  ", "same words  ");
-    assert.equal(await askNewPassword("New password", typed), "same words  ");
-    for (const { shown } of [mistyped, typed]) {
-      assert.match(shown, /New password: .*Repeat the password: /s);
-      assert.doesNotMatch(shown, /first|same/);
-    }
+    assert.equal(stripVTControlCharacters(mistyped.shown), "New password: \nRepeat the password: \n");
   });
 
-  test("visible answers show as typed and are trimmed", async () => {
-    const terminal = typist("  owner@example.com ");
+  test("in owner:reset's order, the email shows trimmed as typed, the password hidden with its spaces", async () => {
+    const terminal = typist("  owner@example.com ", "same words  ", "same words  ");
     assert.equal(await ask("Email: ", false, terminal), "owner@example.com");
-    assert.match(terminal.shown, /Email: .*owner@example\.com/s);
+    assert.equal(await askNewPassword("New password", terminal), "same words  ");
+    assert.equal(
+      stripVTControlCharacters(terminal.shown),
+      "Email:   owner@example.com \r\nNew password: \nRepeat the password: \n",
+    );
   });
 });
 

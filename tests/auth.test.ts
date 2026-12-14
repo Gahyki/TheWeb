@@ -602,6 +602,10 @@ describe("resetting the owner", () => {
       /More than one account/,
     );
     assert.equal(rows(), withSecond);
+    // With two accounts, neither is named and owner:create would refuse.
+    await assert.rejects(signOutEverywhere(harness.scriptAuth, "new@example.com"), {
+      message: "No account for new@example.com.",
+    });
     users().pop();
   });
 
@@ -802,6 +806,7 @@ describe("owner:create and the end of owner:reset", () => {
   after(() => harness.api.close());
 
   test("owner:create makes the account and prints backup codes only after a code is accepted", async () => {
+    const started = Date.now();
     const prompts = ownerAnswers(OWNER_PASSWORD);
     const password = await createOwnerIfMissing(harness.scriptAuth, OWNER_EMAIL, prompts);
     await enrollTotp(harness.scriptAuth, OWNER_EMAIL, password, prompts);
@@ -813,11 +818,13 @@ describe("owner:create and the end of owner:reset", () => {
       untilCode.slice(2).join("\n"),
       /^\nAdd this to your authenticator app[^\n]*\n {2}Key: \w+\n {2}URI: otpauth:\S+\n$/,
     );
-    // The authenticator entry is named with the setup date.
+    // The authenticator entry is named with the setup minute (UTC).
     const uri = new URL(untilCode.join("\n").match(/URI: (\S+)/)?.[1] ?? "");
-    const issuer = `localhost-${new Date().toISOString().slice(0, 10)}`;
+    const issuer = uri.searchParams.get("issuer") ?? "";
+    const [, day, hour, minute] = issuer.match(/^localhost-(\d{4}-\d{2}-\d{2})T(\d{2})(\d{2})Z$/) ?? [];
+    const setUp = Date.parse(`${day}T${hour}:${minute}Z`);
+    assert.ok(setUp > started - 60_000 && setUp <= Date.now(), issuer);
     assert.equal(uri.pathname, `/${issuer}:${encodeURIComponent(OWNER_EMAIL)}`);
-    assert.equal(uri.searchParams.get("issuer"), issuer);
     // The backup codes show only once the code is accepted.
     assert.match(afterCode.join("\n"), /^\nTwo-factor sign-in is on[^\n]*\nBackup codes[^\n]*(\n {2}\w{5}-\w{5}){10}$/);
     const backupCode = prompts.log.at(-1)?.trim() ?? "";

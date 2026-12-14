@@ -84,8 +84,8 @@ export async function beginTotpEnrollment(auth: Auth, email: string, password: s
   }
   const signIn = await auth.api.signInEmail({ body: { email, password }, returnHeaders: true });
   const headers = cookieHeader(signIn.headers);
-  // The setup date tells this authenticator entry from older ones.
-  const issuer = `${context.appName}-${new Date().toISOString().slice(0, 10)}`;
+  // The setup time (UTC, without ":") tells this authenticator entry from older ones.
+  const issuer = `${context.appName}-${new Date().toISOString().slice(0, 16).replace(":", "")}Z`;
   const enabled = await auth.api.enableTwoFactor({ headers, body: { password, method: "totp", issuer } });
   if (enabled.method !== "totp") {
     throw new Error("Expected a TOTP setup.");

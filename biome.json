@@ -5,6 +5,7 @@
       "src/**",
       "api/**",
       "server/**",
+      "scripts/**",
       "tests/**",
       "ui-tests/**",
       "playwright.config.ts",

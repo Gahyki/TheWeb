@@ -2,8 +2,9 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { after, before, describe, test } from "node:test";
 import { createPool } from "../server/betterAuth.js";
+import { resetOwner } from "../scripts/ownerSetup.js";
 import { takeSignInBudget } from "../server/signInBudget.js";
-import { cookieHeader, startAuthApi, totpCode } from "./authHarness.js";
+import { cookieHeader, NEW_PASSWORD, printedRecord, resetPrompts, startAuthApi, totpCode } from "./authHarness.js";
 
 // Opt-in locally, required in CI: TEST_DATABASE_URL must point at an EMPTY database on this machine.
 const databaseUrl = process.env.TEST_DATABASE_URL;
@@ -66,5 +67,27 @@ describe("owner sign-in on Postgres", { skip: !databaseUrl && !process.env.GITHU
       Array.from({ length: 30 }, () => takeSignInBudget(harness.scriptAuth, { perMinute: 20, perHour: 40 }, now)),
     );
     assert.equal(answers.filter((answer) => answer === undefined).length, 20);
+  });
+
+  test("a reset deletes the owner's rows and sets the account up again", async () => {
+    const oldUser = await pool?.query('select id from "user"');
+    const prompts = resetPrompts(async () => NEW_PASSWORD);
+    assert.equal(await resetOwner(harness.scriptAuth, harness.config, prompts), NEW_PASSWORD);
+    assert.equal(printedRecord(prompts.said[0]).sessions.length, 2);
+    // Nothing changed during the prompts, so the record isn't printed again.
+    assert.match(prompts.said.slice(1).join("\n"), /^\nDatabase: [^\n]*\nDeleting the account/);
+    const left = await pool?.query(
+      'select (select count(*) from "session")::int as sessions, (select count(*) from "twoFactor")::int as "twoFactors",' +
+        ' (select count(*) from "account")::int as accounts, (select id from "user") as id',
+    );
+    const { id, ...counts } = left?.rows[0] ?? {};
+    assert.deepEqual(counts, { sessions: 0, twoFactors: 0, accounts: 1 });
+    assert.notEqual(id, oldUser?.rows[0].id);
+    const fresh = await harness.enrollOwner(NEW_PASSWORD);
+    const { cookies } = await harness.signIn(
+      { path: "/two-factor/verify-totp", code: totpCode(fresh.totpURI) },
+      { password: NEW_PASSWORD },
+    );
+    assert.equal((await harness.me(cookieHeader(cookies))).status, 200);
   });
 });

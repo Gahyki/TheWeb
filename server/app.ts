@@ -16,11 +16,13 @@ import {
 } from "./betterAuth.js";
 import {
   getSmtpConfig,
+  sendOwnerAlert,
   sendContactMessage,
   type ContactMessage,
 } from "./contact.js";
 import { parseContact } from "./contactInput.js";
 import { createGithubService } from "./getGithubApi.js";
+import { createSignInLog, type SendAlert } from "./authLog.js";
 import { createRequireOwner } from "./ownerGate.js";
 import { getProfileAge, parseProfileBirthMonth } from "./profileAge.js";
 import { SIGN_IN_BUDGET, type SignInBudget, takeSignInBudget } from "./signInBudget.js";
@@ -31,6 +33,8 @@ const AUTH_PATH = "/api/auth";
 type AppOptions = {
   env?: NodeJS.ProcessEnv;
   sendEmail?: (message: ContactMessage) => Promise<void>;
+  /** Mails the owner about sign-ins; defaults to the contact SMTP when it is set up. */
+  sendAlert?: SendAlert;
   contactRateLimit?: number;
   signInBudget?: SignInBudget;
   githubFetch?: typeof fetch;
@@ -59,6 +63,10 @@ function parseInteger(
 export function createApp(options: AppOptions = {}) {
   const env = options.env ?? process.env;
   const smtpConfig = getSmtpConfig(env);
+  const sendAlert =
+    options.sendAlert ??
+    (smtpConfig ? (subject: string, text: string) => sendOwnerAlert(smtpConfig, subject, text) : undefined);
+  const signInLog = createSignInLog(sendAlert);
   const profileBirthMonth = parseProfileBirthMonth(
     env.PROFILE_BIRTH_YEAR,
     env.PROFILE_BIRTH_MONTH,
@@ -151,16 +159,18 @@ export function createApp(options: AppOptions = {}) {
         return;
       }
     }
+    const loggedAuth = signInLog(auth, request, response, path);
     if (path === "/sign-in/email") {
       const retryAfter = await takeSignInBudget(auth, options.signInBudget ?? SIGN_IN_BUDGET);
       if (retryAfter !== undefined) {
-        // Better Auth's own 429, so clients read it the same way.
+        // Better Auth's own 429, so clients read it the same way; only the log tells them apart.
+        loggedAuth.logCode = "SIGN_IN_BUDGET";
         response.setHeader("X-Retry-After", String(retryAfter));
         response.status(429).json({ message: "Too many requests. Please try again later." });
         return;
       }
     }
-    await toNodeHandler(auth)(request, response);
+    await toNodeHandler(loggedAuth)(request, response);
   });
 
   app.get("/api/me", createRequireOwner(getAuth, authConfig?.ownerEmail), (_request, response) => {

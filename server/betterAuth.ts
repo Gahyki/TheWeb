@@ -1,4 +1,4 @@
-import { betterAuth, type BetterAuthOptions } from "better-auth";
+import { betterAuth, type BetterAuthOptions, type BetterAuthPlugin } from "better-auth";
 import { APIError, createAuthMiddleware } from "better-auth/api";
 import { createCookieGetter } from "better-auth/cookies";
 import { twoFactor } from "better-auth/plugins/two-factor";
@@ -26,6 +26,26 @@ export function hasAuthCookie(options: BetterAuthOptions, cookieHeader: string |
   const name = createCookieGetter(options)(cookie).name;
   return cookieHeader?.split(";").some((part) => part.includes("=") && part.split("=", 1)[0].trim() === name) ?? false;
 }
+
+/** The sign-in log's table. It has no link to the user, so a reset keeps it. */
+const authEventsPlugin = {
+  id: "auth-events",
+  schema: {
+    authEvent: {
+      fields: {
+        createdAt: { type: "date", required: true, index: true },
+        ipAddress: { type: "string", required: false },
+        userAgent: { type: "string", required: false },
+        path: { type: "string", required: true },
+        status: { type: "number", required: true },
+        code: { type: "string", required: false },
+        // A counted row's key: client, path, status, code and hour (50 new an hour, then shared).
+        bucket: { type: "string", required: false, unique: true },
+        count: { type: "number", required: true, defaultValue: 1 },
+      },
+    },
+  },
+} satisfies BetterAuthPlugin;
 
 export type AuthMode = "http" | "script";
 
@@ -105,6 +125,7 @@ export function createAuthOptions(
       }),
     },
     plugins: [
+      authEventsPlugin,
       twoFactor({
         issuer: config.issuer,
         backupCodeOptions: { storeBackupCodes: "encrypted" },
@@ -125,3 +146,4 @@ export function createAuth(config: AuthConfig, database: BetterAuthOptions["data
 }
 
 export type Auth = ReturnType<typeof createAuth>;
+export type AuthAdapter = Awaited<Auth["$context"]>["adapter"];

@@ -1,9 +1,11 @@
 import { createHmac, randomBytes } from "node:crypto";
+import { readdir, readFile } from "node:fs/promises";
 import type { BetterAuthOptions } from "better-auth";
 import { parseAuthConfig } from "../server/authConfig.js";
 import { createApp } from "../server/app.js";
+import type { SendAlert } from "../server/authLog.js";
 import { createAuth, createPool } from "../server/betterAuth.js";
-import type { SignInBudget } from "../server/signInBudget.js";
+import { HOUR, type SignInBudget } from "../server/signInBudget.js";
 import { beginTotpEnrollment, createOwner, finishTotpEnrollment } from "../scripts/ownerSetup.js";
 import { startApiServer } from "./apiServer.js";
 
@@ -21,6 +23,16 @@ export function authEnv(): NodeJS.ProcessEnv {
     AUTH_OWNER_EMAIL: OWNER_EMAIL,
   };
 }
+
+/** The SQL of db/migrations/*.sql in name order, as scripts/db-migrate.ts applies them. */
+export async function migrations() {
+  const directory = new URL("../db/migrations/", import.meta.url);
+  const names = (await readdir(directory)).filter((name) => name.endsWith(".sql")).sort();
+  return Promise.all(names.map((name) => readFile(new URL(name, directory), "utf8")));
+}
+
+/** The middle of the current clock hour, for a frozen clock that keys rows by the hour. */
+export const midHour = () => (Math.floor(Date.now() / HOUR) + 0.5) * HOUR;
 
 /** RFC 6238 code for an otpauth:// URI, as an authenticator app would compute it. */
 export function totpCode(uri: string, at = Date.now()) {
@@ -58,17 +70,18 @@ export async function startAuthApi(
   env = authEnv(),
   // Tests sign in far more often than the owner would.
   signInBudget: SignInBudget = { perMinute: 1_000_000, perHour: 1_000_000 },
+  sendAlert?: SendAlert,
 ) {
   const settings = parseAuthConfig(env, [ORIGIN]);
   if (!("config" in settings)) {
     throw new Error("Test auth settings are invalid.");
   }
   const scriptAuth = createAuth(settings.config, database, "script");
-  const api = await startApiServer(createApp({ env, authDatabase: database, signInBudget }));
+  const api = await startApiServer(createApp({ env, authDatabase: database, signInBudget, sendAlert }));
   let ipCounter = 0;
 
   /** POST to /api/auth from the site's origin, like the browser; a fresh client IP unless one is given. */
-  const post = (path: string, body: unknown, init: { cookie?: string; ip?: string; origin?: string } = {}) => {
+  const post = (path: string, body: unknown, init: { cookie?: string; ip?: string; origin?: string; userAgent?: string } = {}) => {
     ipCounter += 1;
     return fetch(`${api.baseUrl}/api/auth${path}`, {
       method: "POST",
@@ -77,6 +90,7 @@ export async function startAuthApi(
         "x-forwarded-for": init.ip ?? `198.51.100.${ipCounter % 250}`,
         origin: init.origin ?? ORIGIN,
         ...(init.cookie ? { cookie: init.cookie } : {}),
+        ...(init.userAgent ? { "user-agent": init.userAgent } : {}),
       },
       body: JSON.stringify(body),
     });
@@ -136,6 +150,7 @@ export const emptyMemoryDb = () => ({
   verification: [],
   twoFactor: [],
   rateLimit: [],
+  authEvent: [],
 });
 
 /** A pg pool on a closed port that counts connection attempts; each attempt fails at once. */

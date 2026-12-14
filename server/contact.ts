@@ -13,6 +13,8 @@ type SmtpConfig = {
   password: string;
   from: string;
   to: string;
+  /** Where sign-in alerts go: ALERT_TO, or else the contact address. */
+  alertTo: string;
   secure: boolean;
 };
 
@@ -35,6 +37,7 @@ export function getSmtpConfig(env: NodeJS.ProcessEnv): SmtpConfig | null {
     password: SMTP_PASSWORD,
     from: CONTACT_FROM,
     to: CONTACT_TO,
+    alertTo: env.ALERT_TO?.trim() || CONTACT_TO,
     secure: env.SMTP_SECURE === "true" || port === 465,
   };
 }
@@ -49,10 +52,7 @@ export function toSmtpBody(text: string): string {
   return text.replace(/\r\n|\r|\n/g, "\r\n").replace(/(^|\r\n)\./g, "$1..");
 }
 
-export async function sendContactMessage(
-  config: SmtpConfig,
-  contact: ContactMessage,
-): Promise<void> {
+async function send(config: SmtpConfig, mail: { to: string; subject: string; text: string; "reply-to"?: string }) {
   const client = new SMTPClient({
     host: config.host,
     port: config.port,
@@ -64,14 +64,21 @@ export async function sendContactMessage(
   });
 
   try {
-    await client.sendAsync({
-      from: config.from,
-      to: config.to,
-      "reply-to": contact.email,
-      subject: "New message from your personal website",
-      text: toSmtpBody(`From: ${contact.name}\nEmail: ${contact.email}\n\n${contact.message}`),
-    });
+    await client.sendAsync({ from: config.from, ...mail, text: toSmtpBody(mail.text) });
   } finally {
     client.close();
   }
+}
+
+export async function sendContactMessage(config: SmtpConfig, contact: ContactMessage): Promise<void> {
+  await send(config, {
+    to: config.to,
+    "reply-to": contact.email,
+    subject: "New message from your personal website",
+    text: `From: ${contact.name}\nEmail: ${contact.email}\n\n${contact.message}`,
+  });
+}
+
+export async function sendOwnerAlert(config: SmtpConfig, subject: string, text: string): Promise<void> {
+  await send(config, { to: config.alertTo, subject, text });
 }

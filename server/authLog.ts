@@ -153,14 +153,7 @@ export function createSignInLog(sendAlert: SendAlert | undefined) {
     }
   }
 
-  /**
-   * Logs the answer to a password or code request, and returns what to hand
-   * toNodeHandler. Better Auth's answer is logged before better-call writes it,
-   * so a client that hangs up still leaves its row; an answer Express writes
-   * itself (the budget's 429, an error's 500) is logged as it ends. Either way
-   * the answer waits for the row: a serverless instance may stop as soon as it
-   * has answered.
-   */
+  /** Logs Better Auth's answer before it is written, and Express's own answers as they end; the answer waits for the row. */
   return (auth: Auth, request: Request, response: Response, path: string): LoggedAuth => {
     const logged: LoggedAuth = { handler: auth.handler };
     if (!LOGGED_PATHS.has(path)) {

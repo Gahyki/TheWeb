@@ -1308,7 +1308,8 @@ describe("the sign-in log", () => {
     }
   });
 
-  test("holds the answer until its row, own or counted, is written, whether Better Auth or Express answers", async () => {
+  test("holds the answer until its row, own or counted, is written, whether Better Auth or Express answers", async (t) => {
+    t.mock.timers.enable({ apis: ["Date"], now: midHour() });
     const slowDb = emptyMemoryDb();
     const slow = await startAuthApi(
       aroundWrites(slowDb, (method, write) => (method === "create" ? delay(100).then(write) : write())),

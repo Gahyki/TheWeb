@@ -3,9 +3,8 @@ import { normalizeIP } from "@better-auth/core/utils/ip";
 import { TWO_FACTOR_ERROR_CODES } from "better-auth/plugins/two-factor";
 import type { Request, Response } from "express";
 import { type Auth, type AuthAdapter, SECOND_FACTOR_PATHS } from "./betterAuth.js";
-import { takeSlot } from "./signInBudget.js";
+import { HOUR, takeSlot } from "./signInBudget.js";
 
-const HOUR = 60 * 60_000;
 const RETENTION = 90 * 24 * HOUR;
 const ALERT_WAIT = 3_000;
 /** Past this many new counted rows in an hour, clients share one row per answer. */
@@ -23,6 +22,9 @@ const WRONG_CODE: ReadonlySet<string> = new Set([...USES_A_TRY, TWO_FACTOR_ERROR
 export type SendAlert = (subject: string, text: string) => Promise<void>;
 
 type AuthEvent = { ipAddress: string | null; userAgent: string | null; path: string; status: number; code: string | null };
+
+/** What to hand toNodeHandler. `logCode` is the log's code for an answer Express writes itself; those bodies carry none. */
+type LoggedAuth = { handler: Auth["handler"]; logCode?: string };
 
 /** Own row for each sign-in answer but a 429, and each correct code or code that used up a try; the rest are counted. */
 function ownRow(event: AuthEvent) {
@@ -46,8 +48,7 @@ async function createCounted(adapter: AuthAdapter, bucket: string, row: AuthEven
   }
 }
 
-async function countRefused(adapter: AuthAdapter, event: AuthEvent, now: number) {
-  const hour = Math.floor(now / HOUR);
+async function countRefused(adapter: AuthAdapter, event: AuthEvent, now: number, hour: number) {
   const answer = [event.path, event.status, event.code ?? "", hour].join("|");
   // Better Auth limits an IPv6 client by its /64, so count it the same way.
   const own = `${normalizeIP(event.ipAddress ?? "", { ipv6Subnet: 64 })}|${answer}`;
@@ -65,112 +66,125 @@ async function countRefused(adapter: AuthAdapter, event: AuthEvent, now: number)
   }
 }
 
-const writeFailed = (error: unknown) => {
-  console.error("Sign-in log write failed.", error instanceof Error ? error.message : error);
+const logFailure = (line: string) => (error: unknown) => {
+  console.error(line, error instanceof Error ? error.message : error);
 };
+const writeFailed = logFailure("Sign-in log write failed.");
+const claimFailed = logFailure("Sign-in alert claim failed.");
 
+/** The fixed sentences come first; the values a client sends go last, on their own lines. */
 function alertFor(event: AuthEvent, now: number, firstWrongCode: boolean) {
   const when = new Date(now).toISOString();
-  const from = `${event.ipAddress ?? "unknown IP"} (${event.userAgent ?? "unknown browser"})`;
+  const recovery = "If that wasn't you, follow Recovery in docs/owner-sign-in.md.";
+  const client =
+    `\n\nIP: ${event.ipAddress ?? "unknown"}\n` +
+    `User agent (sent by the client): ${event.userAgent === null ? "none" : JSON.stringify(event.userAgent)}`;
   if (SECOND_FACTOR_PATHS.has(event.path) && event.status === 200) {
     const kind = event.path.endsWith("backup-code") ? "backup code" : "TOTP code";
-    return { subject: "Owner sign-in", text: `A correct ${kind} was accepted at ${when} from ${from}.` };
+    return { subject: "Owner sign-in", text: `A correct ${kind} was accepted at ${when}. ${recovery}${client}` };
   }
   if (firstWrongCode) {
     return {
       subject: "Wrong sign-in code",
       text:
-        `A wrong or locked-out code was sent at ${when} from ${from}. It only gets that far after a correct password or with a live session.` +
-        " Later ones this hour send no email; the sign-in log has them. If that wasn't you, follow Recovery in docs/owner-sign-in.md.",
+        `A wrong or locked-out code was sent at ${when}. It only gets that far after a correct password or with a live session.` +
+        ` Later ones this hour send no email; the sign-in log has them. ${recovery}${client}`,
     };
   }
 }
 
-async function record(auth: Auth, event: AuthEvent, sendAlert: SendAlert | undefined) {
-  const { adapter } = await auth.$context;
-  const now = Date.now();
-  await (
-    ownRow(event)
-      ? adapter.create({ model: "authEvent", data: { ...event, createdAt: new Date(now), count: 1 } })
-      : countRefused(adapter, event, now)
-  ).catch(writeFailed);
-  // One slot an hour, so wrong codes sent at once mail once; if taking it fails, an extra email beats none.
-  const hourEnd = (Math.floor(now / HOUR) + 1) * HOUR;
-  const slot = `sign-in-log|wrong-code|${hourEnd}`;
-  const firstWrongCode =
-    WRONG_CODE.has(event.code ?? "") &&
-    (await takeSlot(adapter, slot, 1, hourEnd).catch((error: unknown) => {
-      writeFailed(error);
-      return true;
-    }));
-  const mail = alertFor(event, now, firstWrongCode);
-  if (mail && sendAlert) {
-    const sent = sendAlert(mail.subject, mail.text).catch(async (error: unknown) => {
-      console.error("Sign-in alert failed.", error instanceof Error ? error.message : error);
-      if (firstWrongCode) {
-        // Give the slot back, so the hour's next wrong code tries again.
-        await adapter.deleteMany({ model: "rateLimit", where: [{ field: "key", value: slot }] }).catch(writeFailed);
-      }
-    });
-    // A slow mail server holds the answer this long at most.
-    if ((await Promise.race([sent, delay(ALERT_WAIT, "late", { ref: false })])) === "late") {
-      console.error("Sign-in alert still sending after 3 s.");
-    }
+function codeOf(body: string) {
+  try {
+    const code = JSON.parse(body)?.code;
+    return typeof code === "string" ? code : null;
+  } catch {
+    return null;
   }
-  await adapter
-    .deleteMany({ model: "authEvent", where: [{ field: "createdAt", operator: "lt", value: new Date(now - RETENTION) }] })
-    .catch((error: unknown) => {
-      console.error("Sign-in log prune failed.", error instanceof Error ? error.message : error);
-    });
 }
 
-/**
- * Records the answer to a password or code request in the sign-in log. The
- * response is held until the row is written: a serverless instance may stop
- * as soon as it has answered.
- */
-export function logAuthResponse(auth: Auth, request: Request, response: Response, path: string, sendAlert?: SendAlert) {
-  if (!LOGGED_PATHS.has(path)) {
-    return;
-  }
-  const chunks: Buffer[] = [];
-  const writes: unknown[][] = [];
-  const keep = (chunk: unknown) => {
-    if (typeof chunk === "string" || chunk instanceof Uint8Array) {
-      chunks.push(Buffer.from(chunk));
-    }
-  };
-  const write = response.write.bind(response) as (...args: unknown[]) => boolean;
-  const end = response.end.bind(response) as (...args: unknown[]) => Response;
-  // better-call writes the body chunk by chunk, then ends: hold both until the row is stored.
-  response.write = ((...args: unknown[]) => {
-    keep(args[0]);
-    writes.push(args);
-    return true;
-  }) as Response["write"];
-  response.end = ((...args: unknown[]) => {
-    keep(args[0]);
-    let code: unknown = null;
-    try {
-      code = JSON.parse(Buffer.concat(chunks).toString("utf8"))?.code;
-    } catch {
-      // Not JSON: keep the status alone.
-    }
-    const event: AuthEvent = {
-      ipAddress: request.ip?.slice(0, 64) ?? null,
-      userAgent: request.get("user-agent")?.slice(0, 256) ?? null,
-      path,
-      status: response.statusCode,
-      code: typeof code === "string" ? code : null,
-    };
-    record(auth, event, sendAlert)
-      .catch(writeFailed)
-      .finally(() => {
-        for (const held of writes) {
-          write(...held);
+/** One per app: it keeps the hour it last pruned in. */
+export function createSignInLog(sendAlert: SendAlert | undefined) {
+  let prunedHour: number | undefined;
+
+  async function record(auth: Auth, event: AuthEvent) {
+    const { adapter } = await auth.$context;
+    const now = Date.now();
+    const hour = Math.floor(now / HOUR);
+    const written = await (
+      ownRow(event)
+        ? adapter.create({ model: "authEvent", data: { ...event, createdAt: new Date(now), count: 1 } })
+        : countRefused(adapter, event, now, hour)
+    ).then(
+      () => true,
+      (error: unknown) => {
+        writeFailed(error);
+        return false;
+      },
+    );
+    // One slot an hour, so wrong codes sent at once mail once; if taking it fails, an extra email beats none.
+    const hourEnd = (hour + 1) * HOUR;
+    const slot = `sign-in-log|wrong-code|${hourEnd}`;
+    const firstWrongCode =
+      WRONG_CODE.has(event.code ?? "") &&
+      (await takeSlot(adapter, slot, 1, hourEnd).catch((error: unknown) => {
+        claimFailed(error);
+        return true;
+      }));
+    const mail = alertFor(event, now, firstWrongCode);
+    if (mail && sendAlert) {
+      const sent = sendAlert(mail.subject, mail.text).catch(async (error: unknown) => {
+        console.error("Sign-in alert failed.", error instanceof Error ? error.message : error);
+        if (firstWrongCode) {
+          // Give the slot back, so the hour's next wrong code tries again.
+          await adapter.deleteMany({ model: "rateLimit", where: [{ field: "key", value: slot }] }).catch(claimFailed);
         }
-        end(...args);
       });
-    return response;
-  }) as Response["end"];
+      // A slow mail server holds the answer this long at most.
+      if ((await Promise.race([sent, delay(ALERT_WAIT, "late", { ref: false })])) === "late") {
+        console.error("Sign-in alert still sending after 3 s.");
+      }
+    }
+    // Once an hour, and not after a failed write, so an outage adds no third wait.
+    if (written && prunedHour !== hour) {
+      prunedHour = hour;
+      await adapter
+        .deleteMany({ model: "authEvent", where: [{ field: "createdAt", operator: "lt", value: new Date(now - RETENTION) }] })
+        .catch(logFailure("Sign-in log prune failed."));
+    }
+  }
+
+  /**
+   * Logs the answer to a password or code request, and returns what to hand
+   * toNodeHandler. Better Auth's answer is logged before better-call writes it,
+   * so a client that hangs up still leaves its row; an answer Express writes
+   * itself (the budget's 429, an error's 500) is logged as it ends. Either way
+   * the answer waits for the row: a serverless instance may stop as soon as it
+   * has answered.
+   */
+  return (auth: Auth, request: Request, response: Response, path: string): LoggedAuth => {
+    const logged: LoggedAuth = { handler: auth.handler };
+    if (!LOGGED_PATHS.has(path)) {
+      return logged;
+    }
+    const log = (status: number, code: string | null) =>
+      record(auth, {
+        ipAddress: request.ip?.slice(0, 64) ?? null,
+        userAgent: request.get("user-agent")?.slice(0, 256) ?? null,
+        path,
+        status,
+        code,
+      }).catch(writeFailed);
+    const end = response.end.bind(response) as (...args: unknown[]) => Response;
+    response.end = ((...args: unknown[]) => {
+      log(response.statusCode, logged.logCode ?? null).finally(() => end(...args));
+      return response;
+    }) as Response["end"];
+    logged.handler = async (webRequest) => {
+      const answer = await auth.handler(webRequest);
+      response.end = end as Response["end"];
+      await log(answer.status, codeOf(await answer.clone().text()));
+      return answer;
+    };
+    return logged;
+  };
 }

@@ -180,25 +180,31 @@ test("SMTP body helper normalizes line endings to CRLF and dot-stuffs", () => {
   assert.ok(!/(^|\r\n)\.\r\n/.test(toSmtpBody("x\r.\ry")));
 });
 
-test("both senders mail the contact address from the site, with the body made safe for SMTP", async (t) => {
+test("both senders mail from the site, with the body made safe for SMTP, and alerts go to ALERT_TO if set", async (t) => {
   const sent = t.mock.method(SMTPClient.prototype, "sendAsync", async (mail: unknown) => mail);
-  const config = getSmtpConfig(testSmtpEnv);
-  assert.ok(config);
-  await sendContactMessage(config, { ...message, message: "Hello\n.\nMAIL FROM:<x@y>" });
-  await sendOwnerAlert(config, "Owner sign-in", "One\n.\nTwo");
-  assert.deepEqual(
-    sent.mock.calls.map((call) => call.arguments[0]),
-    [
-      {
-        from: "website@example.com",
-        to: "owner@example.com",
-        "reply-to": "sender@example.com",
-        subject: "New message from your personal website",
-        text: "From: Test Sender\r\nEmail: sender@example.com\r\n\r\nHello\r\n..\r\nMAIL FROM:<x@y>",
-      },
-      { from: "website@example.com", to: "owner@example.com", subject: "Owner sign-in", text: "One\r\n..\r\nTwo" },
-    ],
-  );
+  for (const [env, alertTo] of [
+    [testSmtpEnv, "owner@example.com"],
+    [{ ...testSmtpEnv, ALERT_TO: " private@example.com " }, "private@example.com"],
+  ] as const) {
+    sent.mock.resetCalls();
+    const config = getSmtpConfig(env);
+    assert.ok(config);
+    await sendContactMessage(config, { ...message, message: "Hello\n.\nMAIL FROM:<x@y>" });
+    await sendOwnerAlert(config, "Owner sign-in", "One\n.\nTwo");
+    assert.deepEqual(
+      sent.mock.calls.map((call) => call.arguments[0]),
+      [
+        {
+          from: "website@example.com",
+          to: "owner@example.com",
+          "reply-to": "sender@example.com",
+          subject: "New message from your personal website",
+          text: "From: Test Sender\r\nEmail: sender@example.com\r\n\r\nHello\r\n..\r\nMAIL FROM:<x@y>",
+        },
+        { from: "website@example.com", to: alertTo, subject: "Owner sign-in", text: "One\r\n..\r\nTwo" },
+      ],
+    );
+  }
 });
 
 test("email pattern accepts real addresses and stays fast on crafted input", () => {

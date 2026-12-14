@@ -7,6 +7,7 @@ import {
   authEnv,
   cookieHeader,
   cookiesOf,
+  midHour,
   migrations,
   NEW_PASSWORD,
   OWNER_EMAIL,
@@ -63,7 +64,7 @@ describe("owner sign-in on Postgres", { skip: !databaseUrl && !process.env.GITHU
     assert.ok((limits?.rows[0].rows ?? 0) > 0);
   });
 
-  test("the sign-in log writes rows and counts refused requests in one row", async () => {
+  test("the sign-in log writes rows and counts refused requests in one row", async (t) => {
     const steps = await pool?.query('select path, status from "authEvent" where bucket is null order by "createdAt"');
     assert.deepEqual(
       steps?.rows.map((row) => [row.path, row.status]),
@@ -75,6 +76,7 @@ describe("owner sign-in on Postgres", { skip: !databaseUrl && !process.env.GITHU
       ],
     );
     // Sent at once, so instances race to create the one row.
+    t.mock.timers.enable({ apis: ["Date"], now: midHour() });
     const answers = await Promise.all(
       Array.from({ length: 20 }, () =>
         harness.post("/sign-in/email", { email: OWNER_EMAIL, password: "not it" }, { ip: "198.51.100.88" }),
@@ -86,7 +88,8 @@ describe("owner sign-in on Postgres", { skip: !databaseUrl && !process.env.GITHU
     assert.deepEqual(refused?.rows.map((row) => row.count), [limited]);
   });
 
-  test("wrong codes in one hour mail the owner once", async () => {
+  test("wrong codes in one hour mail the owner once", async (t) => {
+    t.mock.timers.enable({ apis: ["Date"], now: midHour() });
     alerts.length = 0;
     const steps = [];
     for (let index = 0; index < 3; index += 1) {
@@ -128,7 +131,10 @@ describe("owner sign-in on Postgres", { skip: !databaseUrl && !process.env.GITHU
     assert.equal(answers.filter((answer) => answer === undefined).length, 20);
   });
 
-  test("a reset deletes the owner's rows and sets the account up again", async () => {
+  test("a reset deletes the owner's rows, keeps the sign-in log, and sets the account up again", async () => {
+    const logRows = async () => (await pool?.query('select count(*)::int as rows from "authEvent"'))?.rows[0].rows;
+    const logged = await logRows();
+    assert.ok(logged > 0);
     const oldUser = await pool?.query('select id from "user"');
     const prompts = resetPrompts(async () => NEW_PASSWORD);
     assert.equal(await resetOwner(harness.scriptAuth, harness.config, prompts), NEW_PASSWORD);
@@ -142,6 +148,7 @@ describe("owner sign-in on Postgres", { skip: !databaseUrl && !process.env.GITHU
     const { id, ...counts } = left?.rows[0] ?? {};
     assert.deepEqual(counts, { sessions: 0, twoFactors: 0, accounts: 1 });
     assert.notEqual(id, oldUser?.rows[0].id);
+    assert.equal(await logRows(), logged);
     const fresh = await harness.enrollOwner(NEW_PASSWORD);
     const { cookies } = await harness.signIn(
       { path: "/two-factor/verify-totp", code: totpCode(fresh.totpURI) },

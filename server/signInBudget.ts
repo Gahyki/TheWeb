@@ -5,7 +5,7 @@ export type SignInBudget = { perMinute: number; perHour: number };
 export const SIGN_IN_BUDGET: SignInBudget = { perMinute: 20, perHour: 40 };
 
 const MINUTE = 60_000;
-const HOUR = 60 * MINUTE;
+export const HOUR = 60 * MINUTE;
 
 /**
  * Takes one slot from a fixed window counted in Better Auth's rateLimit table.

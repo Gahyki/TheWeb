@@ -28,7 +28,7 @@ export function hasAuthCookie(options: BetterAuthOptions, cookieHeader: string |
 }
 
 /** The sign-in log's table. It has no link to the user, so a reset keeps it. */
-export const authEventsPlugin = {
+const authEventsPlugin = {
   id: "auth-events",
   schema: {
     authEvent: {

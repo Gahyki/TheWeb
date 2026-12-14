@@ -5,7 +5,7 @@ import { parseAuthConfig } from "../server/authConfig.js";
 import { createApp } from "../server/app.js";
 import type { SendAlert } from "../server/authLog.js";
 import { createAuth, createPool } from "../server/betterAuth.js";
-import type { SignInBudget } from "../server/signInBudget.js";
+import { HOUR, type SignInBudget } from "../server/signInBudget.js";
 import { beginTotpEnrollment, createOwner, finishTotpEnrollment } from "../scripts/ownerSetup.js";
 import { startApiServer } from "./apiServer.js";
 
@@ -30,6 +30,9 @@ export async function migrations() {
   const names = (await readdir(directory)).filter((name) => name.endsWith(".sql")).sort();
   return Promise.all(names.map((name) => readFile(new URL(name, directory), "utf8")));
 }
+
+/** The middle of the current clock hour, for a frozen clock that keys rows by the hour. */
+export const midHour = () => (Math.floor(Date.now() / HOUR) + 0.5) * HOUR;
 
 /** RFC 6238 code for an otpauth:// URI, as an authenticator app would compute it. */
 export function totpCode(uri: string, at = Date.now()) {
@@ -78,7 +81,7 @@ export async function startAuthApi(
   let ipCounter = 0;
 
   /** POST to /api/auth from the site's origin, like the browser; a fresh client IP unless one is given. */
-  const post = (path: string, body: unknown, init: { cookie?: string; ip?: string; origin?: string } = {}) => {
+  const post = (path: string, body: unknown, init: { cookie?: string; ip?: string; origin?: string; userAgent?: string } = {}) => {
     ipCounter += 1;
     return fetch(`${api.baseUrl}/api/auth${path}`, {
       method: "POST",
@@ -87,6 +90,7 @@ export async function startAuthApi(
         "x-forwarded-for": init.ip ?? `198.51.100.${ipCounter % 250}`,
         origin: init.origin ?? ORIGIN,
         ...(init.cookie ? { cookie: init.cookie } : {}),
+        ...(init.userAgent ? { "user-agent": init.userAgent } : {}),
       },
       body: JSON.stringify(body),
     });

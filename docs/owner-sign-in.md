@@ -100,3 +100,5 @@ To test against a real Postgres, point `TEST_DATABASE_URL` at an empty local dat
 ## Library updates
 
 Dependabot opens Better Auth (`better-auth`, `@better-auth/*`), `pg` and `lean-qr` (it draws the QR codes of TOTP secrets) minor and patch updates as one `auth` PR, and nothing merges it on its own. CI runs the Postgres suite on it, which checks that sign-in and the code-step lock still work. But most numbers in **Limits to know** are library defaults that no test pins, and no test covers the TLS connection to Neon. Before merging, read the release notes for changes to those. If the schema test fails, add a migration on that branch (**Schema changes**).
+
+`@better-auth/utils` is the exception: Dependabot never offers it. Registration and the live check use its TOTP code, which must be the two-factor plugin's own, so it stays at exactly the version `better-auth` pins, and only one copy is installed. When a `better-auth` update pins a newer one, `tests/dependabot.test.ts` fails on the `auth` PR: set `@better-auth/utils` in `package.json` to that version on the same branch and run `npm install`.

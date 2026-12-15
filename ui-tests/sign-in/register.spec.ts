@@ -46,7 +46,7 @@ const fulfill = (route: Route, reply: Reply) =>
 async function stubApi(page: Page, overrides: Record<string, Reply> = {}) {
   const replies: Record<string, Reply> = {
     "/api/me": { status: 401, json: { error: "Sign in to continue.", code: "signed_out" } },
-    [CHECK]: { status: 200, json: { email: EMAIL, expiresAt: "2026-12-22T05:00:00.000Z" } },
+    [CHECK]: { status: 200, json: { email: EMAIL } },
     [START]: { status: 200, json: { totpURI: TOTP_URI } },
     [FINISH]: { status: 200, json: { email: EMAIL, backupCodes: BACKUP_CODES } },
     "/api/auth/sign-in/email": { status: 200, json: { twoFactorRedirect: true, twoFactorMethods: ["totp"] } },
@@ -531,7 +531,7 @@ test("a check that fails says registration is unavailable and offers Try again, 
   await expect(dialog.getByRole("alert")).toHaveText("Registration is unavailable.");
   await expect(again, "a second failure leaves focus on Try again").toBeFocused();
   await page.unroute(`**${CHECK}`);
-  api.replies[CHECK] = { status: 200, json: { email: EMAIL, expiresAt: "2026-12-22T05:00:00.000Z" } };
+  api.replies[CHECK] = { status: 200, json: { email: EMAIL } };
   await page.keyboard.press("Enter");
   await expect(dialog.getByLabel("Password", { exact: true })).toBeFocused();
   expect(api.requests.filter((request) => request.url.endsWith(CHECK))).toHaveLength(3);
@@ -590,7 +590,7 @@ test("a new link opened over an open or an ended registration starts again with 
     }, token);
   };
 
-  api.replies[CHECK] = { status: 200, json: { email: "second@example.com", expiresAt: "2026-12-22T05:00:00.000Z" } };
+  api.replies[CHECK] = { status: 200, json: { email: "second@example.com" } };
   await openOver(OTHER);
   await expect(dialog.getByLabel("Email")).toHaveValue("second@example.com");
   await expect(dialog.getByLabel("Password", { exact: true })).toBeFocused();
@@ -602,7 +602,7 @@ test("a new link opened over an open or an ended registration starts again with 
   await dialog.getByRole("button", { name: "Continue" }).click();
   await expect(dialog.getByRole("alert")).toHaveText(INVALID_INVITE);
 
-  api.replies[CHECK] = { status: 200, json: { email: EMAIL, expiresAt: "2026-12-22T05:00:00.000Z" } };
+  api.replies[CHECK] = { status: 200, json: { email: EMAIL } };
   api.replies[START] = { status: 200, json: { totpURI: TOTP_URI } };
   await openOver(TOKEN);
   await toCodeStep(dialog);

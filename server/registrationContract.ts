@@ -21,11 +21,8 @@ export const REGISTER_START_PATH = "/register/start";
 export const REGISTER_FINISH_PATH = "/register/finish";
 export const REGISTER_PATHS: ReadonlySet<string> = new Set([REGISTER_CHECK_PATH, REGISTER_START_PATH, REGISTER_FINISH_PATH]);
 
-export type RegisterCheckRequest = { token: string };
-export type RegisterCheckResponse = { email: string; expiresAt: string };
-export type RegisterStartRequest = { token: string };
+export type RegisterCheckResponse = { email: string };
 export type RegisterStartResponse = { totpURI: string };
-export type RegisterFinishRequest = { token: string; password: string; code: string };
 export type RegisterFinishResponse = { email: string; backupCodes: string[] };
 
 /** Registration's own refusals: the body is `{ code, message }` with this status. */

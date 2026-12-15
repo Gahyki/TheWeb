@@ -18,6 +18,7 @@ import { startApiServer } from "./apiServer.js";
 import { authEnv, emptyMemoryDb, ORIGIN, OWNER_EMAIL, OWNER_PASSWORD, totpCode } from "./authHarness.js";
 import {
   checkCancelWhileInUse,
+  faultyMemory,
   interceptedMemory,
   MEMBER_EMAIL,
   MEMBER_PASSWORD,
@@ -246,10 +247,10 @@ describe("the registration routes", () => {
   });
 
   test("a member registers with no session or cookie, then signs in with TOTP or a backup code, once each", async () => {
-    const { token, expiresAt } = await harness.invite(" Member@Example.com ");
+    const { token } = await harness.invite(" Member@Example.com ");
     const checked = await harness.check(token);
     assert.equal(checked.status, 200);
-    assert.deepEqual(await checked.json(), { email: MEMBER_EMAIL, expiresAt: expiresAt.toISOString() });
+    assert.deepEqual(await checked.json(), { email: MEMBER_EMAIL });
 
     const started = await harness.start(token);
     assert.equal(started.status, 200);
@@ -368,7 +369,7 @@ describe("the registration routes", () => {
     totpURI = await harness.startSetup(token);
     assert.equal(await wrongCodes(), 4);
     // Neither the wrong codes nor the restart move the invite's end.
-    assert.equal((await (await harness.check(token)).json()).expiresAt, expiresAt.toISOString());
+    assert.deepEqual((await readInvite(harness.context, token))?.expiresAt, expiresAt);
     await refused(await harness.finish(token, MEMBER_PASSWORD, wrongCode(totpURI)), "TOO_MANY_SETUP_CODES");
     assert.equal(await wrongCodes(), undefined);
     await refused(await harness.check(token), "INVALID_INVITE");
@@ -538,16 +539,7 @@ describe("a registration that fails part way", () => {
     const errors = t.mock.method(console, "error", () => {});
     const db = emptyMemoryDb();
     let failures = 1;
-    const harness = await startRegistrationApi(
-      interceptedMemory(db, (method, input, call, inTransaction) => {
-        // Registration writes the twoFactor row inside its transaction; the owner's set-up doesn't.
-        if (method === "create" && input.model === "twoFactor" && inTransaction && failures > 0) {
-          failures -= 1;
-          return Promise.reject(new Error("Connection terminated unexpectedly"));
-        }
-        return call();
-      }),
-    );
+    const harness = await startRegistrationApi(faultyMemory(db, { failWrite: () => failures-- > 0 }));
     try {
       await harness.setUpOwner();
       const { token } = await harness.invite();
@@ -633,11 +625,7 @@ describe("a registration that fails part way", () => {
   test("an invite another request used first is 409 INVITE_BUSY on start and finish, and nothing changes", async () => {
     const db = emptyMemoryDb();
     let busy = false;
-    const harness = await startRegistrationApi(
-      interceptedMemory(db, (method, input, call, inTransaction) =>
-        busy && method === "consumeOne" && input.model === "verification" && inTransaction ? Promise.resolve(null) : call(),
-      ),
-    );
+    const harness = await startRegistrationApi(faultyMemory(db, { busy: () => busy }));
     try {
       await harness.setUpOwner();
       const { token } = await harness.invite();
@@ -650,6 +638,66 @@ describe("a registration that fails part way", () => {
       assert.equal(stored(db), before);
       busy = false;
       assert.equal((await harness.finish(token, MEMBER_PASSWORD, totpCode(totpURI))).status, 200);
+    } finally {
+      await harness.api.close();
+    }
+  });
+});
+
+describe("a request that lands between a step's first read and its transaction", () => {
+  /** A harness where the request given to `between` runs right after the next invite read outside a transaction. */
+  async function racingHarness() {
+    let pending: (() => Promise<unknown>) | undefined;
+    const harness = await startRegistrationApi(
+      interceptedMemory(emptyMemoryDb(), async (method, input, call, inTransaction) => {
+        const result = await call();
+        const request = pending;
+        if (request && method === "findMany" && input.model === "verification" && !inTransaction) {
+          pending = undefined;
+          await request();
+        }
+        return result;
+      }),
+    );
+    const between = (request: () => Promise<unknown>) => {
+      pending = request;
+    };
+    return { harness, between };
+  }
+
+  test("a start makes the finish check the key it stored, which the account keeps", async (t) => {
+    const { harness, between } = await racingHarness();
+    try {
+      const { token } = await harness.invite();
+      const oldURI = await harness.startSetup(token);
+      const code = totpCode(oldURI);
+      let newURI = "";
+      between(async () => {
+        newURI = await harness.startSetup(token);
+      });
+      const raced = await harness.finish(token, MEMBER_PASSWORD, code);
+      if ([-1, 0, 1].some((step) => totpCode(newURI, Date.now() + step * 30_000) === code)) {
+        // Two keys share a current code about once in a million setups.
+        t.skip("the two keys shared a code");
+        return;
+      }
+      await refused(raced, "INVALID_SETUP_CODE");
+      const totp = { path: "/two-factor/verify-totp", code: totpCode(newURI) };
+      assert.equal((await harness.finish(token, MEMBER_PASSWORD, totp.code)).status, 200);
+      assert.equal((await harness.signIn(MEMBER_EMAIL, MEMBER_PASSWORD, totp)).second.status, 200);
+    } finally {
+      await harness.api.close();
+    }
+  });
+
+  test("a wrong code keeps its count through the start", async () => {
+    const { harness, between } = await racingHarness();
+    try {
+      const { token } = await harness.invite();
+      const totpURI = await harness.startSetup(token);
+      between(async () => refused(await harness.finish(token, MEMBER_PASSWORD, wrongCode(totpURI)), "INVALID_SETUP_CODE"));
+      await harness.startSetup(token);
+      assert.equal((await readInvite(harness.context, token))?.record.wrongCodes, 1);
     } finally {
       await harness.api.close();
     }
@@ -736,17 +784,10 @@ describe("what registration prints and stores", () => {
     }
     const db = emptyMemoryDb();
     let failures = 1;
-    const harness = await startRegistrationApi(
-      interceptedMemory(db, (method, input, call, inTransaction) => {
-        // Registration writes the twoFactor row inside its transaction; the owner's set-up doesn't.
-        if (method === "create" && input.model === "twoFactor" && inTransaction && failures > 0) {
-          failures -= 1;
-          return Promise.reject(new Error("Connection terminated unexpectedly"));
-        }
-        return call();
-      }),
-      { env: { ...authEnv(), TRUST_PROXY_HOPS: "1" }, sendAlert: async () => {} },
-    );
+    const harness = await startRegistrationApi(faultyMemory(db, { failWrite: () => failures-- > 0 }), {
+      env: { ...authEnv(), TRUST_PROXY_HOPS: "1" },
+      sendAlert: async () => {},
+    });
     const secrets: string[] = [];
     try {
       await harness.setUpOwner();

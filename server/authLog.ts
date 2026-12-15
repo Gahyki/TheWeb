@@ -26,6 +26,7 @@ const REGISTER_OWN_ROW: ReadonlySet<string> = new Set([
   ...(["INVALID_SETUP_CODE", "TOO_MANY_SETUP_CODES", "SETUP_NOT_STARTED", "INVITE_BUSY", "ALREADY_REGISTERED"] satisfies RegisterErrorCode[]),
   BASE_ERROR_CODES.PASSWORD_TOO_SHORT.code,
   BASE_ERROR_CODES.PASSWORD_TOO_LONG.code,
+  "REGISTRATION_FAILED",
 ]);
 export const UNREADABLE_TOTP_SECRET =
   "Sign-in: BETTER_AUTH_SECRET can't read the owner's TOTP secret; it isn't the secret used at setup. See Recovery in docs/owner-sign-in.md.";

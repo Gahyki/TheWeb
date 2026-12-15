@@ -70,6 +70,22 @@ export function interceptedMemory(db: Record<string, unknown[]>, around: Around)
   return adapter;
 }
 
+/**
+ * A memory adapter with registration's faults, each read on every call: while `busy()`, another
+ * request has used the invite first; while `failWrite()`, finish's last write fails.
+ */
+export const faultyMemory = (db: Record<string, unknown[]>, faults: { busy?: () => boolean; failWrite?: () => boolean }) =>
+  interceptedMemory(db, (method, input, call, inTransaction) => {
+    if (inTransaction && method === "consumeOne" && input.model === "verification" && faults.busy?.()) {
+      return Promise.resolve(null);
+    }
+    // Registration writes the twoFactor row inside its transaction; the owner's set-up doesn't.
+    if (inTransaction && method === "create" && input.model === "twoFactor" && faults.failWrite?.()) {
+      return Promise.reject(new Error("Connection terminated unexpectedly"));
+    }
+    return call();
+  });
+
 type Init = { cookie?: string; ip?: string; origin?: string | null; userAgent?: string; contentType?: string };
 
 /** The API with sign-in configured, built with its own budgets; the owner scripts' auth on the same database. */

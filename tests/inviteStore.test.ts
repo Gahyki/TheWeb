@@ -66,10 +66,12 @@ function inviteStoreTests(open: () => Promise<{ auth: Auth; rows: Rows }>) {
     await cancelInvite(context, MEMBER, NOW);
   });
 
-  test("the owner, a taken email and a non-email can't be invited", async () => {
+  test("the owner, a taken email, a non-email and an email sign-in refuses can't be invited", async () => {
     await assert.rejects(createInvite(context, OWNER_EMAIL, OWNER_EMAIL, NOW), /owner/);
     await assert.rejects(createInvite(context, "someone@example.com", OWNER_EMAIL.toUpperCase(), NOW), /already exists/);
-    await assert.rejects(createInvite(context, OWNER_EMAIL, "not an email", NOW), /not an email/);
+    for (const email of ["not an email", "josé@example.com", "friend@example.c", "a!b@example.com"]) {
+      await assert.rejects(createInvite(context, OWNER_EMAIL, email, NOW), { message: "That is not an email address." }, email);
+    }
   });
 
   test("a new invite for an email replaces its open one; cancel ends it; list shows open ones", async () => {
@@ -108,6 +110,29 @@ function inviteStoreTests(open: () => Promise<{ auth: Auth; rows: Rows }>) {
     );
     assert.equal(consumed.filter(Boolean).length, 1);
     assert.equal(await readInvite(context, token), null);
+  });
+
+  test("list, replace and cancel see every open invite, past the 100 rows a read returns by default", async () => {
+    const emails = Array.from({ length: 101 }, (_, index) => `many-${index}@example.com`);
+    for (const [index, email] of emails.entries()) {
+      await createInvite(context, OWNER_EMAIL, email, NOW + index);
+    }
+    try {
+      const listed = (await listInvites(context, NOW + 101)).filter((invite) => invite.email.startsWith("many-"));
+      assert.deepEqual(
+        listed.map((invite) => invite.email),
+        emails,
+      );
+      const newest = emails[100];
+      const replacement = await createInvite(context, OWNER_EMAIL, newest, NOW + 101);
+      assert.equal(replacement.replaced, true);
+      assert.deepEqual(await cancelInvite(context, newest, NOW + 102), { email: newest, cancelled: 1 });
+      assert.equal(await readInvite(context, replacement.token, NOW + 102), null);
+    } finally {
+      for (const email of emails) {
+        await cancelInvite(context, email, NOW + 102);
+      }
+    }
   });
 }
 

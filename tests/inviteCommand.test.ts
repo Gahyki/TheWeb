@@ -151,7 +151,9 @@ describe("npm run owner:invite", () => {
     await assert.rejects(run(context, config, ["taken@example.com"]), {
       message: "An account already exists for taken@example.com.",
     });
-    await assert.rejects(run(context, config, ["not-an-email"]), { message: "That is not an email address." });
+    for (const email of ["not-an-email", "josé@example.com"]) {
+      await assert.rejects(run(context, config, [email]), { message: "That is not an email address." });
+    }
     assert.equal(stored(), unchanged);
   });
 });

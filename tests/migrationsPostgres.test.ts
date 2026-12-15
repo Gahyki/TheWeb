@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { readFile } from "node:fs/promises";
 import { after, describe, test } from "node:test";
 import { createOTP } from "@better-auth/utils/otp";
 import { generateRandomString, symmetricEncrypt } from "better-auth/crypto";
@@ -130,5 +131,25 @@ describe("db/migrations on Postgres", { skip: skipPostgres }, () => {
     assert.deepEqual(applied, (await migrationFiles()).slice(0, 2).map((file) => file.name));
     const role = await pool.query(`select 1 from information_schema.columns where "table_name" = 'user' and "column_name" = 'role'`);
     assert.equal(role.rowCount, 0);
+  });
+
+  test("after 0003, an owner made by an owner script from before invites is a member; the docs' SQL makes it the owner again", async () => {
+    const { pool } = await migratedTo((await migrationFiles()).length);
+    const settings = parseAuthConfig(authEnv(), [ORIGIN]);
+    assert.ok("config" in settings);
+    const auth = createAuth(settings.config, pool, "script");
+    // How those scripts write the account: no role.
+    const insert = `insert into "user" ("id", "name", "email", "emailVerified") values ($1, $2, $3, $4)`;
+    await pool.query(insert, ["owner", "Owner", OWNER_EMAIL, true]);
+    await pool.query(insert, ["member", "Member", "member@example.com", false]);
+    await assert.rejects(requireOwner(auth, OWNER_EMAIL), /made by an owner script from before invites/);
+
+    const docs = await readFile(new URL("../docs/owner-sign-in.md", import.meta.url), "utf8");
+    const [promote] = docs.match(/update "user" set "role" = 'owner' where [^`]*/) ?? [];
+    assert.ok(promote, "the docs' SQL is missing");
+    const run = (email: string) => pool.query(promote.replace("you@example.com", email));
+    assert.equal((await run("member@example.com")).rowCount, 0);
+    assert.equal((await run(OWNER_EMAIL)).rowCount, 1);
+    assert.equal((await requireOwner(auth, OWNER_EMAIL)).user.id, "owner");
   });
 });

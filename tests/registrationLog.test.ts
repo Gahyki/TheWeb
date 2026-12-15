@@ -16,7 +16,7 @@ import {
   OWNER_PASSWORD,
   totpCode,
 } from "./authHarness.js";
-import { interceptedMemory, MEMBER_PASSWORD, type RegistrationApi, startRegistrationApi, wrongCode } from "./registrationHarness.js";
+import { faultyMemory, interceptedMemory, MEMBER_PASSWORD, type RegistrationApi, startRegistrationApi, wrongCode } from "./registrationHarness.js";
 
 type Row = Record<string, unknown>;
 const TOTP = "/two-factor/verify-totp";
@@ -26,6 +26,7 @@ describe("registration and members in the sign-in log", () => {
   const db = emptyMemoryDb();
   const sent: { subject: string; text: string }[] = [];
   let busy = false;
+  let failWrite = false;
   let harness: RegistrationApi;
   let ownerURI: string;
   let member: Awaited<ReturnType<RegistrationApi["register"]>>;
@@ -43,18 +44,12 @@ describe("registration and members in the sign-in log", () => {
   };
 
   before(async () => {
-    harness = await startRegistrationApi(
-      // Another request "uses" the invite first while `busy` is on.
-      interceptedMemory(db, (method, input, call, inTransaction) =>
-        busy && method === "consumeOne" && input.model === "verification" && inTransaction ? Promise.resolve(null) : call(),
-      ),
-      {
-        env: { ...authEnv(), TRUST_PROXY_HOPS: "1" },
-        sendAlert: async (subject, text) => {
-          sent.push({ subject, text });
-        },
+    harness = await startRegistrationApi(faultyMemory(db, { busy: () => busy, failWrite: () => failWrite }), {
+      env: { ...authEnv(), TRUST_PROXY_HOPS: "1" },
+      sendAlert: async (subject, text) => {
+        sent.push({ subject, text });
       },
-    );
+    });
     ({ totpURI: ownerURI } = await harness.setUpOwner());
     member = await harness.register();
   });
@@ -62,6 +57,7 @@ describe("registration and members in the sign-in log", () => {
 
   test("own rows for answers past a valid invite, counted rows for the rest, and the account only on a registration", async (t) => {
     t.mock.timers.enable({ apis: ["Date"], now: Date.UTC(2026, 11, 15, 9, 10) });
+    t.mock.method(console, "error", () => {});
     reset();
     const { token } = await harness.invite("logged@example.com");
     assert.equal((await harness.check(token)).status, 200);
@@ -73,6 +69,9 @@ describe("registration and members in the sign-in log", () => {
     busy = true;
     await harness.finish(token, MEMBER_PASSWORD, totpCode(totpURI));
     busy = false;
+    failWrite = true;
+    await harness.finish(token, MEMBER_PASSWORD, totpCode(totpURI));
+    failWrite = false;
     assert.equal((await harness.finish(token, MEMBER_PASSWORD, totpCode(totpURI), { userAgent: "phone" })).status, 200);
     await harness.check(token, { ip: "198.51.100.200" });
     await harness.check(token, { ip: "198.51.100.200" });
@@ -100,6 +99,7 @@ describe("registration and members in the sign-in log", () => {
       [finish, 400, "PASSWORD_TOO_SHORT", null, "own", 1],
       [finish, 400, "PASSWORD_TOO_LONG", null, "own", 1],
       [finish, 409, "INVITE_BUSY", null, "own", 1],
+      [finish, 500, "REGISTRATION_FAILED", null, "own", 1],
       [finish, 200, null, "member", "own", 1],
       [check, 401, "INVALID_INVITE", null, "counted", 2],
       [start, 401, "INVALID_INVITE", null, "counted", 1],

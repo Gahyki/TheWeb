@@ -51,8 +51,11 @@ async function checkSchemaAndPassword(auth: Auth, password: string) {
 }
 
 const isOwner = (user: object) => (user as { role?: unknown }).role === "owner";
-const notOwnerMessage = (email: string) =>
-  `${email} is a member account, not the owner's. Set AUTH_OWNER_EMAIL to the owner's email.`;
+// Owner scripts name the account "Owner"; registration names members "Member".
+const notOwnerMessage = (email: string, user: { name?: unknown }) =>
+  user.name === "Owner"
+    ? `${email} is a member account, made by an owner script from before invites. To make it the owner again, see Set up step 4 in docs/owner-sign-in.md.`
+    : `${email} is a member account, not the owner's. Set AUTH_OWNER_EMAIL to the owner's email.`;
 
 /** Up to `limit` accounts with the owner role. */
 const listOwners = (context: Awaited<Auth["$context"]>, limit: number) =>
@@ -96,7 +99,7 @@ export async function createOwnerIfMissing(auth: Auth, email: string, prompts: P
   const context = await checkedContext(auth);
   const existing = await context.internalAdapter.findUserByEmail(email);
   if (existing && !isOwner(existing.user)) {
-    throw new Error(notOwnerMessage(email));
+    throw new Error(notOwnerMessage(email, existing.user));
   }
   if ((existing?.user as { twoFactorEnabled?: boolean | null } | undefined)?.twoFactorEnabled) {
     throw new Error(`Two-factor sign-in is already set up for ${email}. To start over, run npm run owner:reset.`);
@@ -187,7 +190,7 @@ export async function requireOwner(auth: Auth, email: string) {
   const existing = await context.internalAdapter.findUserByEmail(email);
   if (existing) {
     if (!isOwner(existing.user)) {
-      throw new Error(notOwnerMessage(email));
+      throw new Error(notOwnerMessage(email, existing.user));
     }
     return { context, user: existing.user };
   }

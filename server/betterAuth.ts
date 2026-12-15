@@ -75,8 +75,13 @@ const codeStepAccounts = new WeakMap<Request, AccountRole | null>();
 /** The code check's account, for the sign-in log: undefined when Better Auth never saw the request. */
 export const codeStepAccountOf = (request: Request) => codeStepAccounts.get(request);
 
-const roleOf = (user: { email: string; role?: unknown } | null | undefined, ownerEmail: string): AccountRole | null =>
-  user?.role === "owner" ? "owner" : user?.role === "member" && user.email !== ownerEmail ? "member" : null;
+/** The owner's email only as the owner, and every other email only as a member; null for any other account. */
+export function roleOf(user: { email: string; role?: unknown } | null | undefined, ownerEmail: string): AccountRole | null {
+  if (user?.role === "owner") {
+    return user.email === ownerEmail ? "owner" : null;
+  }
+  return user?.role === "member" && user.email !== ownerEmail ? "member" : null;
+}
 
 /**
  * Whose code this is, the way the two-factor plugin picks: the live session's user, else the

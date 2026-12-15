@@ -90,8 +90,11 @@ describe("/api/me", () => {
   });
 
   test("no session, a made-up one or one signed with another secret is 401", async () => {
-    const forged = `better-auth.session_token=${encodeURIComponent(`token-1.${createHmac("sha256", "another secret of the same kind!").update("token-1").digest("base64")}`)}`;
-    for (const cookie of [undefined, "theme=dark", "better-auth.session_token=token-1", sessionCookie("no-such-token"), forged]) {
+    // A live session, so only the signature can refuse the copies made from its token.
+    assert.equal((await me(signedIn({ role: "owner", email: OWNER_EMAIL }))).status, 200);
+    const token = `token-${id}`;
+    const forged = `better-auth.session_token=${encodeURIComponent(`${token}.${createHmac("sha256", "another secret of the same kind!").update(token).digest("base64")}`)}`;
+    for (const cookie of [undefined, "theme=dark", `better-auth.session_token=${token}`, sessionCookie("no-such-token"), forged]) {
       const response = await me(cookie);
       assert.equal(response.status, 401, cookie);
       assert.equal((await response.json()).code, "signed_out");

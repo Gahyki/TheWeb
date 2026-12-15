@@ -188,9 +188,10 @@ function ownerScopingTests(open: () => Promise<BetterAuthOptions["database"]>) {
 
   describe("with members and no owner", () => {
     let auth: Auth;
+    let config: ReturnType<typeof scriptAuth>["config"];
     let memberIds: string[];
     beforeEach(async () => {
-      ({ auth } = scriptAuth(await open()));
+      ({ auth, config } = scriptAuth(await open()));
       memberIds = await seedMembers(auth);
     });
 
@@ -204,6 +205,24 @@ function ownerScopingTests(open: () => Promise<BetterAuthOptions["database"]>) {
       });
       await assert.rejects(createOwnerIfMissing(auth, MEMBERS[1], silent), notOwner(MEMBERS[1]));
       assert.equal(await rowsOf(auth, memberIds), unchanged);
+    });
+
+    test("the owner's account, left a member by an owner script from before invites, is told how to be the owner again", async () => {
+      const { internalAdapter } = await auth.$context;
+      // Those scripts write no role, so 0003's default makes the account a member.
+      const user = await internalAdapter.createUser(
+        { email: OWNER_EMAIL, name: "Owner", emailVerified: true, role: "member" },
+        { method: "email-password" },
+      );
+      const unchanged = await rowsOf(auth, [user.id, ...memberIds]);
+      const told = {
+        message: `${OWNER_EMAIL} is a member account, made by an owner script from before invites. To make it the owner again, see Set up step 4 in docs/owner-sign-in.md.`,
+      };
+      await assert.rejects(requireOwner(auth, OWNER_EMAIL), told);
+      await assert.rejects(signOutEverywhere(auth, OWNER_EMAIL), told);
+      await assert.rejects(createOwnerIfMissing(auth, OWNER_EMAIL, silent), told);
+      await assert.rejects(resetOwner(auth, config, silent), told);
+      assert.equal(await rowsOf(auth, [user.id, ...memberIds]), unchanged);
     });
 
     test("owner:create makes the owner with the owner role, next to the members", async () => {

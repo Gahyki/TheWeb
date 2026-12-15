@@ -84,8 +84,8 @@ export const registration = (options: RegistrationOptions) =>
         REGISTER_CHECK_PATH,
         { method: "POST", body: z.object({ token }), use: [formCsrfMiddleware] },
         async (ctx) => {
-          const { record, expiresAt } = await open(ctx.context, options.ownerEmail, ctx.body.token);
-          return ctx.json({ email: record.email, expiresAt: expiresAt.toISOString() } satisfies RegisterCheckResponse);
+          const { record } = await open(ctx.context, options.ownerEmail, ctx.body.token);
+          return ctx.json({ email: record.email } satisfies RegisterCheckResponse);
         },
       ),
       registerStart: createAuthEndpoint(

@@ -1,7 +1,7 @@
 const DEFAULT_LIBRARY_SECRET = "better-auth-secret-12345678901234567890";
 const MIN_SECRET_LENGTH = 32;
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
-export const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export type AuthConfig = {
   baseURL: string;

@@ -1,6 +1,6 @@
 import type { AuthContext } from "@better-auth/core";
 import { generateRandomString } from "better-auth/crypto";
-import { EMAIL } from "./authConfig.js";
+import * as z from "zod";
 import { INVITE_TTL_MS } from "./registrationContract.js";
 
 /** Better Auth stores verification identifiers with this prefix hashed (verification.storeIdentifier). */
@@ -96,7 +96,8 @@ export async function readInvite(context: InviteContext, token: string, now = Da
  */
 export async function createInvite(context: InviteContext, ownerEmail: string, email: string, now = Date.now()) {
   const address = email.trim().toLowerCase();
-  if (!EMAIL.test(address)) {
+  // Sign-in's check: an address it refuses could register but never sign in.
+  if (!z.email().safeParse(address).success) {
     throw new Error("That is not an email address.");
   }
   if (address === ownerEmail) {

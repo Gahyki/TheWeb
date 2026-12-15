@@ -1,14 +1,9 @@
 import type { RequestHandler } from "express";
 import { fromNodeHeaders } from "better-auth/node";
-import { type Auth, hasAuthCookie } from "./betterAuth.js";
+import { type Auth, hasAuthCookie, roleOf } from "./betterAuth.js";
 import type { AccountRole } from "./registrationContract.js";
 
 export type Account = { id: string; email: string; role: AccountRole };
-
-/** The owner's email only as the owner, and every other email only as a member. */
-function allowedRole(role: unknown, email: string, ownerEmail: string): role is AccountRole {
-  return role === "owner" ? email === ownerEmail : role === "member" && email !== ownerEmail;
-}
 
 /**
  * Account gate: a live session for the owner or a member whose sign-in was
@@ -42,8 +37,8 @@ export function createRequireAccount(getAuth: () => Auth | undefined, ownerEmail
       response.status(401).json({ error: "Sign in to continue.", code: "signed_out" });
       return;
     }
-    const { role } = result.user as { role?: unknown };
-    if (!allowedRole(role, result.user.email, ownerEmail)) {
+    const role = roleOf(result.user, ownerEmail);
+    if (!role) {
       console.warn("Sign-in refused: account not allowed.", result.user.id);
       response.status(403).json({ error: "This account is not allowed here.", code: "not_allowed" });
       return;

@@ -31,7 +31,7 @@ const reply =
 const refused = (status: number, code: string) => reply(status, { message: "Server words.", code });
 const registerRefusal = (code: keyof typeof REGISTER_ERRORS) => refused(REGISTER_ERRORS[code].status, code);
 
-const CHECKED = reply(200, { email: EMAIL, expiresAt: "2026-12-22T05:00:00.000Z" });
+const CHECKED = reply(200, { email: EMAIL });
 const STARTED = reply(200, { totpURI: TOTP_URI });
 const FINISHED = reply(200, { email: EMAIL, backupCodes: BACKUP_CODES });
 const RATE_LIMITED = reply(429, { message: "Too many requests. Please try again later." }, { "X-Retry-After": "42" });
@@ -135,7 +135,7 @@ describe("the check", () => {
     for (const [label, answer, error] of [
       ...FAULTS.map(([label, answer]) => [label, answer, REGISTER_MESSAGES.UNAVAILABLE] as const),
       ["429", RATE_LIMITED, TOO_MANY] as const,
-      ["200 without an email", reply(200, { expiresAt: "2026-12-22T05:00:00.000Z" }), REGISTER_MESSAGES.UNAVAILABLE] as const,
+      ["200 without an email", reply(200, {}), REGISTER_MESSAGES.UNAVAILABLE] as const,
       ["200 with an empty email", reply(200, { email: "" }), REGISTER_MESSAGES.UNAVAILABLE] as const,
     ]) {
       const api = fakeApi(answer ? { [`POST ${CHECK}`]: answer } : {});

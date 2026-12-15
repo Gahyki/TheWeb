@@ -36,9 +36,7 @@ test("the registration draws its QR under the deployed CSP, from the page alone,
   });
   await page.route("**/api/github", (route) => route.fulfill({ json: { repos: [], contributions: null } }));
   await page.route("**/api/me", (route) => route.fulfill({ status: 401, json: { error: "Sign in to continue.", code: "signed_out" } }));
-  await page.route("**/api/auth/register/check", (route) =>
-    route.fulfill({ json: { email: EMAIL, expiresAt: "2026-12-22T05:00:00.000Z" } }),
-  );
+  await page.route("**/api/auth/register/check", (route) => route.fulfill({ json: { email: EMAIL } }));
   await page.route("**/api/auth/register/start", (route) => route.fulfill({ json: { totpURI: TOTP_URI } }));
 
   const response = await page.goto(`/void#invite=${TOKEN}`);

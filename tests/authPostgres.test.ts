@@ -22,14 +22,23 @@ import {
   totpCode,
 } from "./authHarness.js";
 
-/** Runs scripts/<name>.ts as npm would, typing `answers` at its prompts: its exit code and output. */
-function runScript(name: string, env: NodeJS.ProcessEnv, answers: string[]) {
-  const child = spawn(process.execPath, ["--import", "tsx", `scripts/${name}.ts`], { cwd: new URL("..", import.meta.url), env });
+/**
+ * Runs scripts/<name>.ts as npm would, typing `answers` at its prompts (a
+ * function answers from the output so far): its exit code and output. It is
+ * killed after 30 s, so a prompt the test doesn't answer fails it.
+ */
+function runScript(name: string, env: NodeJS.ProcessEnv, answers: (string | ((output: string) => string))[]) {
+  const child = spawn(process.execPath, ["--import", "tsx", `scripts/${name}.ts`], {
+    cwd: new URL("..", import.meta.url),
+    env,
+    timeout: 30_000,
+  });
   let output = "";
   child.stdout.on("data", (chunk) => {
     output += chunk;
     if (String(chunk).endsWith(": ")) {
-      child.stdin.write(`${answers.shift() ?? ""}\n`);
+      const answer = answers.shift() ?? "";
+      child.stdin.write(`${typeof answer === "function" ? answer(output) : answer}\n`);
     }
   });
   child.stderr.on("data", (chunk) => {
@@ -191,12 +200,19 @@ describe("owner sign-in on Postgres", { skip: !databaseUrl && !process.env.GITHU
       DATABASE_URL_UNPOOLED: databaseUrl,
       AUTH_OWNER_EMAIL: OWNER_EMAIL,
     };
-    const checked = await runScript("check-owner", env, [NEW_PASSWORD]);
+    const checked = await runScript("check-owner", env, [NEW_PASSWORD, new URL(sameSecret.baseUrl).host]);
     assert.equal(checked.code, 0, checked.output);
     assert.match(checked.output, /^Password for owner@example\.com: \n\nChecking that http:\/\/127\.0\.0\.1:\d+ signs owner@example\.com in/);
-    assert.match(checked.output, /\nProduction signed in with the password and a TOTP code, then signed out again\.\n$/);
+    // The typed host isn't echoed here, as no terminal is attached.
+    assert.match(
+      checked.output,
+      /\nType 127\.0\.0\.1:\d+ to send them there: Production signed in with the password and a TOTP code, then signed out again\.\n$/,
+    );
 
-    const refused = await runScript("check-owner", { ...env, BETTER_AUTH_URL: otherSecret.baseUrl }, [NEW_PASSWORD]);
+    const refused = await runScript("check-owner", { ...env, BETTER_AUTH_URL: otherSecret.baseUrl }, [
+      NEW_PASSWORD,
+      new URL(otherSecret.baseUrl).host,
+    ]);
     assert.equal(refused.code, 1, refused.output);
     assert.match(refused.output, /\nThe check failed\. Production couldn't check the code\./);
     assert.equal(errors.mock.calls.filter((call) => call.arguments[0] === UNREADABLE_TOTP_SECRET).length, 1);
@@ -205,5 +221,37 @@ describe("owner sign-in on Postgres", { skip: !databaseUrl && !process.env.GITHU
     assert.equal(unread.code, 1, unread.output);
     assert.match(unread.output, /Error: This BETTER_AUTH_SECRET can't read the TOTP secret, so it isn't the secret used at setup\./);
     assert.doesNotMatch(unread.output, /Password for/);
+  });
+
+  test("npm run owner:create and owner:reset exit 1 after the backup codes when production can't use the setup", async (t) => {
+    t.mock.method(console, "error", () => {});
+    const otherSecret = await startLiveSite(pool);
+    t.after(() => otherSecret.close());
+    const env = {
+      BETTER_AUTH_URL: otherSecret.baseUrl,
+      BETTER_AUTH_SECRET: harness.config.secret,
+      DATABASE_URL_UNPOOLED: databaseUrl,
+      AUTH_OWNER_EMAIL: OWNER_EMAIL,
+    };
+    const code = (output: string) => totpCode(output.match(/URI: (\S+)/)?.[1] ?? "");
+    const host = new URL(otherSecret.baseUrl).host;
+    const failed =
+      /\n {2}\w{5}-\w{5}\n\nChecking that [^\n]*\nType [^\n]*: \nThe check failed\. Production couldn't check the code\.[^\n]*\nSetup itself finished, so keep the backup codes above and the new authenticator entry\.\n$/;
+
+    // Every run signs in from 127.0.0.1, which Better Auth allows 3 times in 10 s.
+    const freshLimits = () => pool?.query('delete from "rateLimit"');
+    await pool?.query('delete from "user"');
+    await freshLimits();
+    const created = await runScript("create-owner", env, ["a third long passphrase", "a third long passphrase", code, host]);
+    assert.equal(created.code, 1, created.output);
+    assert.match(created.output, /^Password for owner@example\.com: \nRepeat the password: \nAccount created\./);
+    assert.match(created.output, failed);
+
+    const fourth = "a fourth long passphrase";
+    await freshLimits();
+    const reset = await runScript("reset-owner", env, [OWNER_EMAIL, fourth, fourth, code, host]);
+    assert.equal(reset.code, 1, reset.output);
+    assert.match(reset.output, /\nDeleting the account\./);
+    assert.match(reset.output, failed);
   });
 });

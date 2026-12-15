@@ -139,7 +139,10 @@ export function startLiveSite(
   );
 }
 
-/** Prompts that answer like the owner: `password`, or a code for the key shown. `log` keeps what was said and asked. */
+/**
+ * Prompts that answer like the owner: `password`, a code for the key shown, or
+ * the host the live check names. `log` keeps what was said and asked.
+ */
 export function ownerAnswers(password: string) {
   const log: string[] = [];
   return {
@@ -149,6 +152,10 @@ export function ownerAnswers(password: string) {
     },
     ask: async (question: string, hidden = false) => {
       log.push(`${hidden ? "hidden" : "ask"}: ${question}`);
+      const host = question.match(/^Type (\S+) to send them there: $/)?.[1];
+      if (host) {
+        return host;
+      }
       return /code/.test(question) ? totpCode(log.join("\n").match(/URI: (\S+)/)?.[1] ?? "") : password;
     },
     askNewPassword: async (label: string) => {

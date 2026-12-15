@@ -4,7 +4,7 @@ import { TWO_FACTOR_ERROR_CODES } from "better-auth/plugins/two-factor";
 import type { Request, Response } from "express";
 import { type Auth, type AuthAdapter, SECOND_FACTOR_PATHS } from "./betterAuth.js";
 import { HOUR, takeSlot } from "./signInBudget.js";
-import { readTotpSecret } from "./totpSecret.js";
+import { decryptTotpSecret } from "./totpSecret.js";
 
 const RETENTION = 90 * 24 * HOUR;
 const ALERT_WAIT = 3_000;
@@ -106,17 +106,17 @@ function codeOf(body: string) {
 }
 
 /** After a code check's 500: Better Auth logs only "invalid tag" when the secret is wrong, so say it plainly. */
-async function explainCodeCheckFault(auth: Auth, ownerEmail: string) {
+async function explainCodeCheckFault(auth: Auth) {
   const context = await auth.$context;
-  const owner = await context.internalAdapter.findUserByEmail(ownerEmail);
-  const totp = owner && (await readTotpSecret(context, owner.user.id));
-  if (totp && totp.secret === undefined) {
+  // The one account's row, found without AUTH_OWNER_EMAIL, so a wrong one there doesn't hide the line.
+  const [totp] = await context.adapter.findMany<{ secret: string }>({ model: "twoFactor", limit: 1 });
+  if (totp && (await decryptTotpSecret(context, totp.secret)) === undefined) {
     console.error(UNREADABLE_TOTP_SECRET);
   }
 }
 
 /** One per app: it keeps the hour it last pruned in. */
-export function createSignInLog(sendAlert: SendAlert | undefined, ownerEmail: string | undefined) {
+export function createSignInLog(sendAlert: SendAlert | undefined) {
   let prunedHour: number | undefined;
 
   async function record(auth: Auth, event: AuthEvent) {
@@ -188,9 +188,9 @@ export function createSignInLog(sendAlert: SendAlert | undefined, ownerEmail: st
     logged.handler = async (webRequest) => {
       const answer = await auth.handler(webRequest);
       response.end = end as Response["end"];
-      if (answer.status === 500 && ownerEmail && SECOND_FACTOR_PATHS.has(path)) {
+      if (answer.status === 500 && SECOND_FACTOR_PATHS.has(path)) {
         // The answer stays Better Auth's; a failed look-up only loses the line.
-        await explainCodeCheckFault(auth, ownerEmail).catch(() => {});
+        await explainCodeCheckFault(auth).catch(() => {});
       }
       await log(answer.status, codeOf(await answer.clone().text()));
       return answer;

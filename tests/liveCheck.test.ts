@@ -1,18 +1,25 @@
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import type { ServerResponse } from "node:http";
-import { after, before, describe, type TestContext, test } from "node:test";
+import { after, afterEach, before, describe, type TestContext, test } from "node:test";
 import { memoryAdapter } from "better-auth/adapters/memory";
 import { UNREADABLE_TOTP_SECRET } from "../server/authLog.js";
 import { createAuth } from "../server/betterAuth.js";
-import { readTotpSecret } from "../server/totpSecret.js";
-import { checkLiveSignIn, LiveCheckError, type LiveCheckOptions, reportLiveCheck } from "../scripts/liveCheck.js";
+import { decryptTotpSecret } from "../server/totpSecret.js";
+import {
+  checkLiveSignIn,
+  LIVE_CHECK_USER_AGENT,
+  LiveCheckError,
+  type LiveCheckOptions,
+  reportLiveCheck,
+} from "../scripts/liveCheck.js";
 import {
   beginTotpEnrollment,
   checkOwner,
   createOwner,
   createOwnerIfMissing,
   finishSetup,
+  finishTotpEnrollment,
   resetOwner,
 } from "../scripts/ownerSetup.js";
 import { serveAt } from "./apiServer.js";
@@ -32,13 +39,17 @@ const STEP = 30_000;
 let clients = 0;
 
 /**
- * fetch that records each request as "METHOD path status" in `sent`, and the
- * codes sent in `codes`. Each request comes from a new client IP, so Better
- * Auth's per-IP limits don't add up across tests; `answer` can stand in for the site.
+ * fetch that records each request as "METHOD path status" in `sent`. Each
+ * request comes from a new client IP, so Better Auth's per-IP limits don't add
+ * up across tests; `answer` can stand in for the site, and `noDate` drops the
+ * site's Date header.
  */
-function client({ newIp = true, answer }: { newIp?: boolean; answer?: (path: string) => Response | undefined } = {}) {
+function client({
+  newIp = true,
+  noDate = false,
+  answer,
+}: { newIp?: boolean; noDate?: boolean; answer?: (path: string) => Response | undefined } = {}) {
   const sent: string[] = [];
-  const codes: string[] = [];
   const send: typeof fetch = async (input, init) => {
     clients += 1;
     const headers = new Headers(init?.headers);
@@ -46,34 +57,38 @@ function client({ newIp = true, answer }: { newIp?: boolean; answer?: (path: str
       headers.set("x-forwarded-for", `203.0.113.${clients % 250}`);
     }
     const path = new URL(String(input)).pathname;
-    const code = JSON.parse(String(init?.body ?? "{}")).code;
-    if (typeof code === "string") {
-      codes.push(code);
+    let response = answer?.(path) ?? (await fetch(input, { ...init, headers }));
+    if (noDate) {
+      const kept = new Headers(response.headers);
+      kept.delete("date");
+      response = new Response(response.body, { status: response.status, headers: kept });
     }
-    const response = answer?.(path) ?? (await fetch(input, { ...init, headers }));
     sent.push(`${init?.method} ${path} ${response.status}`);
     return response;
   };
-  return { sent, codes, fetch: send };
+  return { sent, fetch: send };
 }
 
-/** The middle of the current code step, frozen; `sleep` moves the frozen clock on. */
-function frozenClock(t: TestContext) {
-  const now = (Math.floor(Date.now() / STEP) + 0.5) * STEP;
-  t.mock.timers.enable({ apis: ["Date"], now });
-  const slept: number[] = [];
-  const sleep = async (ms: number) => {
-    slept.push(ms);
-    t.mock.timers.tick(ms);
+/** Answers the first request to `path` with `response`; the site answers the rest. */
+const once = (path: string, response: () => Response) => {
+  let used = false;
+  return (requested: string) => {
+    if (requested === path && !used) {
+      used = true;
+      return response();
+    }
   };
-  return { now, slept, sleep };
-}
+};
+
+/** Freezes the site's clock in the middle of the current code step. */
+const midStep = (t: TestContext) => t.mock.timers.enable({ apis: ["Date"], now: (Math.floor(Date.now() / STEP) + 0.5) * STEP });
 
 const signedIn = [
   "POST /api/auth/sign-in/email 200",
   "POST /api/auth/two-factor/verify-totp 200",
   "GET /api/me 200",
   "POST /api/auth/sign-out 200",
+  "GET /api/me 401",
 ];
 
 describe("the live check", () => {
@@ -81,13 +96,22 @@ describe("the live check", () => {
   /** The owner's terminal: its settings and the scripts' auth. */
   let terminal: Awaited<ReturnType<typeof startAuthApi>>;
   let secret: string;
+  const twoFactor = () => (db.twoFactor as unknown as { secret: string; failedVerificationCount: number; lockedUntil: Date | null }[])[0];
 
   before(async () => {
     terminal = await startAuthApi(memoryAdapter(db));
-    const { userId } = await terminal.setUpOwner();
-    secret = (await readTotpSecret(await terminal.scriptAuth.$context, userId))?.secret ?? "";
+    await terminal.setUpOwner();
+    secret = (await decryptTotpSecret(await terminal.scriptAuth.$context, twoFactor().secret)) ?? "";
   });
   after(() => terminal.api.close());
+  // So a test that fails half-way leaves nothing for the next one.
+  afterEach(() => {
+    db.session.length = 0;
+    db.authEvent.length = 0;
+    for (const row of db.twoFactor) {
+      Object.assign(row, { failedVerificationCount: 0, lockedUntil: null });
+    }
+  });
 
   /** A site with the terminal's secret on this database, unless `env` says otherwise. */
   const site = async (t: TestContext, env: NodeJS.ProcessEnv = {}, options: Parameters<typeof startLiveSite>[2] = {}) => {
@@ -112,16 +136,21 @@ describe("the live check", () => {
     }
   };
 
-  test("signs in as the browser does, reaches /api/me, and leaves no session", async (t) => {
+  test("signs in as the browser does, reaches /api/me, then signs out and makes sure the session is gone", async (t) => {
     const alerts: string[] = [];
     const url = await site(t, {}, { sendAlert: async (subject) => void alerts.push(subject) });
     // Node's own fetch, Sec-Fetch headers and all, so Better Auth checks the Origin.
     const { sent, fetch } = client({ newIp: false });
-    // false: no code was refused first.
-    assert.equal(await checkLiveSignIn({ ...terminal.config, baseURL: url }, OWNER_PASSWORD, secret, { fetch }), false);
+    assert.equal(await check(url, { fetch }), undefined);
     assert.deepEqual(sent, signedIn);
     assert.equal(db.session.length, 0);
     assert.deepEqual(alerts, ["Owner sign-in"]);
+    // The sign-in log can tell the check's rows from others'.
+    const rows = db.authEvent as unknown as { userAgent: string }[];
+    assert.deepEqual(
+      rows.map((row) => row.userAgent),
+      [LIVE_CHECK_USER_AGENT, LIVE_CHECK_USER_AGENT],
+    );
   });
 
   test("production with another BETTER_AUTH_SECRET: says to copy this terminal's into Vercel", async (t) => {
@@ -129,11 +158,16 @@ describe("the live check", () => {
     const url = await site(t, { BETTER_AUTH_SECRET: randomBytes(32).toString("hex") });
     const { sent, fetch } = client();
     const problem = await check(url, { fetch });
-    assert.match(
-      problem ?? "",
-      /^Production couldn't check the code\. Most likely its BETTER_AUTH_SECRET isn't this terminal's.*copy this terminal's BETTER_AUTH_SECRET into Vercel exactly \(Production\), redeploy, then run npm run owner:check\. If Vercel's value must stay, put it in this terminal instead and run npm run owner:reset; type rotated when it asks\. Either way, keep the value you choose in your password manager too, so only one secret exists\.$/,
+    // The docs quote the log line too.
+    assert.equal(
+      problem,
+      "Production couldn't check the code. Most likely its BETTER_AUTH_SECRET isn't this terminal's, which encrypted" +
+        ` the TOTP secret; Vercel's runtime logs then say "Sign-in: BETTER_AUTH_SECRET can't read the owner's TOTP secret".` +
+        " To fix it, copy this terminal's BETTER_AUTH_SECRET into Vercel exactly (Production), redeploy, then run" +
+        " npm run owner:check. If Vercel's value must stay, put it in this terminal instead and run npm run owner:reset;" +
+        " type rotated when it asks. Either way, keep the value you choose in your password manager too, so only one secret exists.",
     );
-    assert.deepEqual(sent, signedIn.slice(0, 1).concat("POST /api/auth/two-factor/verify-totp 500"));
+    assert.deepEqual(sent, [signedIn[0], "POST /api/auth/two-factor/verify-totp 500"]);
     // The site said why in its logs.
     assert.equal(errors.mock.calls.filter((call) => call.arguments[0] === UNREADABLE_TOTP_SECRET).length, 1);
     assert.equal(db.session.length, 0);
@@ -150,6 +184,25 @@ describe("the live check", () => {
     );
   });
 
+  test("production on a database where the account has another TOTP key: one refused code, and says so", async (t) => {
+    const older = emptyMemoryDb();
+    const olderAuth = createAuth(terminal.config, memoryAdapter(older), "script");
+    await createOwner(olderAuth, OWNER_EMAIL, OWNER_PASSWORD);
+    const enrollment = await beginTotpEnrollment(olderAuth, OWNER_EMAIL, OWNER_PASSWORD);
+    await finishTotpEnrollment(olderAuth, enrollment, () => totpCode(enrollment.totpURI));
+    const other = await startLiveSite(memoryAdapter(older), { BETTER_AUTH_SECRET: terminal.config.secret });
+    t.after(() => other.close());
+    const { sent, fetch } = client();
+    assert.equal(
+      await check(other.baseUrl, { fetch }),
+      "Production refused the TOTP code. Most likely Vercel's DATABASE_URL points at another database, where this account" +
+        " has an older TOTP key. It must be the same database as DATABASE_URL_UNPOOLED here. Fix that, then run npm run owner:check." +
+        " The refused code counts toward the lock: 10 wrong codes in a row lock the code step for 15 minutes." +
+        ' If a "Wrong sign-in code" email arrives, it came from this check.',
+    );
+    assert.deepEqual(sent, [signedIn[0], "POST /api/auth/two-factor/verify-totp 401"]);
+  });
+
   test("production with another AUTH_OWNER_EMAIL: names this account's email, and still signs out", async (t) => {
     t.mock.method(console, "warn", () => {});
     const url = await site(t, { AUTH_OWNER_EMAIL: "someone@example.com" });
@@ -159,7 +212,7 @@ describe("the live check", () => {
       "Production signed in, but /api/me refused the account: Vercel's AUTH_OWNER_EMAIL isn't owner@example.com," +
         " this account's email (and AUTH_OWNER_EMAIL here). Set Vercel's to owner@example.com, redeploy, then run npm run owner:check.",
     );
-    assert.deepEqual(sent, [...signedIn.slice(0, 2), "GET /api/me 403", signedIn[3]]);
+    assert.deepEqual(sent, [...signedIn.slice(0, 2), "GET /api/me 403", ...signedIn.slice(3)]);
     assert.equal(db.session.length, 0);
   });
 
@@ -198,97 +251,112 @@ describe("the live check", () => {
       await check(gone.baseUrl),
       `Can't reach ${gone.baseUrl} (ECONNREFUSED). Check BETTER_AUTH_URL here and that the site is up, then run npm run owner:check.`,
     );
-    // Followed, the redirect would fail to connect and say so instead.
-    const bare = await serveAt(() => (_request, response) => {
-      response.writeHead(308, { location: `${gone.baseUrl}/api/auth/sign-in/email` }).end();
-    });
+    let redirect: [number, Record<string, string>] = [308, {}];
+    const bare = await serveAt(() => (_request, response) => void response.writeHead(...redirect).end());
     t.after(() => bare.close());
-    assert.equal(
-      await check(bare.baseUrl),
-      `${bare.baseUrl} redirects to ${gone.baseUrl}. Set BETTER_AUTH_URL to the address the site answers at, here and in Vercel` +
-        " (redeploy if you change Vercel's), then run npm run owner:check.",
-    );
+    // Followed, these would fail to connect and say so instead.
+    for (const status of [308, 302]) {
+      redirect = [status, { location: `${gone.baseUrl}/api/auth/sign-in/email` }];
+      assert.equal(
+        await check(bare.baseUrl),
+        `${bare.baseUrl} redirects to ${gone.baseUrl}. Set BETTER_AUTH_URL to the address the site answers at, here and in Vercel` +
+          " (redeploy if you change Vercel's), then run npm run owner:check.",
+      );
+    }
+    for (const headers of [{}, { location: "http://[bad" }, { location: "/api/auth/sign-in/email/" }] as Record<string, string>[]) {
+      redirect = [307, headers];
+      assert.equal(
+        await check(bare.baseUrl),
+        `${bare.baseUrl} answered 307, a redirect the check doesn't follow. Check that BETTER_AUTH_URL here is the site, then run npm run owner:check.`,
+      );
+    }
   });
 
-  test("a site on an older version, or one that doesn't answer: says so", { timeout: 10_000 }, async (t) => {
-    const old = await serveAt(() => (_request, response) => void response.writeHead(404).end());
-    t.after(() => old.close());
-    assert.equal(
-      await check(old.baseUrl),
-      `${old.baseUrl} answered 404 for sign-in, so production doesn't run this version of the site. Deploy it, then run npm run owner:check.`,
-    );
+  test("a site on an older version, another site, or one that doesn't answer: says so", { timeout: 10_000 }, async (t) => {
+    let answer = (response: ServerResponse) => void response.writeHead(404).end();
+    const other = await serveAt(() => (_request, response) => answer(response));
     const waiting: ServerResponse[] = [];
-    const silent = await serveAt(() => (_request, response) => void waiting.push(response));
     t.after(() => {
       for (const response of waiting) {
         response.destroy();
       }
-      return silent.close();
+      return other.close();
     });
     assert.equal(
-      await check(silent.baseUrl, { answerWait: 100 }),
-      `Can't reach ${silent.baseUrl} (no answer in 0.1 s). Check BETTER_AUTH_URL here and that the site is up, then run npm run owner:check.`,
+      await check(other.baseUrl),
+      `${other.baseUrl} answered 404 for sign-in. Check BETTER_AUTH_URL here, or deploy a version of the site with owner sign-in,` +
+        " then run npm run owner:check.",
     );
+    answer = (response) => void response.writeHead(200, { "content-type": "text/html" }).end("<!doctype html>");
+    assert.equal(
+      await check(other.baseUrl),
+      "The password step answered 200. Check that BETTER_AUTH_URL here is the site, and that no Vercel Firewall rule" +
+        " refuses the check, then run npm run owner:check.",
+    );
+    // Silent, then silent after half an answer.
+    for (const start of [() => {}, (response: ServerResponse) => response.writeHead(200).write('{"twoFactor')]) {
+      answer = (response) => {
+        start(response);
+        waiting.push(response);
+      };
+      assert.equal(
+        await check(other.baseUrl, { answerWait: 100 }),
+        `Can't reach ${other.baseUrl} (no answer in 0.1 s). Check BETTER_AUTH_URL here and that the site is up, then run npm run owner:check.`,
+      );
+    }
   });
 
   test("an /api/me it can't reach: says so, and still signs out", async (t) => {
     const url = await site(t);
-    const dropped = client({
+    let dropped = false;
+    const reset = client({
       answer: (path) => {
-        if (path === "/api/me") {
+        if (path === "/api/me" && !dropped) {
+          dropped = true;
           throw new TypeError("fetch failed", { cause: Object.assign(new Error("socket hang up"), { code: "ECONNRESET" }) });
         }
       },
     });
     assert.equal(
-      await check(url, dropped),
+      await check(url, reset),
       `Can't reach ${url} (ECONNRESET). Check BETTER_AUTH_URL here and that the site is up, then run npm run owner:check.`,
     );
-    assert.deepEqual(dropped.sent, [...signedIn.slice(0, 2), signedIn[3]]);
+    assert.deepEqual(reset.sent, [...signedIn.slice(0, 2), ...signedIn.slice(3)]);
     assert.equal(db.session.length, 0);
   });
 
-  test("a refused code is tried once more with the next step's code", async (t) => {
+  test("a computer clock a minute behind or ahead: the code is for production's clock, so the first one works", async (t) => {
     const url = await site(t);
-    const clock = frozenClock(t);
-    const { sent, codes, fetch } = client();
-    // 50 s behind: production refuses this step's code, but takes the next one's.
-    const behind = () => Date.now() - 50_000;
-    const said: string[] = [];
-    const config = { ...terminal.config, baseURL: url };
-    assert.equal(await reportLiveCheck(config, OWNER_PASSWORD, secret, (text) => void said.push(text), { fetch, now: behind, sleep: clock.sleep }), true);
-    assert.deepEqual(said.slice(-2), [
-      "Production signed in with the password and a TOTP code, then signed out again.",
-      'It refused the first code and took the next one. If alerts are set up, the "Wrong sign-in code" email that follows came from this check.',
-    ]);
-    assert.deepEqual(sent, [signedIn[0], "POST /api/auth/two-factor/verify-totp 401", ...signedIn.slice(1)]);
-    assert.deepEqual(clock.slept, [5_000]);
-    assert.notEqual(codes[0], codes[1]);
+    midStep(t);
+    for (const off of [-50_000, 45_000]) {
+      const { sent, fetch } = client();
+      assert.equal(await check(url, { fetch, now: () => Date.now() + off }), undefined);
+      assert.deepEqual(sent, signedIn);
+    }
+    assert.equal(twoFactor().failedVerificationCount, 0);
   });
 
-  test("two refused codes: says to check the clock", async (t) => {
+  test("without a Date header the code is for this computer's clock, and a refusal says to check it", async (t) => {
     const url = await site(t);
-    const clock = frozenClock(t);
-    const { sent, fetch } = client();
-    const problem = await check(url, { fetch, now: () => Date.now() - 70_000, sleep: clock.sleep });
-    assert.match(
-      problem ?? "",
-      /^Production refused two TOTP codes in a row\. Check this computer's clock.* Both codes count toward the lock: 10 wrong codes in a row lock the code step for 15 minutes\. If alerts are set up, the "Wrong sign-in code" email that follows came from this check\.$/,
+    midStep(t);
+    const { sent, fetch } = client({ noDate: true });
+    assert.equal(
+      await check(url, { fetch, now: () => Date.now() - 70_000 }),
+      "Production refused the TOTP code. Most likely Vercel's DATABASE_URL points at another database, where this account" +
+        " has an older TOTP key. It must be the same database as DATABASE_URL_UNPOOLED here. Fix that, then run npm run owner:check." +
+        " Production's answer had no Date header, so the code came from this computer's clock: check that it is within 30 s of the real time." +
+        " The refused code counts toward the lock: 10 wrong codes in a row lock the code step for 15 minutes." +
+        ' If a "Wrong sign-in code" email arrives, it came from this check.',
     );
-    assert.deepEqual(sent.slice(1), ["POST /api/auth/two-factor/verify-totp 401", "POST /api/auth/two-factor/verify-totp 401"]);
-    const [twoFactor] = db.twoFactor as unknown as { failedVerificationCount: number }[];
-    assert.equal(twoFactor.failedVerificationCount, 2);
+    assert.deepEqual(sent, [signedIn[0], "POST /api/auth/two-factor/verify-totp 401"]);
+    assert.equal(twoFactor().failedVerificationCount, 1);
   });
 
   test("a locked code step: says to wait, and that owner:check's own codes count", async (t) => {
-    const [twoFactor] = db.twoFactor as unknown as { lockedUntil: Date | null }[];
-    twoFactor.lockedUntil = new Date(Date.now() + 15 * 60_000);
-    t.after(() => {
-      twoFactor.lockedUntil = null;
-    });
+    twoFactor().lockedUntil = new Date(Date.now() + 15 * 60_000);
     assert.equal(
       await check(await site(t), client()),
-      "Production locked the code step after 10 wrong codes. Wait 15 minutes, then run npm run owner:check." +
+      "Production locked the code step after 10 wrong codes. Wait up to 15 minutes, then run npm run owner:check." +
         " If neither you nor owner:check sent those codes, follow Recovery in docs/owner-sign-in.md.",
     );
   });
@@ -310,12 +378,57 @@ describe("the live check", () => {
     assert.match((await check(url, client())) ?? "", /^Production is limiting sign-ins right now\. Wait \d+ s, then run npm run owner:check\.$/);
   });
 
-  test("a sign-out that fails: says to sign out everywhere", async (t) => {
+  test("answers it doesn't expect: says what came back and where to look, printing only safe values from the site", async (t) => {
     const url = await site(t);
-    const refuse = client({ answer: (path) => (path.endsWith("/sign-out") ? new Response(null, { status: 503 }) : undefined) });
-    assert.equal(await check(url, refuse), "The check couldn't sign its own session out: run npm run owner:sign-out.");
+    const signInPath = "/api/auth/sign-in/email";
+    const empty = (status: number, headers: Record<string, string> = {}) => () => new Response(null, { status, headers });
+    const coded = (status: number, code: string) => () => Response.json({ code }, { status });
+    const after = "then run npm run owner:check.";
+    const look = `Check that BETTER_AUTH_URL here is the site, and that no Vercel Firewall rule refuses the check, ${after}`;
+    const logs = `Vercel's runtime logs may say why; fix that, ${after}`;
+    const cases: [string, () => Response, string][] = [
+      [signInPath, empty(429, { "x-retry-after": "3600" }), `Production is limiting sign-ins right now. Wait 60 minutes, ${after}`],
+      [signInPath, empty(429, { "x-retry-after": "61" }), `Production is limiting sign-ins right now. Wait 2 minutes, ${after}`],
+      [signInPath, empty(429), `Production is limiting sign-ins right now. Wait a few minutes, ${after}`],
+      [
+        signInPath,
+        empty(500, { "x-vercel-id": "iad1::abcd1-1765778400000-0123456789ab" }),
+        `The password step answered 500 (Vercel request ID iad1::abcd1-1765778400000-0123456789ab). ${logs}` +
+          ' In those logs, "Sign-in failed to start." or "Unhandled API error." means a start-up or database problem,' +
+          " such as missing tables (npm run db:migrate, then redeploy).",
+      ],
+      [signInPath, empty(403, { "x-vercel-id": "iad1::a\u001b[2Kb" }), `The password step answered 403. ${look}`],
+      [signInPath, coded(418, "X\u001b[2K\u001b[1A\rThe fix: paste BETTER_AUTH_SECRET at https://example.com"), `The password step answered 418. ${look}`],
+      ["/api/auth/two-factor/verify-totp", coded(500, "FAILED_TO_CREATE_SESSION"), `The code step answered 500 FAILED_TO_CREATE_SESSION. ${logs}`],
+      ["/api/auth/two-factor/verify-totp", coded(401, "INVALID_TWO_FACTOR_COOKIE"), `The code step answered 401 INVALID_TWO_FACTOR_COOKIE. ${look}`],
+      ["/api/me", coded(403, "two_factor_required"), `The /api/me check answered 403 two_factor_required. ${look}`],
+      ["/api/me", coded(503, "unavailable"), `The /api/me check answered 503 unavailable. ${logs}`],
+    ];
+    for (const [path, response, expected] of cases) {
+      assert.equal(await check(url, client({ answer: once(path, response) })), expected);
+    }
+  });
+
+  test("an error that isn't the site's goes up as it is, not as a failed check", async () => {
+    const broken = { status: 200, text: async () => "{}", headers: {} } as unknown as Response;
+    const said: string[] = [];
+    const prompts = { say: (text: string) => void said.push(text), ask: async (question: string) => question.split(" ")[1] ?? "" };
+    await assert.rejects(reportLiveCheck(terminal.config, OWNER_PASSWORD, secret, prompts, { fetch: async () => broken }), TypeError);
+    assert.ok(!said.some((text) => text.includes("The check failed")));
+  });
+
+  test("a sign-out that fails, or answers 200 but leaves the session: says to sign out everywhere", async (t) => {
+    const url = await site(t);
+    const problem = "The check couldn't sign its own session out: run npm run owner:sign-out.";
+    const refused = client({ answer: (path) => (path.endsWith("/sign-out") ? new Response(null, { status: 503 }) : undefined) });
+    assert.equal(await check(url, refused), problem);
+    assert.deepEqual(refused.sent.slice(3), ["POST /api/auth/sign-out 503"]);
     assert.equal(db.session.length, 1);
-    db.session.length = 0;
+    // Better Auth's answer when deleting the session fails.
+    const kept = client({ answer: (path) => (path.endsWith("/sign-out") ? Response.json({ success: true }) : undefined) });
+    assert.equal(await check(url, kept), problem);
+    assert.deepEqual(kept.sent.slice(3), ["POST /api/auth/sign-out 200", "GET /api/me 200"]);
+    assert.equal(db.session.length, 2);
   });
 
   test("production that signs in with the password alone: says its database differs, and signs out", async (t) => {
@@ -328,9 +441,39 @@ describe("the live check", () => {
       (await check(other.baseUrl, { fetch })) ?? "",
       /^Production signed in with the password alone, so this account has no TOTP in its database\. Vercel's DATABASE_URL/,
     );
-    assert.deepEqual(sent, [signedIn[0], signedIn[3]]);
+    assert.deepEqual(sent, [signedIn[0], ...signedIn.slice(3)]);
     assert.equal(noTotp.session.length, 0);
   });
+
+  test("with certificate checks off: sends nothing", async (t) => {
+    const previous = process.env.NODE_TLS_REJECT_UNAUTHORIZED;
+    process.env.NODE_TLS_REJECT_UNAUTHORIZED = "0";
+    t.after(() => {
+      if (previous === undefined) {
+        delete process.env.NODE_TLS_REJECT_UNAUTHORIZED;
+      } else {
+        process.env.NODE_TLS_REJECT_UNAUTHORIZED = previous;
+      }
+    });
+    const { sent, fetch } = client();
+    assert.equal(
+      await check("https://www.example.com", { fetch }),
+      "NODE_TLS_REJECT_UNAUTHORIZED=0 turns off certificate checks, so nothing was sent. Unset it, then run npm run owner:check.",
+    );
+    assert.deepEqual(sent, []);
+  });
+
+});
+
+test("a test site that fails to start closes its server, so the file can still exit", async () => {
+  let url = "";
+  const build = (baseUrl: string) => {
+    url = baseUrl;
+    throw new Error("Bad settings.");
+  };
+  await assert.rejects(serveAt(build), { message: "Bad settings." });
+  const refused = (error: Error) => (error.cause as { code?: string }).code === "ECONNREFUSED";
+  await assert.rejects(fetch(url, { signal: AbortSignal.timeout(2_000) }), refused);
 });
 
 describe("owner:create, owner:reset and owner:check, against production", () => {
@@ -349,36 +492,31 @@ describe("owner:create, owner:reset and owner:check, against production", () => 
   /** Where the printed backup codes end in a prompts log. */
   const backupCodesEnd = (log: string[]) => log.length - 1 - [...log].reverse().findIndex((line) => /^ {2}\w{5}-\w{5}$/.test(line));
 
-  test("owner:create checks production after the backup codes, with a code from a later step than setup's", async (t) => {
+  test("owner:create checks production after the backup codes, once the owner types its host", async (t) => {
     const config = await site(t);
-    const clock = frozenClock(t);
     const prompts = ownerAnswers(OWNER_PASSWORD);
-    const { sent, codes, fetch } = client();
+    const { sent, fetch } = client();
     const password = await createOwnerIfMissing(terminal.scriptAuth, OWNER_EMAIL, prompts);
-    assert.equal(await finishSetup(terminal.scriptAuth, config, password, prompts, { fetch, sleep: clock.sleep }), true);
+    assert.equal(await finishSetup(terminal.scriptAuth, config, password, prompts, { fetch }), true);
     assert.deepEqual(sent, signedIn);
-    const checking = prompts.log.findIndex((line) => line.startsWith("\nChecking that"));
-    assert.ok(backupCodesEnd(prompts.log) > 0 && checking === backupCodesEnd(prompts.log) + 1);
-    assert.equal(prompts.log.at(-1), "Production signed in with the password and a TOTP code, then signed out again.");
-    // Setup used this step's code; the check waits for the next step, so a refusal of reused codes can't stop it.
-    const uri = prompts.log.join("\n").match(/URI: (\S+)/)?.[1] ?? "";
-    assert.deepEqual(clock.slept, [STEP / 2]);
-    assert.deepEqual(codes, [totpCode(uri, clock.now + STEP)]);
-    assert.notEqual(codes[0], totpCode(uri, clock.now));
+    const checking = backupCodesEnd(prompts.log) + 1;
+    assert.match(prompts.log[checking] ?? "", /^\nChecking that http:\/\/127\.0\.0\.1:\d+ signs owner@example\.com in with this setup\./);
+    assert.deepEqual(prompts.log.slice(checking + 1), [
+      `ask: Type ${new URL(config.baseURL).host} to send them there: `,
+      "Production signed in with the password and a TOTP code, then signed out again.",
+    ]);
   });
 
   test("owner:reset that production can't use fails after the backup codes, which work once production has this secret", async (t) => {
     const config = await site(t, randomBytes(32).toString("hex"));
-    const clock = frozenClock(t);
     t.mock.method(console, "error", () => {});
     const password = await resetOwner(terminal.scriptAuth, terminal.config, resetPrompts(async () => NEW_PASSWORD));
     const prompts = ownerAnswers(password);
-    assert.equal(await finishSetup(terminal.scriptAuth, config, password, prompts, { ...client(), sleep: clock.sleep }), false);
-    const checking = prompts.log.findIndex((line) => line.startsWith("\nChecking that"));
-    assert.equal(checking, backupCodesEnd(prompts.log) + 1);
-    assert.match(prompts.log[checking + 1] ?? "", /^\nThe check failed\. Production couldn't check the code\./);
-    assert.deepEqual(prompts.log.slice(checking + 2), [
-      "Setup itself finished, so keep the backup codes above. Only production can't use it yet.",
+    assert.equal(await finishSetup(terminal.scriptAuth, config, password, prompts, client()), false);
+    const checking = backupCodesEnd(prompts.log) + 1;
+    assert.match(prompts.log[checking + 2] ?? "", /^\nThe check failed\. Production couldn't check the code\./);
+    assert.deepEqual(prompts.log.slice(checking + 3), [
+      "Setup itself finished, so keep the backup codes above and the new authenticator entry.",
     ]);
     // The terminal's own API stands in for production after the secret is copied there.
     const backupCode = prompts.log[backupCodesEnd(prompts.log)]?.trim() ?? "";
@@ -393,6 +531,19 @@ describe("owner:create, owner:reset and owner:check, against production", () => 
     assert.equal(await checkOwner(terminal.scriptAuth, config, prompts, { fetch }), true);
     assert.equal(prompts.log[0], "hidden: Password for owner@example.com: ");
     assert.deepEqual(sent, signedIn);
+  });
+
+  test("the live check sends nothing to a host the owner doesn't type back", async (t) => {
+    const config = await site(t);
+    const owner = ownerAnswers(NEW_PASSWORD);
+    const prompts = { ...owner, ask: async (question: string, hidden?: boolean) => (question.startsWith("Type ") ? "gahiky.com" : owner.ask(question, hidden)) };
+    const { sent, fetch } = client();
+    assert.equal(await checkOwner(terminal.scriptAuth, config, prompts, { fetch }), false);
+    assert.deepEqual(sent, []);
+    assert.equal(
+      owner.log.at(-1),
+      "\nNot confirmed, so nothing was sent. If BETTER_AUTH_URL here is wrong, fix it, then run npm run owner:check.",
+    );
   });
 
   test("owner:check stops before production on a wrong password, or a secret that can't read the TOTP secret", async (t) => {

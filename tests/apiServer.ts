@@ -15,14 +15,18 @@ export async function serveAt(build: (baseUrl: string) => RequestListener) {
   }
 
   const baseUrl = `http://127.0.0.1:${address.port}`;
-  server.on("request", build(baseUrl));
-  return {
-    baseUrl,
-    close: () =>
-      new Promise<void>((resolve, reject) => {
-        server.close((error) => (error ? reject(error) : resolve()));
-      }),
-  };
+  const close = () =>
+    new Promise<void>((resolve, reject) => {
+      server.close((error) => (error ? reject(error) : resolve()));
+    });
+  try {
+    server.on("request", build(baseUrl));
+  } catch (error) {
+    // Else the open server keeps the test file from exiting.
+    await close();
+    throw error;
+  }
+  return { baseUrl, close };
 }
 
 export const startApiServer = (app: Express) => serveAt(() => app);

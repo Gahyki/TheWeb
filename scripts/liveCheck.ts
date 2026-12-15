@@ -1,13 +1,16 @@
 // Signs in to BETTER_AUTH_URL the way the browser does, to show that
 // production can use what the owner scripts wrote.
-import { setTimeout as delay } from "node:timers/promises";
 import { createOTP } from "@better-auth/utils/otp";
 import type { AuthConfig } from "../server/authConfig.js";
+import { UNREADABLE_TOTP_SECRET } from "../server/authLog.js";
 import { SIGN_IN_BUDGET } from "../server/signInBudget.js";
+import type { Prompts } from "./ownerSetup.js";
 
 /** The two-factor plugin's default code step, which server/betterAuth.ts keeps. */
 const STEP = 30_000;
 const ANSWER_WAIT = 30_000;
+/** Tells the check's own rows in the sign-in log and its emails from others'. The client sets it, so it proves nothing. */
+export const LIVE_CHECK_USER_AGENT = "TheWeb owner live check";
 
 /** The terminal's settings the check uses: where production is, and the owner it signs in. */
 export type SiteConfig = Pick<AuthConfig, "baseURL" | "ownerEmail">;
@@ -15,19 +18,23 @@ export type SiteConfig = Pick<AuthConfig, "baseURL" | "ownerEmail">;
 export type LiveCheckOptions = {
   fetch?: typeof fetch;
   now?: () => number;
-  sleep?: (ms: number) => Promise<unknown>;
   answerWait?: number;
-  /** When setup just accepted a code: the check starts at the next code step, so a refusal of reused codes can't stop it. */
-  codeUsedAt?: number;
 };
 
 /** A problem the owner can fix; the message says what to do. */
 export class LiveCheckError extends Error {}
 
-type Answer = { status: number; key: string; body: Record<string, unknown>; retryAfter: string | null };
+/** `offset` is production's clock minus this computer's, from the Date header. */
+type Answer = {
+  status: number;
+  key: string;
+  body: Record<string, unknown>;
+  retryAfter: string | null;
+  requestId: string;
+  offset?: number;
+};
 
 const RECHECK = "then run npm run owner:check";
-const WRONG_CODE_EMAIL = "If alerts are set up, the \"Wrong sign-in code\" email that follows came from this check.";
 const SAME_DATABASE =
   "Vercel's DATABASE_URL must point at the same database as DATABASE_URL_UNPOOLED here." +
   ` Fix Vercel's, redeploy, ${RECHECK}.`;
@@ -43,6 +50,18 @@ function reason(error: unknown, wait: number) {
   return error instanceof Error ? error.message : String(error);
 }
 
+/** A value from the site if it is safe to print (no spaces, line breaks or terminal escapes), else "". */
+const printable = (value: unknown) => (typeof value === "string" && /^[\w:.-]{1,128}$/.test(value) ? value : "");
+
+function fieldsOf(text: string): Record<string, unknown> {
+  try {
+    const json: unknown = JSON.parse(text);
+    return typeof json === "object" && json !== null ? (json as Record<string, unknown>) : {};
+  } catch {
+    return {};
+  }
+}
+
 function waitText(retryAfter: string | null) {
   const seconds = Number(retryAfter);
   if (!Number.isInteger(seconds) || seconds < 1) {
@@ -51,8 +70,15 @@ function waitText(retryAfter: string | null) {
   return seconds > 60 ? `${Math.ceil(seconds / 60)} minutes` : `${seconds} s`;
 }
 
-const answered = (step: string, answer: Answer) =>
-  `The ${step} answered ${answer.key.trim()}. Vercel's runtime logs say why. Fix that, ${RECHECK}.`;
+/** For answers the check doesn't expect: what came back, and where to look. */
+function answered(step: string, answer: Answer) {
+  const id = answer.requestId ? ` (Vercel request ID ${answer.requestId})` : "";
+  const look =
+    answer.status >= 500
+      ? "Vercel's runtime logs may say why; fix that"
+      : "Check that BETTER_AUTH_URL here is the site, and that no Vercel Firewall rule refuses the check";
+  return `The ${step} answered ${answer.key.trim()}${id}. ${look}, ${RECHECK}.`;
+}
 
 function passwordStepProblem(answer: Answer, email: string, url: string) {
   switch (answer.key) {
@@ -72,40 +98,43 @@ function passwordStepProblem(answer: Answer, email: string, url: string) {
     );
   }
   if (answer.status === 404) {
-    return `${url} answered 404 for sign-in, so production doesn't run this version of the site. Deploy it, ${RECHECK}.`;
+    return `${url} answered 404 for sign-in. Check BETTER_AUTH_URL here, or deploy a version of the site with owner sign-in, ${RECHECK}.`;
   }
   if (answer.status === 429) {
     return `Production is limiting sign-ins right now. Wait ${waitText(answer.retryAfter)}, ${RECHECK}.`;
   }
-  return (
-    `${answered("password step", answer)} "Sign-in failed to start." or "Unhandled API error." there` +
-    " means a start-up or database problem, such as missing tables (npm run db:migrate, then redeploy)."
-  );
+  const problem = answered("password step", answer);
+  return answer.status >= 500
+    ? `${problem} In those logs, "Sign-in failed to start." or "Unhandled API error." means a start-up or database` +
+        " problem, such as missing tables (npm run db:migrate, then redeploy)."
+    : problem;
 }
 
-function codeStepProblem(answer: Answer) {
+function codeStepProblem(answer: Answer, ownClock: boolean) {
   switch (answer.key) {
     case "500 ":
       return (
         "Production couldn't check the code. Most likely its BETTER_AUTH_SECRET isn't this terminal's, which" +
-        " encrypted the TOTP secret; Vercel's runtime logs then say \"BETTER_AUTH_SECRET can't read the owner's TOTP secret\"." +
+        ` encrypted the TOTP secret; Vercel's runtime logs then say "${UNREADABLE_TOTP_SECRET.split(";")[0]}".` +
         ` To fix it, copy this terminal's BETTER_AUTH_SECRET into Vercel exactly (Production), redeploy, ${RECHECK}.` +
         " If Vercel's value must stay, put it in this terminal instead and run npm run owner:reset; type rotated when it asks." +
         " Either way, keep the value you choose in your password manager too, so only one secret exists."
       );
     case "401 INVALID_CODE":
       return (
-        "Production refused two TOTP codes in a row. Check this computer's clock: it must be within 30 s of the" +
-        " real time. If it is, Vercel's DATABASE_URL may point at another database, where this account has an" +
-        ` older TOTP key. It must be the same database as DATABASE_URL_UNPOOLED here. Fix that, ${RECHECK}.` +
-        " Both codes count toward the lock: 10 wrong codes in a row lock the code step for 15 minutes." +
-        ` ${WRONG_CODE_EMAIL}`
+        "Production refused the TOTP code. Most likely Vercel's DATABASE_URL points at another database, where this" +
+        ` account has an older TOTP key. It must be the same database as DATABASE_URL_UNPOOLED here. Fix that, ${RECHECK}.` +
+        (ownClock
+          ? " Production's answer had no Date header, so the code came from this computer's clock: check that it is within 30 s of the real time."
+          : "") +
+        " The refused code counts toward the lock: 10 wrong codes in a row lock the code step for 15 minutes." +
+        ' If a "Wrong sign-in code" email arrives, it came from this check.'
       );
     case "400 TOTP_NOT_ENABLED":
       return `Production's database has no TOTP set up for this account. ${SAME_DATABASE}`;
     case "429 ACCOUNT_TEMPORARILY_LOCKED":
       return (
-        "Production locked the code step after 10 wrong codes. Wait 15 minutes, then run npm run owner:check." +
+        "Production locked the code step after 10 wrong codes. Wait up to 15 minutes, then run npm run owner:check." +
         " If neither you nor owner:check sent those codes, follow Recovery in docs/owner-sign-in.md."
       );
     default:
@@ -127,20 +156,27 @@ function ownerCheckProblem(answer: Answer, email: string) {
 
 /**
  * Signs in to BETTER_AUTH_URL with the password and a code from the TOTP
- * secret, reads /api/me, then signs out. Resolves to whether production
- * refused a code first. Throws a LiveCheckError that says what to fix; it
- * never prints the password, the secret or a cookie.
+ * secret, reads /api/me, then signs out and makes sure the session is gone.
+ * Throws a LiveCheckError that says what to fix; it never prints the
+ * password, the secret or a cookie.
  */
 export async function checkLiveSignIn(
   { baseURL, ownerEmail }: SiteConfig,
   password: string,
   totpSecret: string,
-  { fetch: send = fetch, now = () => Date.now(), sleep = delay, answerWait = ANSWER_WAIT, codeUsedAt }: LiveCheckOptions = {},
+  { fetch: send = fetch, now = () => Date.now(), answerWait = ANSWER_WAIT }: LiveCheckOptions = {},
 ) {
+  if (process.env.NODE_TLS_REJECT_UNAUTHORIZED === "0") {
+    throw new LiveCheckError(
+      `NODE_TLS_REJECT_UNAUTHORIZED=0 turns off certificate checks, so nothing was sent. Unset it, ${RECHECK}.`,
+    );
+  }
   const cookies = new Map<string, string>();
+  const cookieHeader = () => [...cookies].map(([name, value]) => `${name}=${value}`).join("; ");
 
-  const call = async (method: "GET" | "POST", path: string, body?: object): Promise<Answer> => {
+  const call = async (method: "GET" | "POST", path: string, body?: object, cookie = cookieHeader()): Promise<Answer> => {
     let response: Response;
+    let text: string;
     try {
       response = await send(new URL(path, baseURL), {
         method,
@@ -149,11 +185,13 @@ export async function checkLiveSignIn(
         signal: AbortSignal.timeout(answerWait),
         headers: {
           origin: baseURL,
+          "user-agent": LIVE_CHECK_USER_AGENT,
           ...(body ? { "content-type": "application/json" } : {}),
-          ...(cookies.size > 0 ? { cookie: [...cookies].map(([name, value]) => `${name}=${value}`).join("; ") } : {}),
+          ...(cookie ? { cookie } : {}),
         },
         body: body && JSON.stringify(body),
       });
+      text = await response.text();
     } catch (error) {
       throw new LiveCheckError(
         `Can't reach ${baseURL} (${reason(error, answerWait)}). Check BETTER_AUTH_URL here and that the site is up, ${RECHECK}.`,
@@ -169,34 +207,37 @@ export async function checkLiveSignIn(
       }
     }
     if (response.status >= 300 && response.status < 400) {
-      const target = new URL(response.headers.get("location") ?? "/", baseURL).origin;
+      const location = response.headers.get("location") ?? "";
+      // "null" for an address it can't read, or one without an origin.
+      const target = URL.canParse(location, baseURL) ? new URL(location, baseURL).origin : "null";
       throw new LiveCheckError(
-        `${baseURL} redirects to ${target}. Set BETTER_AUTH_URL to the address the site answers at, here and in Vercel` +
-          ` (redeploy if you change Vercel's), ${RECHECK}.`,
+        target === "null" || target === baseURL
+          ? `${baseURL} answered ${response.status}, a redirect the check doesn't follow. Check that BETTER_AUTH_URL here is the site, ${RECHECK}.`
+          : `${baseURL} redirects to ${target}. Set BETTER_AUTH_URL to the address the site answers at, here and in Vercel` +
+              ` (redeploy if you change Vercel's), ${RECHECK}.`,
       );
     }
-    const json: unknown = await response.json().catch(() => null);
-    const fields = typeof json === "object" && json !== null ? (json as Record<string, unknown>) : {};
-    const code = typeof fields.code === "string" ? fields.code : "";
-    return { status: response.status, key: `${response.status} ${code}`, body: fields, retryAfter: response.headers.get("x-retry-after") };
+    const fields = fieldsOf(text);
+    const date = Date.parse(response.headers.get("date") ?? "");
+    return {
+      status: response.status,
+      key: `${response.status} ${printable(fields.code)}`,
+      body: fields,
+      retryAfter: response.headers.get("x-retry-after"),
+      requestId: printable(response.headers.get("x-vercel-id")),
+      offset: Number.isNaN(date) ? undefined : date - now(),
+    };
   };
 
-  /** Ends the check's session; the problems so far, plus one if that fails. */
+  /** Ends the check's session and makes sure it is gone; the problems so far, plus one if it isn't. */
   const signOut = async (problems: string[]) => {
+    const session = cookieHeader();
     const out = await call("POST", "/api/auth/sign-out", {}).catch(() => undefined);
-    return out?.status === 200
+    // Better Auth answers 200 even if it couldn't delete the session, so /api/me tries the old cookie.
+    const after = out?.status === 200 ? await call("GET", "/api/me", undefined, session).catch(() => undefined) : undefined;
+    return after?.key === "401 signed_out"
       ? problems
       : [...problems, "The check couldn't sign its own session out: run npm run owner:sign-out."];
-  };
-
-  const otp = createOTP(totpSecret);
-  /** The code for `step`, once this computer's clock has reached it. */
-  const codeAt = async (step: number) => {
-    const wait = step * STEP - now();
-    if (wait > 0) {
-      await sleep(wait);
-    }
-    return otp.hotp(step);
   };
 
   const signIn = await call("POST", "/api/auth/sign-in/email", { email: ownerEmail, password });
@@ -204,20 +245,18 @@ export async function checkLiveSignIn(
     throw new LiveCheckError(passwordStepProblem(signIn, ownerEmail, baseURL));
   }
   if (signIn.body.twoFactorRedirect !== true) {
+    if (typeof signIn.body.token !== "string") {
+      throw new LiveCheckError(answered("password step", signIn));
+    }
     const alone = `Production signed in with the password alone, so this account has no TOTP in its database. ${SAME_DATABASE}`;
     throw new LiveCheckError((await signOut([alone])).join("\n"));
   }
 
-  let step = Math.max(Math.floor(now() / STEP), codeUsedAt === undefined ? 0 : Math.floor(codeUsedAt / STEP) + 1);
-  let verified = await call("POST", "/api/auth/two-factor/verify-totp", { code: await codeAt(step) });
-  const refused = verified.key === "401 INVALID_CODE";
-  if (refused) {
-    // A clock up to a minute behind, or a code just used elsewhere: the next step's code still works.
-    step += 1;
-    verified = await call("POST", "/api/auth/two-factor/verify-totp", { code: await codeAt(step) });
-  }
+  // The code for production's clock, so this computer's doesn't matter.
+  const code = await createOTP(totpSecret).hotp(Math.floor((now() + (signIn.offset ?? 0)) / STEP));
+  const verified = await call("POST", "/api/auth/two-factor/verify-totp", { code });
   if (verified.status !== 200) {
-    throw new LiveCheckError(codeStepProblem(verified));
+    throw new LiveCheckError(codeStepProblem(verified, signIn.offset === undefined));
   }
 
   const me = await call("GET", "/api/me").catch((error: unknown) => {
@@ -232,26 +271,28 @@ export async function checkLiveSignIn(
   if (problems.length > 0) {
     throw new LiveCheckError(problems.join("\n"));
   }
-  return refused;
 }
 
-/** Runs the live check and says how it went; false if production can't use the setup yet. */
+/** Asks before it sends anything, runs the live check and says how it went; false if it didn't pass. */
 export async function reportLiveCheck(
   config: SiteConfig,
   password: string,
   totpSecret: string,
-  say: (text: string) => void,
+  { say, ask }: Pick<Prompts, "say" | "ask">,
   options: LiveCheckOptions = {},
 ) {
+  const host = new URL(config.baseURL).host;
   say(
-    `\nChecking that ${config.baseURL} signs ${config.ownerEmail} in with this setup` +
-      `${options.codeUsedAt === undefined ? "" : " (it may first wait up to 30 s for a new code)"}.` +
-      " It signs in once, as the browser does, then signs out. That sends an \"Owner sign-in\" email if alerts" +
-      ` are set up, and uses one of the ${SIGN_IN_BUDGET.perHour} sign-ins allowed each hour.`,
+    `\nChecking that ${config.baseURL} signs ${config.ownerEmail} in with this setup. It sends the password and a` +
+      " TOTP code there, signs in once as the browser does, then signs out. That sends an \"Owner sign-in\" email if" +
+      ` alerts are set up, and uses one of the ${SIGN_IN_BUDGET.perHour} sign-ins allowed each hour.`,
   );
-  let refused: boolean;
+  if ((await ask(`Type ${host} to send them there: `)) !== host) {
+    say(`\nNot confirmed, so nothing was sent. If BETTER_AUTH_URL here is wrong, fix it, ${RECHECK}.`);
+    return false;
+  }
   try {
-    refused = await checkLiveSignIn(config, password, totpSecret, options);
+    await checkLiveSignIn(config, password, totpSecret, options);
   } catch (error) {
     if (!(error instanceof LiveCheckError)) {
       throw error;
@@ -260,8 +301,5 @@ export async function reportLiveCheck(
     return false;
   }
   say("Production signed in with the password and a TOTP code, then signed out again.");
-  if (refused) {
-    say(`It refused the first code and took the next one. ${WRONG_CODE_EMAIL}`);
-  }
   return true;
 }

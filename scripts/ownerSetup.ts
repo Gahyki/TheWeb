@@ -1,7 +1,7 @@
 import { isAPIError } from "better-auth/api";
 import type { AuthConfig } from "../server/authConfig.js";
 import type { Auth } from "../server/betterAuth.js";
-import { readTotpSecret } from "../server/totpSecret.js";
+import { decryptTotpSecret } from "../server/totpSecret.js";
 import { type LiveCheckOptions, reportLiveCheck, type SiteConfig } from "./liveCheck.js";
 
 export type Enrollment = { userId: string; headers: Headers; totpURI: string; backupCodes: string[] };
@@ -190,34 +190,42 @@ async function isCurrentPassword(auth: Auth, email: string, password: string) {
   return hash ? context.password.verify({ hash, password }) : false;
 }
 
-/** Whether this BETTER_AUTH_SECRET can read the owner's TOTP secret; true if there is none. */
-async function readsTotpSecret(auth: Auth, email: string) {
+/** The owner and their TOTP row, if any. */
+async function ownerTotpRow(auth: Auth, email: string) {
   const { context, user } = await requireOwner(auth, email);
-  const totp = await readTotpSecret(context, user.id);
-  return totp === null || totp.secret !== undefined;
+  const row = await context.adapter.findOne<{ secret: string }>({
+    model: "twoFactor",
+    where: [{ field: "userId", value: user.id }],
+  });
+  return { context, user, row };
+}
+
+/** Whether this BETTER_AUTH_SECRET can read the owner's TOTP secret; true if there is none. */
+async function canReadTotpSecret(auth: Auth, email: string) {
+  const { context, row } = await ownerTotpRow(auth, email);
+  return !row || (await decryptTotpSecret(context, row.secret)) !== undefined;
 }
 
 /** The owner's TOTP secret as this BETTER_AUTH_SECRET reads it; if it can't, the error says what to fix. */
 async function ownerTotpSecret(auth: Auth, email: string) {
-  const { context, user } = await requireOwner(auth, email);
-  const totp = (user as { twoFactorEnabled?: boolean | null }).twoFactorEnabled
-    ? await readTotpSecret(context, user.id)
-    : null;
-  if (!totp) {
+  const { context, user, row } = await ownerTotpRow(auth, email);
+  if (!row || !(user as { twoFactorEnabled?: boolean | null }).twoFactorEnabled) {
     throw new Error(`Two-factor sign-in isn't set up for ${email}. Run npm run owner:create.`);
   }
-  if (totp.secret === undefined) {
+  const secret = await decryptTotpSecret(context, row.secret);
+  if (secret === undefined) {
     throw new Error(
       "This BETTER_AUTH_SECRET can't read the TOTP secret, so it isn't the secret used at setup." +
         " Load that one (your password manager's copy) and run this again. If it's lost, follow Recovery in docs/owner-sign-in.md.",
     );
   }
-  return totp.secret;
+  return secret;
 }
 
 /**
  * The end of owner:create and owner:reset: sets up TOTP, prints the backup
- * codes, then checks that production can sign in with them. False if it can't yet.
+ * codes, then checks that production signs in with the password and the new
+ * TOTP secret. False if the check didn't pass.
  */
 export async function finishSetup(
   auth: Auth,
@@ -227,24 +235,23 @@ export async function finishSetup(
   options: LiveCheckOptions = {},
 ) {
   await enrollTotp(auth, config.ownerEmail, password, prompts);
-  const codeUsedAt = (options.now ?? Date.now)();
   const secret = await ownerTotpSecret(auth, config.ownerEmail);
-  if (await reportLiveCheck(config, password, secret, prompts.say, { ...options, codeUsedAt })) {
+  if (await reportLiveCheck(config, password, secret, prompts, options)) {
     return true;
   }
-  prompts.say("Setup itself finished, so keep the backup codes above. Only production can't use it yet.");
+  prompts.say("Setup itself finished, so keep the backup codes above and the new authenticator entry.");
   return false;
 }
 
-/** owner:check: signs in on the live site with the password and this terminal's setup. False if production can't use it yet. */
-export async function checkOwner(auth: Auth, config: SiteConfig, { say, ask }: Prompts, options: LiveCheckOptions = {}) {
+/** owner:check: signs in on the live site with the password and this terminal's setup. False if the check didn't pass. */
+export async function checkOwner(auth: Auth, config: SiteConfig, prompts: Prompts, options: LiveCheckOptions = {}) {
   const secret = await ownerTotpSecret(auth, config.ownerEmail);
-  const password = await ask(`Password for ${config.ownerEmail}: `, true);
+  const password = await prompts.ask(`Password for ${config.ownerEmail}: `, true);
   // Checked here first, so a typo doesn't use up a production sign-in.
   if (!(await isCurrentPassword(auth, config.ownerEmail, password))) {
     throw new Error(`That isn't the password for ${config.ownerEmail}.`);
   }
-  return reportLiveCheck(config, password, secret, say, options);
+  return reportLiveCheck(config, password, secret, prompts, options);
 }
 
 /**
@@ -273,7 +280,7 @@ export async function resetOwner(
     throw new Error("More than one account exists; nothing changed.");
   }
   if (
-    !(await readsTotpSecret(auth, email)) &&
+    !(await canReadTotpSecret(auth, email)) &&
     (await prompts.ask(
       "This BETTER_AUTH_SECRET can't read the current TOTP secret. If you made a new secret on purpose, type rotated: ",
     )) !== "rotated"

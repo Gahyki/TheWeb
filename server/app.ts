@@ -66,6 +66,7 @@ export function createApp(options: AppOptions = {}) {
   const sendAlert =
     options.sendAlert ??
     (smtpConfig ? (subject: string, text: string) => sendOwnerAlert(smtpConfig, subject, text) : undefined);
+  const signInLog = createSignInLog(sendAlert);
   const profileBirthMonth = parseProfileBirthMonth(
     env.PROFILE_BIRTH_YEAR,
     env.PROFILE_BIRTH_MONTH,
@@ -101,7 +102,6 @@ export function createApp(options: AppOptions = {}) {
     console.error("Sign-in is not configured.", authSettings.error);
   }
   const authConfig = "config" in authSettings ? authSettings.config : undefined;
-  const signInLog = createSignInLog(sendAlert, authConfig?.ownerEmail);
   let auth: Auth | undefined;
   const getAuth = () => {
     if (authConfig && !auth) {

@@ -27,6 +27,8 @@ export type RegistrationState =
 
 export type MemberRegistration = {
   readonly state: RegistrationState;
+  /** The request out, if any, which answers with the next state; a dialog opened again shows it. */
+  readonly pending: Promise<RegistrationState> | null;
   check(signal?: AbortSignal): Promise<RegistrationState>;
   setPassword(password: string, repeat: string): Promise<RegistrationState>;
   confirm(code: string): Promise<RegistrationState>;
@@ -85,7 +87,7 @@ export function createMemberRegistration(
   // A finish with no answer, or a fault other than a rolled-back write, may have made the account.
   let finishUnanswered = false;
 
-  const from = oneAtATime(
+  const { from, pending } = oneAtATime(
     () => state,
     (next) => {
       state = next;
@@ -117,6 +119,10 @@ export function createMemberRegistration(
   return {
     get state() {
       return state;
+    },
+
+    get pending() {
+      return pending();
     },
 
     check: (signal) =>

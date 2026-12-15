@@ -15,6 +15,12 @@ import { QrCode } from "./QrCode";
 import { DialogColumn, StatusLines, useStepFocus, useStepRunner } from "./SignInDialog";
 
 const CHECKING = "Checking the invite…";
+const SETTING_UP = "Setting up…";
+const CREATING = "Creating your account…";
+
+/** What shows while the step's request is out: a start, a finish, else a check. */
+const sending = (step: RegistrationState["step"]) =>
+  step === "password" ? SETTING_UP : step === "code" ? CREATING : CHECKING;
 
 /** A step's state without its error or invalid field; an ended invite keeps its message, which is all it shows. */
 function withoutMessages(state: RegistrationState): RegistrationState {
@@ -69,6 +75,11 @@ export default function RegisterDialog({
   const done = useMemo<RegistrationState | null>(() => finished && { step: "done", ...finished }, [finished]);
   // The link's flow, so a reopened dialog goes on at its step and key; a finished one shows only its codes.
   const [flow] = useState(() => registrationFlowOf(id) ?? createMemberRegistration(null));
+  // A request still out from a closed dialog, read with the state this one starts at, so this one shows its answer.
+  const [left] = useState(() => {
+    const answer = flow.pending;
+    return answer && { answer, says: sending(flow.state.step) };
+  });
   const runner = useStepRunner<RegistrationState>(() => withoutMessages(flow.state), withoutMessages);
   const { progress, busy, run, activitySinceRun, noteActivity } = runner;
   const state = done ?? runner.state;
@@ -82,6 +93,12 @@ export default function RegisterDialog({
       document.title = ROUTE_TITLES[routeOf(useSiteStore.getState())];
     };
   }, []);
+
+  useEffect(() => {
+    if (left) {
+      void run(() => left.answer, left.says);
+    }
+  }, [left, run]);
 
   // Deferred, so StrictMode's second mount sends the only check.
   useEffect(() => {
@@ -134,7 +151,7 @@ export default function RegisterDialog({
     const repeat = form.get("repeat");
     void run(
       () => flow.setPassword(typeof password === "string" ? password : "", typeof repeat === "string" ? repeat : ""),
-      "Setting up…",
+      SETTING_UP,
     );
   };
 
@@ -148,7 +165,7 @@ export default function RegisterDialog({
         holdFinishedRegistration(id, { email: next.email, backupCodes: next.backupCodes });
       }
       return next;
-    }, "Creating your account…");
+    }, CREATING);
   };
 
   const sidewaysPhone = large && beside;

@@ -390,7 +390,7 @@ test("a call from the wrong step returns the current state and sends nothing", a
   assert.deepEqual(code.calls, []);
 });
 
-test("a call while another is out returns the current state and sends nothing, at each step", async () => {
+test("a call while another is out returns the current state and sends nothing, at each step; pending is the one out", async () => {
   const held: ((response: Response) => void)[] = [];
   const hold = () => new Promise<Response>((resolve) => held.push(resolve));
   /** Answers every request still out. */
@@ -401,28 +401,35 @@ test("a call while another is out returns the current state and sends nothing, a
   };
   const api = fakeApi({ [`POST ${CHECK}`]: hold, [`POST ${START}`]: hold, [`POST ${FINISH}`]: hold });
   const flow = createMemberRegistration(TOKEN, api.send);
+  assert.equal(flow.pending, null);
 
   const checked = flow.check();
   const again = flow.check();
+  assert.equal(flow.pending, checked, "so a dialog opened again shows its answer");
   answer(CHECKED);
   assert.deepEqual(await again, { step: "checking" });
   assert.deepEqual(await checked, PASSWORD_STEP);
+  assert.equal(flow.pending, null);
 
   const started = flow.setPassword(PASSWORD, PASSWORD);
   const other = flow.setPassword("x".repeat(12), "x".repeat(12));
   const short = flow.setPassword("short", "short");
+  assert.equal(flow.pending, started);
   answer(STARTED);
   assert.deepEqual(await other, PASSWORD_STEP);
   assert.deepEqual(await short, PASSWORD_STEP);
   assert.deepEqual(await started, CODE_STEP);
+  assert.equal(flow.pending, null);
 
   const confirmed = flow.confirm("123456");
   const twice = flow.confirm("654321");
   const malformed = flow.confirm("12345");
+  assert.equal(flow.pending, confirmed);
   answer(FINISHED);
   assert.deepEqual(await twice, CODE_STEP);
   assert.deepEqual(await malformed, CODE_STEP);
   assert.deepEqual(await confirmed, { step: "done", email: EMAIL, backupCodes: BACKUP_CODES });
+  assert.equal(flow.pending, null);
 
   assert.deepEqual(paths(api.calls), [`POST ${CHECK}`, `POST ${START}`, `POST ${FINISH}`]);
 });

@@ -68,7 +68,7 @@ function signedIn(reply: Reply<Fields> | null): SignInState | null {
 export function createSignIn(send: Send = (url, init) => fetch(url, init)): SignIn {
   let state: SignInState = { step: "password" };
   let touched = false;
-  const from = oneAtATime(
+  const { from } = oneAtATime(
     () => state,
     (next) => {
       state = next;

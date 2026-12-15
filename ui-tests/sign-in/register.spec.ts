@@ -444,7 +444,7 @@ test("closed while Create account is still out, /void shows the codes once it an
   expect(paths(api.sent), "reopened, it checks nothing").toEqual([`POST ${CHECK}`, `POST ${START}`]);
 });
 
-test("reopened while Create account is still out, the dialog is at the code step and shows the codes once it answers", async ({
+test("reopened while Create account is still out, the dialog shows it at the code step and shows the codes once it answers", async ({
   page,
 }) => {
   const api = await stubApi(page);
@@ -458,6 +458,8 @@ test("reopened while Create account is still out, the dialog is at the code step
   await page.goBack();
   await waitForSunPhase(page, "formed");
   await expect(dialog.getByLabel("Code", { exact: true })).toBeFocused();
+  await expect(dialog.getByRole("status")).toHaveText("Creating your account…");
+  await expect(dialog.getByRole("button", { name: "Create account" })).toHaveAttribute("aria-disabled", "true");
 
   finish.release();
   const codes = dialog.getByRole("list", { name: "Backup codes" });
@@ -465,6 +467,93 @@ test("reopened while Create account is still out, the dialog is at the code step
   await expect(codes.getByRole("listitem")).toHaveText(BACKUP_CODES);
   await expect(dialog.getByRole("alert")).toHaveCount(0);
   expect(paths(api.sent), "reopened, it sends nothing").toEqual([`POST ${CHECK}`, `POST ${START}`]);
+});
+
+test("reopened while Create account is still out, the dialog shows its answer, not the last try's message", async ({
+  page,
+}) => {
+  const api = await stubApi(page, { [FINISH]: refused(401, "INVALID_SETUP_CODE") });
+  const dialog = await openLink(page);
+  await toCodeStep(dialog);
+  await submitCode(dialog, "111111");
+  await expect(dialog.getByRole("alert")).toHaveText("Wrong code.");
+  const finish = await hold(page, `**${FINISH}`, { status: 503, json: { error: "Sign-in is not configured." } });
+  await submitCode(dialog, "222222");
+  await expect(dialog.getByRole("status")).toHaveText("Creating your account…");
+  await page.keyboard.press("Escape");
+  await expect(page).toHaveURL("/system");
+  await page.goBack();
+  await waitForSunPhase(page, "formed");
+  await expect(dialog.getByRole("status")).toHaveText("Creating your account…");
+  await expect(dialog.getByRole("button", { name: "Create account" })).toHaveAttribute("aria-disabled", "true");
+  await expect(dialog.getByRole("alert")).toHaveCount(0);
+  const code = dialog.getByLabel("Code", { exact: true });
+  await code.fill("333333");
+  await code.press("Enter");
+
+  finish.release();
+  await expect(dialog.getByRole("alert")).toHaveText("Registration is unavailable.");
+  await expect(code).not.toHaveAttribute("aria-invalid", "true");
+  await expect(dialog.getByRole("status")).toHaveText("");
+  const finishes = api.requests.filter((request) => request.url.endsWith(FINISH));
+  expect(finishes.map((request) => JSON.parse(request.body ?? "{}").code)).toEqual(["111111", "222222"]);
+});
+
+test("reopened while Continue is still out, the dialog shows it setting up, then the code step, with the password sent before", async ({
+  page,
+}) => {
+  const api = await stubApi(page);
+  const dialog = await openLink(page);
+  const start = await hold(page, `**${START}`, { status: 200, json: { totpURI: TOTP_URI } });
+  await dialog.getByLabel("Password", { exact: true }).fill(PASSWORD);
+  await dialog.getByLabel("Repeat password").fill(PASSWORD);
+  await dialog.getByRole("button", { name: "Continue" }).click();
+  await expect(dialog.getByRole("status")).toHaveText("Setting up…");
+  await page.keyboard.press("Escape");
+  await expect(page).toHaveURL("/system");
+  await page.goBack();
+  await waitForSunPhase(page, "formed");
+  await expect(dialog.getByLabel("Password", { exact: true })).toBeFocused();
+  await expect(dialog.getByRole("status")).toHaveText("Setting up…");
+  await expect(dialog.getByRole("button", { name: "Continue" })).toHaveAttribute("aria-disabled", "true");
+  // Typed while the first Continue is out, so it goes nowhere.
+  await dialog.getByLabel("Password", { exact: true }).fill("second password 5678");
+  await dialog.getByLabel("Repeat password").fill("second password 5678");
+  await dialog.getByLabel("Repeat password").press("Enter");
+
+  start.release();
+  await expect(dialog.getByLabel("Code", { exact: true })).toBeFocused();
+  await expect(dialog.getByText("JBSW Y3DP EHPK 3PXP JBSW Y3DP EHPK 3PXP", { exact: true })).toBeVisible();
+  await expect(dialog.getByRole("status")).toHaveText("");
+  await submitCode(dialog, "123456");
+  await expect(dialog.getByRole("list", { name: "Backup codes" })).toBeFocused();
+  expect(api.requests.filter((request) => request.url.endsWith(START))).toHaveLength(1);
+  expect(api.sent.filter((request) => request.path === FINISH).map((request) => request.body)).toEqual([
+    { token: TOKEN, password: PASSWORD, code: "123456" },
+  ]);
+});
+
+test("reopened while Try again is still out, the dialog shows it checking, then its answer", async ({ page }) => {
+  const api = await stubApi(page, { [CHECK]: { status: 503, json: { error: "Sign-in is not configured." } } });
+  const dialog = await openLink(page);
+  await expect(dialog.getByRole("alert")).toHaveText("Registration is unavailable.");
+  const retry = await hold(page, `**${CHECK}`, { status: 200, json: { email: EMAIL } });
+  await dialog.getByRole("button", { name: "Try again" }).click();
+  await expect(dialog.getByRole("status")).toHaveText("Checking the invite…");
+  await page.keyboard.press("Escape");
+  await expect(page).toHaveURL("/system");
+  await page.goBack();
+  await waitForSunPhase(page, "formed");
+  const again = dialog.getByRole("button", { name: "Try again" });
+  await expect(again).toBeFocused();
+  await expect(dialog.getByRole("status")).toHaveText("Checking the invite…");
+  await expect(again).toHaveAttribute("aria-disabled", "true");
+  await expect(dialog.getByRole("alert")).toHaveCount(0);
+
+  retry.release();
+  await expect(dialog.getByLabel("Password", { exact: true })).toBeFocused();
+  const checks = api.requests.filter((request) => request.url.endsWith(CHECK));
+  expect(checks, "reopened, it checks nothing more").toHaveLength(2);
 });
 
 test("after a Create account with no answer, a used-up invite says the account may exist, and Sign in fills in the email", async ({

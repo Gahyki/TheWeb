@@ -39,26 +39,32 @@ export async function request<Fields>(
   }
 }
 
-/** One request at a time: a call from another step, or while one is out, returns the current state and sends nothing. */
+/**
+ * One request at a time: `from` called from another step, or while one is out, returns the current
+ * state and sends nothing. `pending()` is the one out, which answers with the next state.
+ */
 export function oneAtATime<State extends { step: string }>(get: () => State, set: (state: State) => void) {
-  let out = false;
-  return async <Step extends State["step"]>(
+  let out: Promise<State> | null = null;
+  const from = <Step extends State["step"]>(
     step: Step,
     next: (current: Extract<State, { step: Step }>) => Promise<State>,
   ): Promise<State> => {
     const current = get();
     if (out || current.step !== step) {
-      return current;
+      return Promise.resolve(current);
     }
-    out = true;
-    try {
-      const state = await next(current as Extract<State, { step: Step }>);
-      set(state);
-      return state;
-    } finally {
-      out = false;
-    }
+    const sent = next(current as Extract<State, { step: Step }>)
+      .then((state) => {
+        set(state);
+        return state;
+      })
+      .finally(() => {
+        out = null;
+      });
+    out = sent;
+    return sent;
   };
+  return { from, pending: () => out };
 }
 
 export function tooMany(retryAfter: string | null) {

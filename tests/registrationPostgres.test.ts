@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { after, afterEach, beforeEach, describe, test } from "node:test";
 import { inspect } from "node:util";
 import { listInvites, newInviteToken, type OpenInvite, readInvite } from "../server/inviteStore.js";
 import { REGISTER_FINISH_PATH, REGISTER_START_PATH, setupKeyOf } from "../server/registrationContract.js";
-import { authEnv, totpCode } from "./authHarness.js";
+import { authEnv, cookieHeader, cookiesOf, OWNER_EMAIL, OWNER_PASSWORD, totpCode } from "./authHarness.js";
 import { freshDatabase, skipPostgres } from "./postgresHarness.js";
 import {
   checkCancelWhileInUse,
@@ -18,6 +19,7 @@ import {
 describe("registration on Postgres", { skip: skipPostgres }, () => {
   let database: Awaited<ReturnType<typeof freshDatabase>> | undefined;
   let harness: RegistrationApi | undefined;
+  let owner: Awaited<ReturnType<RegistrationApi["setUpOwner"]>> | undefined;
   const query = async (sql: string, values: unknown[] = []) => {
     assert.ok(database);
     return (await database.pool.query(sql, values)).rows;
@@ -33,7 +35,7 @@ describe("registration on Postgres", { skip: skipPostgres }, () => {
   beforeEach(async () => {
     database = await freshDatabase();
     harness = await startRegistrationApi(database.pool, { env: { ...authEnv(), TRUST_PROXY_HOPS: "1" } });
-    await harness.setUpOwner();
+    owner = await harness.setUpOwner();
   });
   afterEach(async () => {
     await harness?.api.close();
@@ -58,6 +60,42 @@ describe("registration on Postgres", { skip: skipPostgres }, () => {
         ["/register/finish", 200, "member"],
       ],
     );
+  });
+
+  test("the docs' SQL signs a member out, then removes them with their rows, for an email typed with capitals", async () => {
+    assert.ok(harness && owner && database);
+    const docs = await readFile(new URL("../docs/owner-sign-in.md", import.meta.url), "utf8");
+    const [signOut] = docs.match(/delete from "session" where [^`]*/) ?? [];
+    const [remove] = docs.match(/delete from "user" where [^`]*/) ?? [];
+    assert.ok(signOut && remove, "the docs' SQL is missing");
+    const { pool } = database;
+    const api = harness;
+    const run = async (sql: string, email: string) => (await pool.query(sql.replace("someone@example.com", email))).rowCount;
+    const typed = "Member@Example.com";
+    const member = await api.register();
+    const [{ id }] = await query('select "id" from "user" where "email" = $1', [MEMBER_EMAIL]);
+    const ownerIn = await api.signIn(OWNER_EMAIL, OWNER_PASSWORD, { path: "/two-factor/verify-totp", code: totpCode(owner.totpURI) });
+    const memberIn = await api.signIn(member.email, member.password, { path: "/two-factor/verify-backup-code", code: member.backupCodes[0] });
+    /** A sign-in past the password, waiting for its code: the cookie that carries it. */
+    const waitingSignIn = async () => cookieHeader(cookiesOf(await api.post("/sign-in/email", { email: member.email, password: member.password })));
+    const backupCode = (code: string, cookie: string) => api.post("/two-factor/verify-backup-code", { code }, { cookie });
+
+    const waiting = await waitingSignIn();
+    assert.equal(await run(signOut, OWNER_EMAIL), 0);
+    assert.equal(await run(signOut, typed), 1);
+    assert.equal((await api.me(memberIn.cookie)).status, 401);
+    const finished = await backupCode(member.backupCodes[1], waiting);
+    assert.equal(finished.status, 200);
+
+    const waitingAgain = await waitingSignIn();
+    assert.equal(await run(remove, OWNER_EMAIL), 0);
+    assert.equal(await run(remove, typed), 1);
+    assert.equal((await api.me(cookieHeader(cookiesOf(finished)))).status, 401);
+    assert.equal((await backupCode(member.backupCodes[2], waitingAgain)).status, 401);
+    for (const table of ["session", "account", "twoFactor"]) {
+      assert.equal((await pool.query(`select 1 from "${table}" where "userId" = $1`, [id])).rowCount, 0, table);
+    }
+    assert.equal((await api.me(ownerIn.cookie)).status, 200);
   });
 
   test("extra body fields set nothing: the account is the invited email, a member, with two-factor on", async () => {

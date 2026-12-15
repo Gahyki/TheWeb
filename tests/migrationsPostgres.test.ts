@@ -149,7 +149,7 @@ describe("db/migrations on Postgres", { skip: skipPostgres }, () => {
     assert.ok(promote, "the docs' SQL is missing");
     const run = (email: string) => pool.query(promote.replace("you@example.com", email));
     assert.equal((await run("member@example.com")).rowCount, 0);
-    assert.equal((await run(OWNER_EMAIL)).rowCount, 1);
+    assert.equal((await run(OWNER_EMAIL.toUpperCase())).rowCount, 1);
     assert.equal((await requireOwner(auth, OWNER_EMAIL)).user.id, "owner");
   });
 });

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { afterEach, beforeEach, describe, test } from "node:test";
 import { parseAuthConfig } from "../server/authConfig.js";
 import { type Auth, createAuth } from "../server/betterAuth.js";
@@ -73,5 +74,18 @@ describe("one owner, held by Postgres", { skip: skipPostgres }, () => {
       /user_role_check/,
     );
     assert.deepEqual(await roles(), unchanged);
+  });
+
+  test("the docs' SQL moves the owner, and only the owner, to an email typed with capitals", async () => {
+    await createOwner(auth, OWNER_EMAIL, OWNER_PASSWORD);
+    const docs = await readFile(new URL("../docs/owner-sign-in.md", import.meta.url), "utf8");
+    const [move] = docs.match(/update "user" set "email" = [^`]*/) ?? [];
+    assert.ok(move, "the docs' SQL is missing");
+    assert.equal((await database.pool.query(move.replace("you@example.com", "Moved@Example.com"))).rowCount, 1);
+    assert.deepEqual(await roles(), [
+      { email: MEMBER, role: "member" },
+      { email: "moved@example.com", role: "owner" },
+    ]);
+    assert.equal((await requireOwner(auth, "moved@example.com")).user.email, "moved@example.com");
   });
 });

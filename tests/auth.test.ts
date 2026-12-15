@@ -713,8 +713,11 @@ describe("a reset whose secret can't read the TOTP secret", () => {
     const stopped = resetPrompts(async () => NEW_PASSWORD, async () => OWNER_EMAIL);
     await assert.rejects(resetOwner(rotated, harness.config, stopped), /Check BETTER_AUTH_SECRET; nothing changed\./);
     assert.equal(rows(), unchanged);
-    assert.equal(stopped.asked.length, 1);
-    assert.match(stopped.asked[0] ?? "", /^This BETTER_AUTH_SECRET can't read the current TOTP secret\..* rotated: $/);
+    assert.deepEqual(stopped.asked, [
+      "This BETTER_AUTH_SECRET can't read the current TOTP secret. If an earlier owner:reset made a new one, press Enter" +
+        " to stop, load that one with read -rs BETTER_AUTH_SECRET && export BETTER_AUTH_SECRET and run this again." +
+        " If you set this one yourself on purpose, type rotated: ",
+    ]);
 
     const confirmed = resetPrompts(
       async () => NEW_PASSWORD,

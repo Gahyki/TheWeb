@@ -381,7 +381,9 @@ export async function resetOwner(
     newSecret === undefined &&
     !(await canReadTotpSecret(auth, email)) &&
     (await prompts.ask(
-      "This BETTER_AUTH_SECRET can't read the current TOTP secret. If you made a new secret on purpose, type rotated: ",
+      "This BETTER_AUTH_SECRET can't read the current TOTP secret. If an earlier owner:reset made a new one, press Enter" +
+        ` to stop, load that one with ${LOAD_SECRET} and run this again. If you set this one yourself on purpose,` +
+        " type rotated: ",
     )) !== "rotated"
   ) {
     throw new Error("Check BETTER_AUTH_SECRET; nothing changed.");

@@ -181,9 +181,10 @@ describe("the live check", () => {
         ` the TOTP secret; Vercel's runtime logs then say "Sign-in: BETTER_AUTH_SECRET can't read the owner's TOTP secret".` +
         " To fix it, copy this terminal's BETTER_AUTH_SECRET into Vercel exactly (Production), redeploy, then run" +
         " npm run owner:check. That locks out members who registered with Vercel's value. To keep them, or if Vercel's" +
-        " value must stay (never one that leaked), put it in this terminal instead and run npm run owner:reset; type rotated" +
-        " when it asks. Either way, keep the value you choose in your password manager too, so only one secret exists." +
-        " If the logs show a database error for this request instead, fix that, then run npm run owner:check.",
+        " value must stay (never one that leaked), put it in this terminal instead and run npm run owner:reset, press Enter" +
+        " at its first question, and type rotated when it asks. Either way, keep the value you choose in your password" +
+        " manager too, so only one secret exists. If the logs show a database error for this request instead, fix that," +
+        " then run npm run owner:check.",
     );
     assert.deepEqual(sent, [signedIn[0], "POST /api/auth/two-factor/verify-totp 500"]);
     // The site said why in its logs.
@@ -477,8 +478,9 @@ describe("the live check", () => {
           ` "Sign-in: BETTER_AUTH_SECRET can't read the owner's TOTP secret". To fix it, copy this terminal's BETTER_AUTH_SECRET` +
           ` into Vercel exactly (Production), redeploy, ${after} That locks out members who registered with Vercel's value. To keep` +
           " them, or if Vercel's value must stay (never one that leaked), put it in this terminal instead and run npm run" +
-          " owner:reset; type rotated when it asks. Either way, keep the value you choose in your password manager" +
-          ` too, so only one secret exists. If the logs show a database error for this request instead, fix that, ${after}`,
+          " owner:reset, press Enter at its first question, and type rotated when it asks. Either way, keep the value you" +
+          ` choose in your password manager too, so only one secret exists. If the logs show a database error for this` +
+          ` request instead, fix that, ${after}`,
       ],
       // Express's own 500, and a platform error page: not Better Auth's empty one.
       [verifyPath, () => Response.json({ error: "Internal server error." }, { status: 500 }), `The code step answered 500. ${logs}${start}`],

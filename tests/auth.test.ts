@@ -1665,6 +1665,14 @@ describe("the two-factor session flag", () => {
     const { cookies } = await harness.signIn({ path: "/two-factor/verify-totp", code: totpCode(enrollment.totpURI) });
     assert.equal((await harness.me(cookieHeader(cookies))).status, 200);
   });
+
+  test("a session made outside an endpoint is unmarked", async () => {
+    const context = await harness.scriptAuth.$context;
+    const owner = await context.internalAdapter.findUserByEmail(OWNER_EMAIL);
+    assert.ok(owner);
+    const session = await context.internalAdapter.createSession(owner.user.id);
+    assert.equal((session as { twoFactorVerified?: unknown }).twoFactorVerified, false);
+  });
 });
 
 describe("the code lockout", () => {

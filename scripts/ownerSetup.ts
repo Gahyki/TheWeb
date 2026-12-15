@@ -1,6 +1,7 @@
 import { isAPIError } from "better-auth/api";
 import type { AuthConfig } from "../server/authConfig.js";
 import type { Auth } from "../server/betterAuth.js";
+import { totpIssuer } from "../server/registrationContract.js";
 import { decryptTotpSecret } from "../server/totpSecret.js";
 import { type LiveCheckOptions, reportLiveCheck, type SiteConfig } from "./liveCheck.js";
 
@@ -102,9 +103,11 @@ export async function beginTotpEnrollment(auth: Auth, email: string, password: s
   }
   const signIn = await auth.api.signInEmail({ body: { email, password }, returnHeaders: true });
   const headers = cookieHeader(signIn.headers);
-  // The setup time (UTC, without ":") tells this authenticator entry from older ones.
-  const issuer = `${context.appName}-${new Date().toISOString().slice(0, 16).replace(":", "")}Z`;
-  const enabled = await auth.api.enableTwoFactor({ headers, body: { password, method: "totp", issuer } });
+  // The setup time tells this authenticator entry from older ones.
+  const enabled = await auth.api.enableTwoFactor({
+    headers,
+    body: { password, method: "totp", issuer: totpIssuer(context.appName) },
+  });
   if (enabled.method !== "totp") {
     throw new Error("Expected a TOTP setup.");
   }

@@ -197,13 +197,13 @@ describe("the live check", () => {
     const url = await site(t, { BETTER_AUTH_SECRET: randomBytes(32).toString("hex") });
     const { sent, fetch } = client();
     assert.equal(
-      await check(url, { fetch, newSecret: true }),
+      await check(url, { fetch, madeNewSecret: true }),
       "Production couldn't check the code. Most likely it doesn't run with the new BETTER_AUTH_SECRET yet: the redeploy" +
         " may not be live, or Vercel's value isn't exactly the new one. Vercel's runtime logs then say" +
         ` "Sign-in: BETTER_AUTH_SECRET can't read the owner's TOTP secret". Once the redeploy with the new value is Ready,` +
-        " load that value in this shell with read -rs BETTER_AUTH_SECRET && export BETTER_AUTH_SECRET, then run" +
-        " npm run owner:check. If the logs show a database error for this request instead, fix that, then run" +
-        " npm run owner:check.",
+        " load that value in this shell with read -rs BETTER_AUTH_SECRET && export BETTER_AUTH_SECRET (paste it, then" +
+        " press Enter), then run npm run owner:check. If the logs show a database error for this request instead, fix" +
+        " that, then run npm run owner:check.",
     );
     assert.deepEqual(sent, [signedIn[0], "POST /api/auth/two-factor/verify-totp 500"]);
     assert.equal(errors.mock.calls.filter((call) => call.arguments[0] === UNREADABLE_TOTP_SECRET).length, 1);
@@ -504,6 +504,10 @@ describe("the live check", () => {
     for (const [path, response, expected] of cases) {
       assert.equal(await check(url, client({ answer: atNth(path, 1, response) })), expected);
     }
+    // After a new secret too: only Better Auth's empty 500 points at the redeploy.
+    for (const [path, response, expected] of cases.filter(([, , text]) => text.startsWith("The code step answered 500"))) {
+      assert.equal(await check(url, { ...client({ answer: atNth(path, 1, response) }), madeNewSecret: true }), expected);
+    }
   });
 
   test("an error that isn't the site's goes up as it is, not as a failed check", async (t) => {
@@ -703,14 +707,20 @@ describe("owner:create, owner:reset and owner:check, against production", () => 
     assert.equal(second.status, 200);
   });
 
-  /** owner:reset with a new secret, against production still on the terminal's: `deploy` answers the wait for the redeploy. */
-  const resetWithNewSecret = async (t: TestContext, deploy: (site: Awaited<ReturnType<typeof startLiveSite>>, secret: string) => string) => {
+  /**
+   * owner:reset with a new secret, against production still on the terminal's: `deploy` answers the wait for the
+   * redeploy. Production uses this database unless `production` says otherwise; `owner` answers the other questions.
+   */
+  const resetWithNewSecret = async (
+    t: TestContext,
+    deploy: (site: Awaited<ReturnType<typeof startLiveSite>>, secret: string) => string,
+    { production = memoryAdapter(db), owner = ownerAnswers(NEW_PASSWORD) } = {},
+  ) => {
     await startWith(OWNER_PASSWORD);
-    const live = await startLiveSite(memoryAdapter(db), { BETTER_AUTH_SECRET: terminal.config.secret });
+    const live = await startLiveSite(production, { BETTER_AUTH_SECRET: terminal.config.secret });
     t.after(() => live.close());
     const secret = makeSecret();
     const withNew = createAuth({ ...terminal.config, secret }, memoryAdapter(db), "script");
-    const owner = ownerAnswers(NEW_PASSWORD);
     const prompts = {
       ...owner,
       ask: async (question: string, hidden?: boolean) => {
@@ -721,18 +731,19 @@ describe("owner:create, owner:reset and owner:check, against production", () => 
     const password = await resetOwner(withNew, terminal.config, prompts, secret);
     const { sent, fetch } = client();
     const config = { ...terminal.config, baseURL: live.baseUrl };
-    const passed = await finishSetup(withNew, config, password, prompts, { fetch, newSecret: true });
+    const passed = await finishSetup(withNew, config, password, prompts, { fetch, madeNewSecret: true });
     // These tests have no members.
     assert.match(owner.log.find((line) => line.startsWith("\nWith a new")) ?? "", / No members are registered, so no one else is locked out\. /);
     return { passed, sent, log: owner.log.slice(backupCodesEnd(owner.log) + 1), host: new URL(live.baseUrl).host };
   };
   const redeploy = [
     "\nPut the new secret in Vercel's BETTER_AUTH_SECRET (Production) and redeploy, if you haven't yet. The check below needs it there.",
-    "ask: Type deployed once the deployment is Ready: ",
+    "ask: Type deployed once the deployment is Ready, or press Enter to check later: ",
   ];
   const loadInShell =
     "\nThis shell still has the old BETTER_AUTH_SECRET, or none: a script can't change it. Before you run another owner" +
-    " script here, load the new one with read -rs BETTER_AUTH_SECRET && export BETTER_AUTH_SECRET (paste it, then press Enter).";
+    " script here, load the new one with read -rs BETTER_AUTH_SECRET && export BETTER_AUTH_SECRET (paste it, then press" +
+    " Enter). Once it and the backup codes are saved, clear this terminal's scrollback.";
 
   test("owner:reset with a new secret waits after the backup codes until production runs with it, then checks it", async (t) => {
     const reset = await resetWithNewSecret(t, (live, secret) => {
@@ -763,14 +774,72 @@ describe("owner:create, owner:reset and owner:check, against production", () => 
   });
 
   test("owner:reset with a new secret sends nothing unless the owner types deployed", async (t) => {
-    const reset = await resetWithNewSecret(t, () => "");
-    assert.equal(reset.passed, false);
-    assert.deepEqual(reset.sent, []);
-    assert.deepEqual(reset.log, [
+    for (const typed of ["", "not yet"]) {
+      const reset = await resetWithNewSecret(t, () => typed);
+      assert.equal(reset.passed, false);
+      assert.deepEqual(reset.sent, []);
+      assert.deepEqual(reset.log, [
+        ...redeploy,
+        "\nNot confirmed, so nothing was sent. Once production runs with the new secret, run npm run owner:check.",
+        "Setup itself finished, so keep the backup codes above and the new authenticator entry.",
+        loadInShell,
+      ]);
+    }
+  });
+
+  test("owner:reset with a new secret stopped at the wait (Ctrl-C) still says setup finished and to load the secret", async (t) => {
+    const owner = ownerAnswers(NEW_PASSWORD);
+    const stopped = new Error("Aborted with Ctrl+C");
+    const ctrlC = () => {
+      throw stopped;
+    };
+    await assert.rejects(resetWithNewSecret(t, ctrlC, { owner }), stopped);
+    assert.deepEqual(owner.log.slice(backupCodesEnd(owner.log) + 1), [
       ...redeploy,
-      "\nNot confirmed, so nothing was sent. Once production runs with the new secret, run npm run owner:check.",
       "Setup itself finished, so keep the backup codes above and the new authenticator entry.",
       loadInShell,
+    ]);
+  });
+
+  test("owner:reset with a new secret that stops before the backup codes says to load it, then run owner:create", async (t) => {
+    const owner = ownerAnswers(NEW_PASSWORD);
+    const wrongCodes = {
+      ...owner,
+      ask: async (question: string, hidden?: boolean) => {
+        const answer = await owner.ask(question, hidden);
+        return /code/.test(question) ? "000000" : answer;
+      },
+    };
+    await assert.rejects(resetWithNewSecret(t, () => assert.fail("no wait"), { owner: wrongCodes }), /Invalid code/i);
+    assert.deepEqual(owner.log.slice(-4), [
+      "ask: Enter the 6-digit code from the app: ",
+      "ask: That code is wrong; try again: ",
+      "ask: That code is wrong; try again: ",
+      "\nThis shell still has the old BETTER_AUTH_SECRET, or none: a script can't change it. Setup didn't finish: load" +
+        " the new one with read -rs BETTER_AUTH_SECRET && export BETTER_AUTH_SECRET (paste it, then press Enter), and" +
+        " once Vercel's redeploy with it is Ready, run npm run owner:create to finish.",
+    ]);
+  });
+
+  test("owner:reset with a new secret on a database production doesn't use: says how to put Vercel's secret back", async (t) => {
+    const reset = await resetWithNewSecret(
+      t,
+      (live, secret) => {
+        live.redeploy({ BETTER_AUTH_SECRET: secret });
+        return "deployed";
+      },
+      { production: memoryAdapter(emptyMemoryDb()) },
+    );
+    assert.equal(reset.passed, false);
+    assert.match(reset.log[4] ?? "", /^\nThe check failed\. Production refused the password for owner@example\.com,/);
+    assert.deepEqual(reset.log.slice(5), [
+      "Setup itself finished on this terminal's database. If it is the right one, keep the backup codes above and the" +
+        " new authenticator entry. If it is the wrong one, delete them: they are for that database.",
+      "\nThe new secret is for this terminal's database too. If it is the right one, load it in this shell with read -rs" +
+        " BETTER_AUTH_SECRET && export BETTER_AUTH_SECRET (paste it, then press Enter) before you run another owner" +
+        " script. If it is the wrong one, production now runs with a secret its database can't use: put Vercel's" +
+        " earlier BETTER_AUTH_SECRET back and redeploy if you have it and it never leaked, or else run npm run" +
+        " owner:reset against the right database and type new.",
     ]);
   });
 

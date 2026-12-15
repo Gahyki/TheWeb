@@ -28,13 +28,16 @@ export async function ask(
   const prompt = createInterface({ input, output: shown, terminal: Boolean(input.isTTY) });
   const answer = prompt.question(question);
   muted = hidden;
+  let answered = false;
   try {
     // Sign-in takes the password as typed, so hidden answers keep their spaces.
     const text = await answer;
+    answered = true;
     return hidden ? text : text.trim();
   } finally {
     prompt.close();
-    if (hidden) {
+    // Neither a hidden answer nor Ctrl-C ends the line on screen.
+    if (hidden || !answered) {
       output.write("\n");
     }
   }
@@ -49,8 +52,8 @@ export async function askNewPassword(label: string, terminal?: Terminal) {
   return password;
 }
 
-/** A new BETTER_AUTH_SECRET: 32 random bytes in base64, as `openssl rand -base64 32` makes. */
-export const makeSecret = () => randomBytes(32).toString("base64");
+/** A new BETTER_AUTH_SECRET: 32 random bytes in hex, as `openssl rand -hex 32` makes; a double-click selects all of it. */
+export const makeSecret = () => randomBytes(32).toString("hex");
 
 /**
  * The settings and auth instance for a script; prefers the direct (unpooled) database URL.

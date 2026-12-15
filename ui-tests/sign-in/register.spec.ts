@@ -315,8 +315,8 @@ test("the code step shows the note above the QR of the setup URI, the key in gro
   const dialog = await openLink(page);
   await toCodeStep(dialog);
   const note =
-    "If you scanned a code for this email before, from this invite or an earlier one, delete that entry first:" +
-    " it has the same name, and only this one works.";
+    "If your authenticator app has an entry for this email from a different QR code or key, such as an earlier try" +
+    " or invite, delete it first: only this one works.";
 
   const qr = dialog.getByRole("img", { name: QR_LABEL });
   await expect(qr).toBeVisible();

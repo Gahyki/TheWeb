@@ -334,7 +334,8 @@ describe("owner sign-in on Postgres", { skip: !databaseUrl && !process.env.GITHU
     assert.equal(stopped.code, 1, stopped.output);
     assert.match(stopped.output, / 2 members can't sign in with it either/);
     assert.match(stopped.output, /\nType owner@example\.com to delete the account and set it up again: .*Error: Not confirmed; nothing changed\./s);
-    assert.doesNotMatch(stopped.output, /shown only this once|rotated/);
+    // No secret anywhere, the error included.
+    assert.doesNotMatch(stopped.output, /shown only this once|rotated|[0-9a-f]{64}/);
     assert.deepEqual(stopped.asked, [NEW_SECRET_QUESTION, `Type ${OWNER_EMAIL} to delete the account and set it up again: `]);
 
     // Enter still needs this shell's secret, and any other answer stops at once.
@@ -367,16 +368,17 @@ describe("owner sign-in on Postgres", { skip: !databaseUrl && !process.env.GITHU
     const host = new URL(live.baseUrl).host;
     const loadInShell =
       "\nThis shell still has the old BETTER_AUTH_SECRET, or none: a script can't change it. Before you run another owner" +
-      " script here, load the new one with read -rs BETTER_AUTH_SECRET && export BETTER_AUTH_SECRET (paste it, then press Enter).\n";
+      " script here, load the new one with read -rs BETTER_AUTH_SECRET && export BETTER_AUTH_SECRET (paste it, then press" +
+      " Enter). Once it and the backup codes are saved, clear this terminal's scrollback.\n";
 
     // Confirmed before the redeploy is live: the check says so.
     const fifth = "a fifth long passphrase";
     await pool?.query('delete from "rateLimit"');
-    const early = await runScript("reset-owner", env, ["new", OWNER_EMAIL, fifth, fifth, code, "deployed", host]);
+    const early = await runScript("reset-owner", env, ["new", OWNER_EMAIL, fifth, fifth, "saved", code, "deployed", host]);
     assert.equal(early.code, 1, early.output);
     assert.match(
       early.output,
-      /\nThe check failed\. Production couldn't check the code\. Most likely it doesn't run with the new BETTER_AUTH_SECRET yet: the redeploy may not be live,[^\n]* load that value in this shell with read -rs BETTER_AUTH_SECRET && export BETTER_AUTH_SECRET, then run npm run owner:check\.[^\n]*\nSetup itself finished, so keep the backup codes above and the new authenticator entry\.\n/,
+      /\nThe check failed\. Production couldn't check the code\. Most likely it doesn't run with the new BETTER_AUTH_SECRET yet: the redeploy may not be live,[^\n]* load that value in this shell with read -rs BETTER_AUTH_SECRET && export BETTER_AUTH_SECRET \(paste it, then press Enter\), then run npm run owner:check\.[^\n]*\nSetup itself finished, so keep the backup codes above and the new authenticator entry\.\n/,
     );
     assert.ok(early.output.endsWith(loadInShell));
     assert.equal(lines(errors, UNREADABLE_TOTP_SECRET), 1);
@@ -388,6 +390,7 @@ describe("owner sign-in on Postgres", { skip: !databaseUrl && !process.env.GITHU
       OWNER_EMAIL,
       sixth,
       sixth,
+      "saved",
       code,
       (output) => {
         live.redeploy({ BETTER_AUTH_SECRET: shownSecret(output) });
@@ -397,8 +400,8 @@ describe("owner sign-in on Postgres", { skip: !databaseUrl && !process.env.GITHU
     ]);
     assert.equal(reset.code, 0, reset.output);
     const secret = shownSecret(reset.output);
-    // 32 random bytes in base64, like openssl rand -base64 32, shown once, and never this shell's.
-    assert.match(secret, /^[A-Za-z0-9+/]{43}=$/);
+    // 32 random bytes in hex, like openssl rand -hex 32, shown once, and never this shell's.
+    assert.match(secret, /^[0-9a-f]{64}$/);
     assert.equal(reset.output.split(secret).length, 2);
     assert.notEqual(secret, shownSecret(early.output));
     assert.notEqual(secret, harness.config.secret);
@@ -407,8 +410,9 @@ describe("owner sign-in on Postgres", { skip: !databaseUrl && !process.env.GITHU
       `Type ${OWNER_EMAIL} to delete the account and set it up again: `,
       `New password for ${OWNER_EMAIL}: `,
       "Repeat the password: ",
+      "Type saved once it is in your password manager: ",
       "Enter the 6-digit code from the app: ",
-      "Type deployed once the deployment is Ready: ",
+      "Type deployed once the deployment is Ready, or press Enter to check later: ",
       `Type ${host} to send them there: `,
     ]);
     assert.match(reset.output, /\nDatabase: [^\n]*\n\nWith a new BETTER_AUTH_SECRET[^\n]* 2 members can't sign in with it either/);

@@ -129,8 +129,9 @@ describe("the QR code in the terminal", () => {
     const uri = shown[0] ?? "";
     const key = new URL(uri).searchParams.get("secret");
     assert.deepEqual(log.slice(0, 6), [
-      "\nIf you scanned a code from an earlier owner:create or owner:reset on this database, delete that entry first:" +
-        " it has the same name, and only this one works.",
+      "\nIf your authenticator app has an entry from an earlier owner:create or owner:reset on this database, delete it" +
+        " first: only this one works. It is named Gahyki: and your email, or after the site's host if it is from before" +
+        " that naming.",
       "Add this to your authenticator app (setup key, time-based):",
       "QR",
       `  Key: ${key}`,

@@ -169,7 +169,7 @@ export async function startLiveSite(
 
 /**
  * Prompts that answer like the owner: `password`, a code for the key shown, or
- * what a "Type ..." question asks for (the host, the email, deployed). `log`
+ * what a "Type ..." question asks for (the host, the email, saved, deployed). `log`
  * keeps what was said and asked.
  */
 export function ownerAnswers(password: string) {
@@ -181,7 +181,7 @@ export function ownerAnswers(password: string) {
     },
     ask: async (question: string, hidden = false) => {
       log.push(`${hidden ? "hidden" : "ask"}: ${question}`);
-      const typed = question.match(/^Type (\S+) (?:to send them there|to delete the account|once the deployment)/)?.[1];
+      const typed = question.match(/^Type (\S+) (?:to send them there|to delete the account|once )/)?.[1];
       if (typed) {
         return typed;
       }

@@ -219,7 +219,7 @@ function ownerScopingTests(open: () => Promise<BetterAuthOptions["database"]>) {
     test("owner:reset with a new secret names the members it locks out, shows the secret once, and sets up TOTP with it", async (t) => {
       const members = await rowsOf(auth, memberIds);
       const secret = makeSecret();
-      assert.match(secret, /^[A-Za-z0-9+/]{43}=$/);
+      assert.match(secret, /^[0-9a-f]{64}$/);
       const withNew = createAuth({ ...config, secret }, database, "script");
       // Production after the redeploy, on this database.
       const site = await startLiveSite(database, { BETTER_AUTH_SECRET: secret });
@@ -227,16 +227,24 @@ function ownerScopingTests(open: () => Promise<BetterAuthOptions["database"]>) {
       const prompts = ownerAnswers(NEW_PASSWORD);
 
       const password = await resetOwner(withNew, config, prompts, secret);
-      assert.equal(await finishSetup(withNew, { ...config, baseURL: site.baseUrl }, password, prompts, { newSecret: true }), true);
+      assert.equal(await finishSetup(withNew, { ...config, baseURL: site.baseUrl }, password, prompts, { madeNewSecret: true }), true);
       assert.equal(timesShown(prompts.log, secret), 1);
       const shown = prompts.log.findIndex((line) => line.includes(secret));
       assert.ok(prompts.log[shown]?.split("\n").includes(secret), "the secret is on a line of its own");
-      // After every question that can stop the reset, just before the delete; no rotated question.
+      // After every other question that can stop the reset, and the delete waits until it is saved; no rotated question.
       assert.deepEqual(
         prompts.log.slice(0, shown).filter((line) => /^(ask|hidden|new): /.test(line)),
         [`ask: Type ${OWNER_EMAIL} to delete the account and set it up again: `, `new: New password for ${OWNER_EMAIL}`],
       );
-      assert.match(prompts.log[shown + 1] ?? "", /^\nDeleting the account\./);
+      assert.deepEqual(prompts.log.slice(shown + 1, shown + 4), [
+        "ask: Type saved once it is in your password manager: ",
+        "\nNow set the new secret as Vercel's BETTER_AUTH_SECRET (Production) and redeploy; this reset waits for that" +
+          " before it checks the live site.",
+        "\nDeleting the account. If this stops before it prints the backup codes, load the new secret in this shell with" +
+          " read -rs BETTER_AUTH_SECRET && export BETTER_AUTH_SECRET (paste it, then press Enter), and once Vercel's" +
+          " redeploy with it is Ready, run npm run owner:create to finish. If that fails, run npm run owner:reset again" +
+          " with another new password, and press Enter to keep that secret.",
+      ]);
       const warning = prompts.log.find((line) => line.startsWith("\nWith a new BETTER_AUTH_SECRET")) ?? "";
       assert.match(warning, / 2 members can't sign in with it either, because their TOTP secrets need the old one/);
       assert.ok(prompts.log.indexOf(warning) < shown);
@@ -250,20 +258,59 @@ function ownerScopingTests(open: () => Promise<BetterAuthOptions["database"]>) {
       const unchanged = await rowsOf(auth, [ownerId, ...memberIds]);
       const secret = makeSecret();
       const withNew = createAuth({ ...config, secret }, database, "script");
+      /** The stop's own error, which never carries the secret. */
+      const stopsWith = (message: RegExp) => (error: Error) => message.test(error.message) && !error.message.includes(secret);
       const stops: [ReturnType<typeof resetPrompts>, RegExp][] = [
         [resetPrompts(async () => NEW_PASSWORD, async () => "someone@example.com"), /Not confirmed; nothing changed\./],
         [resetPrompts(async () => "too short"), /must be 12/],
         [resetPrompts(async () => OWNER_PASSWORD), /current password/],
       ];
       for (const [prompts, message] of stops) {
-        await assert.rejects(resetOwner(withNew, config, prompts, secret), message);
+        await assert.rejects(resetOwner(withNew, config, prompts, secret), stopsWith(message));
         assert.equal(await rowsOf(auth, [ownerId, ...memberIds]), unchanged);
         assert.equal(timesShown([...prompts.said, ...prompts.asked], secret), 0);
         assert.deepEqual(prompts.asked, [`Type ${OWNER_EMAIL} to delete the account and set it up again: `]);
       }
-      // An auth that would encrypt with another secret is refused before anything is said.
-      await assert.rejects(resetOwner(auth, config, silent, secret), /not the new secret\. Unset it; nothing changed\./);
+      // Shown, but not saved: nothing changes either.
+      const notSaved = resetPrompts(async () => NEW_PASSWORD, async (question) => (question.startsWith("Type saved") ? "no" : OWNER_EMAIL));
+      await assert.rejects(
+        resetOwner(withNew, config, notSaved, secret),
+        stopsWith(/^Not confirmed; nothing changed, and the secret above is never used\.$/),
+      );
       assert.equal(await rowsOf(auth, [ownerId, ...memberIds]), unchanged);
+      assert.equal(timesShown([...notSaved.said, ...notSaved.asked], secret), 1);
+      assert.equal(notSaved.asked.at(-1), "Type saved once it is in your password manager: ");
+      // An auth that would encrypt with another secret is refused before anything is said.
+      await assert.rejects(resetOwner(auth, config, silent, secret), stopsWith(/not the new secret\. Unset it; nothing changed\./));
+      assert.equal(await rowsOf(auth, [ownerId, ...memberIds]), unchanged);
+    });
+
+    test("owner:reset with a new secret reads the sign-in record again after the owner types saved", async () => {
+      const secret = makeSecret();
+      const prompts = resetPrompts(
+        async () => NEW_PASSWORD,
+        async (question) => {
+          if (!question.startsWith("Type saved")) {
+            return OWNER_EMAIL;
+          }
+          await (await auth.$context).internalAdapter.createSession(ownerId);
+          return "saved";
+        },
+      );
+      await resetOwner(createAuth({ ...config, secret }, database, "script"), config, prompts, secret);
+      const shown = prompts.said.findIndex((text) => text.includes(secret));
+      assert.match(prompts.said[shown + 1] ?? "", /^The record changed while you typed/);
+    });
+
+    test("owner:reset with a new secret names a single member as 1 member", async () => {
+      await (await auth.$context).internalAdapter.deleteUser(memberIds[1] ?? "");
+      const secret = makeSecret();
+      const stopped = resetPrompts(async () => NEW_PASSWORD, async () => "someone@example.com");
+      await assert.rejects(resetOwner(createAuth({ ...config, secret }, database, "script"), config, stopped, secret), /Not confirmed/);
+      assert.match(
+        stopped.said.find((text) => text.startsWith("\nWith a new")) ?? "",
+        / 1 member can't sign in with it either, because their TOTP secret needs the old one: remove them and invite them again /,
+      );
     });
   });
 

@@ -156,8 +156,9 @@ export async function finishTotpEnrollment(
 export async function enrollTotp(auth: Auth, email: string, password: string, { say, ask, showQr }: Prompts) {
   const enrollment = await beginTotpEnrollment(auth, email, password);
   say(
-    "\nIf you scanned a code from an earlier owner:create or owner:reset on this database, delete that entry first:" +
-      " it has the same name, and only this one works.",
+    "\nIf your authenticator app has an entry from an earlier owner:create or owner:reset on this database, delete it" +
+      " first: only this one works. It is named Gahyki: and your email, or after the site's host if it is from before" +
+      " that naming.",
   );
   say("Add this to your authenticator app (setup key, time-based):");
   showQr?.(enrollment.totpURI);
@@ -264,8 +265,9 @@ async function ownerTotpSecret(auth: Auth, email: string) {
 /**
  * The end of owner:create and owner:reset: sets up TOTP, prints the backup
  * codes, then checks that production signs in with the password and the new
- * TOTP secret. With `newSecret`, the check waits until the owner says
- * production runs with it. False if the check didn't pass.
+ * TOTP secret. With `madeNewSecret`, the check waits until the owner says
+ * production runs with it. False if the check didn't pass. The closing
+ * lines print however it ends, Ctrl-C included.
  */
 export async function finishSetup(
   auth: Auth,
@@ -274,27 +276,53 @@ export async function finishSetup(
   prompts: Prompts,
   options: LiveCheckOptions = {},
 ) {
-  await enrollTotp(auth, config.ownerEmail, password, prompts);
-  const secret = await ownerTotpSecret(auth, config.ownerEmail);
-  const result =
-    options.newSecret && !(await redeployed(prompts))
-      ? "failed"
-      : await reportLiveCheck(config, password, secret, prompts, options);
-  if (result !== "passed") {
-    prompts.say(
-      result === "other database"
-        ? "Setup itself finished on this terminal's database. If it is the right one, keep the backup codes above and the" +
-            " new authenticator entry. If it is the wrong one, delete them: they are for that database."
-        : "Setup itself finished, so keep the backup codes above and the new authenticator entry.",
+  let enrolled = false;
+  let result: Awaited<ReturnType<typeof reportLiveCheck>> | undefined;
+  try {
+    await enrollTotp(auth, config.ownerEmail, password, prompts);
+    enrolled = true;
+    const secret = await ownerTotpSecret(auth, config.ownerEmail);
+    result =
+      options.madeNewSecret && !(await redeployed(prompts))
+        ? "failed"
+        : await reportLiveCheck(config, password, secret, prompts, options);
+    return result === "passed";
+  } finally {
+    if (enrolled && result !== "passed") {
+      prompts.say(
+        result === "other database"
+          ? "Setup itself finished on this terminal's database. If it is the right one, keep the backup codes above and the" +
+              " new authenticator entry. If it is the wrong one, delete them: they are for that database."
+          : "Setup itself finished, so keep the backup codes above and the new authenticator entry.",
+      );
+    }
+    if (options.madeNewSecret) {
+      prompts.say(newSecretClosing(enrolled, result));
+    }
+  }
+}
+
+/** The last words of a run that made a new secret: the shell still has the old one. */
+function newSecretClosing(enrolled: boolean, result?: string) {
+  const shell = "\nThis shell still has the old BETTER_AUTH_SECRET, or none: a script can't change it.";
+  if (!enrolled) {
+    return (
+      `${shell} Setup didn't finish: load the new one with ${LOAD_SECRET}, and once Vercel's redeploy with it is Ready,` +
+      " run npm run owner:create to finish."
     );
   }
-  if (options.newSecret) {
-    prompts.say(
-      "\nThis shell still has the old BETTER_AUTH_SECRET, or none: a script can't change it. Before you run another" +
-        ` owner script here, load the new one with ${LOAD_SECRET} (paste it, then press Enter).`,
+  if (result === "other database") {
+    return (
+      `\nThe new secret is for this terminal's database too. If it is the right one, load it in this shell with ${LOAD_SECRET}` +
+      " before you run another owner script. If it is the wrong one, production now runs with a secret its database" +
+      " can't use: put Vercel's earlier BETTER_AUTH_SECRET back and redeploy if you have it and it never leaked, or" +
+      " else run npm run owner:reset against the right database and type new."
     );
   }
-  return result === "passed";
+  return (
+    `${shell} Before you run another owner script here, load the new one with ${LOAD_SECRET}. Once it and the` +
+    " backup codes are saved, clear this terminal's scrollback."
+  );
 }
 
 /** With a new secret, the live check waits until the owner says production runs with it. */
@@ -303,7 +331,7 @@ async function redeployed({ say, ask }: Prompts) {
     "\nPut the new secret in Vercel's BETTER_AUTH_SECRET (Production) and redeploy, if you haven't yet." +
       " The check below needs it there.",
   );
-  if ((await ask("Type deployed once the deployment is Ready: ")) === "deployed") {
+  if ((await ask("Type deployed once the deployment is Ready, or press Enter to check later: ")) === "deployed") {
     return true;
   }
   say("\nNot confirmed, so nothing was sent. Once production runs with the new secret, run npm run owner:check.");
@@ -359,7 +387,8 @@ function newSecretWarning(members: number) {
  * Runs owner:reset up to TOTP setup on the owner and database of `config`.
  * Nothing is deleted until the secret, the email and the new password pass
  * every check. With `newSecret`, which `auth` must use, it prints that secret
- * once, just before the delete. Returns the new password.
+ * once after the other checks, and deletes only once the owner says it is
+ * saved. Returns the new password.
  */
 export async function resetOwner(
   auth: Auth,
@@ -403,6 +432,16 @@ export async function resetOwner(
   if (await isCurrentPassword(auth, email, password)) {
     throw new Error("That is the current password; choose a new one. Nothing changed.");
   }
+  if (newSecret !== undefined) {
+    prompts.say(
+      `\nThe new BETTER_AUTH_SECRET, shown only this once (nothing saves it):\n\n${newSecret}\n\n` +
+        "Save it in your password manager now.",
+    );
+    if ((await prompts.ask("Type saved once it is in your password manager: ")) !== "saved") {
+      throw new Error("Not confirmed; nothing changed, and the secret above is never used.");
+    }
+  }
+  // After the last question, so the record shown last is the one deleted.
   const latest = await readSignInRecord(auth, email);
   if (JSON.stringify(latest) !== JSON.stringify(record)) {
     prompts.say(`The record changed while you typed; save this one too:\n${JSON.stringify(latest, null, 2)}`);
@@ -414,14 +453,13 @@ export async function resetOwner(
     );
   } else {
     prompts.say(
-      `\nThe new BETTER_AUTH_SECRET, shown only this once (nothing saves it):\n\n${newSecret}\n\n` +
-        "Save it in your password manager now. Then set it as Vercel's BETTER_AUTH_SECRET (Production) and redeploy;" +
-        " this reset waits for that before it checks the live site.",
+      "\nNow set the new secret as Vercel's BETTER_AUTH_SECRET (Production) and redeploy; this reset waits for that" +
+        " before it checks the live site.",
     );
     prompts.say(
       "\nDeleting the account. If this stops before it prints the backup codes, load the new secret in this shell with" +
-        ` ${LOAD_SECRET}, then run npm run owner:create to finish. If that fails, run npm run owner:reset again with` +
-        " another new password, and press Enter to keep that secret.",
+        ` ${LOAD_SECRET}, and once Vercel's redeploy with it is Ready, run npm run owner:create to finish. If that` +
+        " fails, run npm run owner:reset again with another new password, and press Enter to keep that secret.",
     );
   }
   await deleteOwner(auth, email);

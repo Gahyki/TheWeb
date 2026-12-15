@@ -134,7 +134,6 @@ export function createAuthOptions(
   mode: AuthMode = "http",
 ) {
   return {
-    appName: TOTP_ISSUER,
     baseURL: config.baseURL,
     secret: config.secret,
     trustedOrigins: config.trustedOrigins,

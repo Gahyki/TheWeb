@@ -9,7 +9,7 @@ const { config, pool, auth } = openScriptAuth(newSecret);
 
 try {
   const password = await resetOwner(auth, config, terminalPrompts, newSecret);
-  if (!(await finishSetup(auth, config, password, terminalPrompts, { newSecret: newSecret !== undefined }))) {
+  if (!(await finishSetup(auth, config, password, terminalPrompts, { madeNewSecret: newSecret !== undefined }))) {
     process.exitCode = 1;
   }
 } finally {

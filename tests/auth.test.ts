@@ -716,7 +716,8 @@ describe("a reset whose secret can't read the TOTP secret", () => {
     assert.equal(rows(), unchanged);
     assert.deepEqual(stopped.asked, [
       "This BETTER_AUTH_SECRET can't read the current TOTP secret. If an earlier owner:reset made a new one, press Enter" +
-        " to stop, load that one with read -rs BETTER_AUTH_SECRET && export BETTER_AUTH_SECRET and run this again." +
+        " to stop, load that one with read -rs BETTER_AUTH_SECRET && export BETTER_AUTH_SECRET (paste it, then press Enter)" +
+        " and run this again." +
         " If you set this one yourself on purpose, type rotated: ",
     ]);
 
@@ -807,7 +808,7 @@ describe("owner:create and the end of owner:reset", () => {
     assert.deepEqual(untilCode.slice(0, 2), ["new: Password for owner@example.com", "Account created."]);
     assert.match(
       untilCode.slice(2).join("\n"),
-      /^\nIf you scanned a code from an earlier owner:create or owner:reset on this database, delete that entry first[^\n]*\nAdd this to your authenticator app[^\n]*\n {2}Key: \w+\n {2}URI: otpauth:\S+\n$/,
+      /^\nIf your authenticator app has an entry from an earlier owner:create or owner:reset on this database, delete it first[^\n]*\nAdd this to your authenticator app[^\n]*\n {2}Key: \w+\n {2}URI: otpauth:\S+\n$/,
     );
     const uri = untilCode.join("\n").match(/URI: (\S+)/)?.[1] ?? "";
     assert.deepEqual(entryOf(uri), { label: `Gahyki:${OWNER_EMAIL}`, issuer: "Gahyki" });
@@ -947,6 +948,12 @@ describe("owner script prompts", () => {
       stripVTControlCharacters(terminal.shown),
       "Email:   owner@example.com \r\nNew password: \nRepeat the password: \n",
     );
+  });
+
+  test("Ctrl-C stops the question and ends its line, so what the script says next starts on its own", async () => {
+    const terminal = typist("\u0003");
+    await assert.rejects(ask("Type deployed: ", false, terminal), { code: "ABORT_ERR" });
+    assert.equal(stripVTControlCharacters(terminal.shown), "Type deployed: \n");
   });
 });
 

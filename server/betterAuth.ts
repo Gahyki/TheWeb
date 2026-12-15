@@ -13,6 +13,7 @@ import {
   REGISTER_CHECK_PATH,
   REGISTER_FINISH_PATH,
   REGISTER_START_PATH,
+  TOTP_ISSUER,
 } from "./registrationContract.js";
 
 /**
@@ -133,7 +134,7 @@ export function createAuthOptions(
   mode: AuthMode = "http",
 ) {
   return {
-    appName: config.issuer,
+    appName: TOTP_ISSUER,
     baseURL: config.baseURL,
     secret: config.secret,
     trustedOrigins: config.trustedOrigins,
@@ -202,7 +203,7 @@ export function createAuthOptions(
     plugins: [
       authEventsPlugin,
       twoFactor({
-        issuer: config.issuer,
+        issuer: TOTP_ISSUER,
         backupCodeOptions: { storeBackupCodes: "encrypted" },
         // Better Auth's default, set here because the sign-in form's lock message says 15 minutes.
         accountLockout: { durationSeconds: 15 * 60 },

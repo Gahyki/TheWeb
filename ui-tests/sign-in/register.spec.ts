@@ -19,7 +19,7 @@ const LINK = `/void#invite=${TOKEN}`;
 const EMAIL = "member@example.com";
 const PASSWORD = "correct horse battery 42";
 const SECRET = "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP";
-const TOTP_URI = `otpauth://totp/www.example.com-2026-12-15T0500Z:member%40example.com?secret=${SECRET}&issuer=www.example.com-2026-12-15T0500Z&digits=6&period=30`;
+const TOTP_URI = `otpauth://totp/Gahyki:member%40example.com?secret=${SECRET}&issuer=Gahyki&digits=6&period=30`;
 const BACKUP_CODES = Array.from({ length: 10 }, (_, i) => `abcd${i}-efgh${i}`);
 const CHECK = "/api/auth/register/check";
 const START = "/api/auth/register/start";
@@ -330,12 +330,12 @@ test("the code step shows the QR of the setup URI, the key in groups of 4, the n
   expect(await readQrShot(page, await qr.screenshot()), "a QR reader reads it").toBe(TOTP_URI);
   await expect(dialog.getByText("JBSW Y3DP EHPK 3PXP JBSW Y3DP EHPK 3PXP", { exact: true })).toBeVisible();
   await expect(
-    dialog.getByText("If you scanned a code for this invite before, delete that entry; only this one works."),
+    dialog.getByText("If you scanned a code for this invite before, delete that entry first: it has the same name, and only this one works."),
   ).toBeVisible();
   const code = dialog.getByLabel("Code", { exact: true });
   await expect(code, "focus on Code reads the steps before it").toHaveAccessibleDescription(
     "Scan this with your authenticator app, or type the setup key into it. " +
-      "If you scanned a code for this invite before, delete that entry; only this one works. " +
+      "If you scanned a code for this invite before, delete that entry first: it has the same name, and only this one works. " +
       "Enter the 6-digit code from the app.",
   );
   await expect(code).toHaveAttribute("autocomplete", "one-time-code");

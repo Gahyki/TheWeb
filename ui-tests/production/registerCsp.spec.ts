@@ -14,7 +14,7 @@ const TOKEN = "aB3dE5gH7jK9mN1pQ3sT5vW7yZ9bC1dE";
 const EMAIL = "member@example.com";
 const PASSWORD = "correct horse battery 42";
 const TOTP_URI =
-  "otpauth://totp/www.example.com-2026-12-15T0500Z:member%40example.com?secret=JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP&issuer=www.example.com-2026-12-15T0500Z&digits=6&period=30";
+  "otpauth://totp/Gahyki:member%40example.com?secret=JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP&issuer=Gahyki&digits=6&period=30";
 
 test("the registration draws its QR under the deployed CSP, from the page alone, with no CSP errors", async ({ page }) => {
   const errors: string[] = [];

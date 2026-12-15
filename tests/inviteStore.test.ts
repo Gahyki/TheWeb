@@ -15,7 +15,7 @@ import {
   readInvite,
   serializeInvite,
 } from "../server/inviteStore.js";
-import { INVITE_TTL_MS, inviteLink, readInviteFragment, setupKeyOf, totpIssuer } from "../server/registrationContract.js";
+import { INVITE_TTL_MS, inviteLink, readInviteFragment, setupKeyOf } from "../server/registrationContract.js";
 import { createOwner } from "../scripts/ownerSetup.js";
 import { authEnv, emptyMemoryDb, ORIGIN, OWNER_EMAIL, OWNER_PASSWORD } from "./authHarness.js";
 import { freshDatabase, skipPostgres } from "./postgresHarness.js";
@@ -184,10 +184,6 @@ describe("invite links", () => {
     for (const hash of ["", "#", "#invite=", `#invite=${token}x`, `#invite=${token.slice(1)}-`, `#other=${token}`]) {
       assert.equal(readInviteFragment(hash), null, hash);
     }
-  });
-
-  test("an authenticator entry is named for the site and its setup second", () => {
-    assert.equal(totpIssuer("www.example.com", new Date(Date.UTC(2026, 11, 14, 15, 30, 59, 999))), "www.example.com-2026-12-14T153059Z");
   });
 
   test("the setup key is the otpauth URI's secret", () => {

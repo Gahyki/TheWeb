@@ -20,7 +20,7 @@ import {
   type RegisterFinishResponse,
   type RegisterStartResponse,
   TOTP_CODE,
-  totpIssuer,
+  TOTP_ISSUER,
 } from "./registrationContract.js";
 
 export type RegistrationOptions = { ownerEmail: string };
@@ -104,7 +104,7 @@ export const registration = (options: RegistrationOptions) =>
           if (!started) {
             throw refusal("INVITE_BUSY");
           }
-          const totpURI = createOTP(secret, TOTP).url(totpIssuer(ctx.context.appName), started.record.email);
+          const totpURI = createOTP(secret, TOTP).url(TOTP_ISSUER, started.record.email);
           return ctx.json({ totpURI } satisfies RegisterStartResponse);
         },
       ),

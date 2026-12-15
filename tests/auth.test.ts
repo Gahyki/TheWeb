@@ -43,6 +43,7 @@ import {
   startAuthApi,
   totpCode,
 } from "./authHarness.js";
+import { entryOf } from "./qrRead.js";
 
 describe("auth settings", () => {
   const valid = authEnv();
@@ -797,7 +798,6 @@ describe("owner:create and the end of owner:reset", () => {
   after(() => harness.api.close());
 
   test("owner:create makes the account and prints backup codes only after a code is accepted", async () => {
-    const started = Date.now();
     const prompts = ownerAnswers(OWNER_PASSWORD);
     const password = await createOwnerIfMissing(harness.scriptAuth, OWNER_EMAIL, prompts);
     await enrollTotp(harness.scriptAuth, OWNER_EMAIL, password, prompts);
@@ -807,15 +807,10 @@ describe("owner:create and the end of owner:reset", () => {
     assert.deepEqual(untilCode.slice(0, 2), ["new: Password for owner@example.com", "Account created."]);
     assert.match(
       untilCode.slice(2).join("\n"),
-      /^\nAdd this to your authenticator app[^\n]*\n {2}Key: \w+\n {2}URI: otpauth:\S+\n$/,
+      /^\nAdd this to your authenticator app[^\n]*\n {2}Key: \w+\n {2}URI: otpauth:\S+\n\nIf you scanned a code for this account before, delete that entry first[^\n]*$/,
     );
-    // The authenticator entry is named with the setup second (UTC).
-    const uri = new URL(untilCode.join("\n").match(/URI: (\S+)/)?.[1] ?? "");
-    const issuer = uri.searchParams.get("issuer") ?? "";
-    const [, day, hour, minute, second] = issuer.match(/^localhost-(\d{4}-\d{2}-\d{2})T(\d{2})(\d{2})(\d{2})Z$/) ?? [];
-    const setUp = Date.parse(`${day}T${hour}:${minute}:${second}Z`);
-    assert.ok(setUp > started - 1_000 && setUp <= Date.now(), issuer);
-    assert.equal(uri.pathname, `/${issuer}:${encodeURIComponent(OWNER_EMAIL)}`);
+    const uri = untilCode.join("\n").match(/URI: (\S+)/)?.[1] ?? "";
+    assert.deepEqual(entryOf(uri), { label: `Gahyki:${OWNER_EMAIL}`, issuer: "Gahyki" });
     // The backup codes show only once the code is accepted.
     assert.match(afterCode.join("\n"), /^\nTwo-factor sign-in is on[^\n]*\nBackup codes[^\n]*(\n {2}\w{5}-\w{5}){10}$/);
     const backupCode = prompts.log.at(-1)?.trim() ?? "";

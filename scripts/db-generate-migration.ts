@@ -17,7 +17,6 @@ try {
       secret: randomBytes(32).toString("hex"),
       databaseUrl,
       ownerEmail: "owner@example.com",
-      issuer: "localhost",
       trustedOrigins: [],
     },
     pool,

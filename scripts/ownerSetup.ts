@@ -1,7 +1,7 @@
 import { isAPIError } from "better-auth/api";
 import type { AuthConfig } from "../server/authConfig.js";
 import type { Auth } from "../server/betterAuth.js";
-import { setupKeyOf, totpIssuer } from "../server/registrationContract.js";
+import { setupKeyOf } from "../server/registrationContract.js";
 import { decryptTotpSecret } from "../server/totpSecret.js";
 import { LOAD_SECRET, type LiveCheckOptions, reportLiveCheck, type SiteConfig } from "./liveCheck.js";
 
@@ -115,17 +115,13 @@ export async function createOwnerIfMissing(auth: Auth, email: string, prompts: P
 
 /** Signs in with the password and starts TOTP setup: returns the otpauth:// URI and backup codes. */
 export async function beginTotpEnrollment(auth: Auth, email: string, password: string): Promise<Enrollment> {
-  const { context, user } = await requireOwner(auth, email);
+  const { user } = await requireOwner(auth, email);
   if ((user as { twoFactorEnabled?: boolean | null }).twoFactorEnabled) {
     throw new Error("Two-factor sign-in is already set up for this account. To start over, run npm run owner:reset.");
   }
   const signIn = await auth.api.signInEmail({ body: { email, password }, returnHeaders: true });
   const headers = cookieHeader(signIn.headers);
-  // The setup time tells this authenticator entry from older ones.
-  const enabled = await auth.api.enableTwoFactor({
-    headers,
-    body: { password, method: "totp", issuer: totpIssuer(context.appName) },
-  });
+  const enabled = await auth.api.enableTwoFactor({ headers, body: { password, method: "totp" } });
   if (enabled.method !== "totp") {
     throw new Error("Expected a TOTP setup.");
   }
@@ -163,6 +159,7 @@ export async function enrollTotp(auth: Auth, email: string, password: string, { 
   showQr?.(enrollment.totpURI);
   say(`  Key: ${setupKeyOf(enrollment.totpURI)}`);
   say(`  URI: ${enrollment.totpURI}\n`);
+  say("If you scanned a code for this account before, delete that entry first: it has the same name, and only this one works.");
   await finishTotpEnrollment(auth, enrollment, (retry) =>
     ask(retry ? "That code is wrong; try again: " : "Enter the 6-digit code from the app: "),
   );

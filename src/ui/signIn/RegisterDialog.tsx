@@ -262,7 +262,7 @@ export default function RegisterDialog({
               </button>
             )}
             <p id={entryId} className={text}>
-              If you scanned a code for this invite before, delete that entry; only this one works.
+              If you scanned a code for this invite before, delete that entry first: it has the same name, and only this one works.
             </p>
             <label className={labelClasses(large)}>
               Code

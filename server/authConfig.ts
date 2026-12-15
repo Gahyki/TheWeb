@@ -8,7 +8,6 @@ export type AuthConfig = {
   secret: string;
   databaseUrl: string;
   ownerEmail: string;
-  issuer: string;
   trustedOrigins: string[];
 };
 
@@ -96,7 +95,6 @@ export function parseAuthConfig(env: NodeJS.ProcessEnv, trustedOrigins: Iterable
         secret: parseSecret(env.BETTER_AUTH_SECRET as string),
         databaseUrl: parseDatabaseUrl(env.DATABASE_URL as string),
         ownerEmail: parseOwnerEmail(env.AUTH_OWNER_EMAIL as string),
-        issuer: new URL(baseURL).hostname,
         trustedOrigins: [...new Set([baseURL, ...trustedOrigins])],
       },
     };

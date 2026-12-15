@@ -3,13 +3,15 @@
   "files": {
     "includes": [
       "src/**",
+      "sandbox/**",
       "api/**",
       "server/**",
       "scripts/**",
       "tests/**",
       "ui-tests/**",
       "playwright.config.ts",
-      "vite.config.ts"
+      "vite.config.ts",
+      "vite.sandbox.config.ts"
     ]
   },
   "linter": {

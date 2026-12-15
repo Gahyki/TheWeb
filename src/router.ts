@@ -29,6 +29,9 @@ export const ROUTE_TITLES: Record<Route, string> = {
   blackHole: "Sign in — Jason Kim",
 };
 
+/** /void's title while it shows the registration. */
+export const REGISTER_TITLE = "Create account — Jason Kim";
+
 export function routeFromPath(pathname: string): Route {
   const path = pathname.replace(/\/+$/, "") || "/";
   for (const [route, routePath] of Object.entries(ROUTE_PATHS)) {

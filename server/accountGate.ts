@@ -1,15 +1,16 @@
 import type { RequestHandler } from "express";
 import { fromNodeHeaders } from "better-auth/node";
-import { type Auth, hasAuthCookie } from "./betterAuth.js";
+import { type Auth, hasAuthCookie, roleOf } from "./betterAuth.js";
+import type { AccountRole } from "./registrationContract.js";
 
-export type Owner = { id: string; email: string };
+export type Account = { id: string; email: string; role: AccountRole };
 
 /**
- * Owner-only gate: a live session for the owner's account whose sign-in was
+ * Account gate: a live session for the owner or a member whose sign-in was
  * completed with a TOTP or backup code. `getAuth` returns undefined when
  * sign-in is not configured, and then every request is refused.
  */
-export function createRequireOwner(getAuth: () => Auth | undefined, ownerEmail: string | undefined): RequestHandler {
+export function createRequireAccount(getAuth: () => Auth | undefined, ownerEmail: string | undefined): RequestHandler {
   return async (request, response, next) => {
     const auth = getAuth();
     if (!auth || !ownerEmail) {
@@ -36,8 +37,9 @@ export function createRequireOwner(getAuth: () => Auth | undefined, ownerEmail: 
       response.status(401).json({ error: "Sign in to continue.", code: "signed_out" });
       return;
     }
-    if (result.user.email !== ownerEmail) {
-      console.warn("Sign-in refused: not the owner account.", result.user.id);
+    const role = roleOf(result.user, ownerEmail);
+    if (!role) {
+      console.warn("Sign-in refused: account not allowed.", result.user.id);
       response.status(403).json({ error: "This account is not allowed here.", code: "not_allowed" });
       return;
     }
@@ -46,8 +48,8 @@ export function createRequireOwner(getAuth: () => Auth | undefined, ownerEmail: 
       return;
     }
 
-    const owner: Owner = { id: result.user.id, email: result.user.email };
-    response.locals.owner = owner;
+    const account: Account = { id: result.user.id, email: result.user.email, role };
+    response.locals.account = account;
     next();
   };
 }

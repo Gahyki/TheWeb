@@ -1,6 +1,7 @@
 /** Shared shapes, math, and waits for the camera-pose test hooks. */
 
 import { expect, type Locator, type Page } from "@playwright/test";
+import jsQR from "jsqr";
 
 /** Mirror of the `window.__pose` test hook written by CameraDirector. */
 export type Pose = {
@@ -369,6 +370,19 @@ export async function lightOf(
     },
     [png.toString("base64"), threshold, clip ?? null] as const,
   );
+}
+
+/** What a QR reader gets from a screenshot, dark on light only: the text, or null. */
+export async function readQrShot(page: Page, png: Buffer): Promise<string | null> {
+  const { width, height, rgba } = await page.evaluate(async (base64) => {
+    const bytes = Uint8Array.from(atob(base64), (char) => char.charCodeAt(0));
+    const bitmap = await createImageBitmap(new Blob([bytes], { type: "image/png" }));
+    const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+    const context = canvas.getContext("2d") as OffscreenCanvasRenderingContext2D;
+    context.drawImage(bitmap, 0, 0);
+    return { width: bitmap.width, height: bitmap.height, rgba: [...context.getImageData(0, 0, bitmap.width, bitmap.height).data] };
+  }, png.toString("base64"));
+  return jsQR(Uint8ClampedArray.from(rgba), width, height, { inversionAttempts: "dontInvert" })?.data ?? null;
 }
 
 /** Lit-pixel tolerance vs a baseline; measured clean ≤0.8%, no canvas −100%, no rings −10%. */

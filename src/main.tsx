@@ -1,6 +1,7 @@
 import gsap from "gsap";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
+import { INVITE_FRAGMENT, readInviteFragment } from "../server/registrationContract.js";
 import App from "./App";
 import {
   MOBILE_MEDIA_QUERY,
@@ -10,6 +11,7 @@ import {
 import { ROUTE_PATHS, routeFromPath } from "./router";
 import { useSiteStore } from "./state/store";
 import "./style.css";
+import { holdInviteToken } from "./ui/signIn/inviteToken";
 
 // Resolve the deep-linked view and device flags before the first render so
 // the camera starts in the right place and geometry builds at the right
@@ -22,6 +24,26 @@ const route = routeFromPath(window.location.pathname);
 // frame — the long-standing "settle, twist" jump. CI's software-rendered
 // frames (~300 ms) play flights about 6× slow as a result.
 gsap.ticker.lagSmoothing(100, 50);
+
+/**
+ * Holds an invite link's token for /void, in memory only (null when damaged, which /void says),
+ * and takes the fragment out of the address bar and this history entry.
+ */
+function takeInvite() {
+  const { hash, pathname } = window.location;
+  if (!new URLSearchParams(hash.slice(1)).has(INVITE_FRAGMENT)) {
+    return;
+  }
+  const here = routeFromPath(pathname);
+  if (here === "blackHole") {
+    holdInviteToken(readInviteFragment(hash));
+  }
+  window.history.replaceState({}, "", ROUTE_PATHS[here]);
+}
+
+takeInvite();
+// An invite link opened over this page only changes the fragment.
+window.addEventListener("hashchange", takeInvite);
 
 // Canonicalize non-canonical deep links (e.g. trailing slash) so history
 // entries always carry the canonical path.

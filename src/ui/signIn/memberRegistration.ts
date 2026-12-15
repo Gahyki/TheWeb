@@ -1,0 +1,210 @@
+/**
+ * Registration with an invite against the same-origin API: check the invite, start the
+ * TOTP setup, then finish with the password and a code. One instance per invite link opened.
+ */
+
+import {
+  PASSWORD_MAX_LENGTH,
+  PASSWORD_MIN_LENGTH,
+  REGISTER_CHECK_PATH,
+  REGISTER_ERRORS,
+  REGISTER_FINISH_PATH,
+  REGISTER_START_PATH,
+  type RegisterErrorCode,
+  setupKeyOf,
+  TOTP_CODE,
+} from "../../../server/registrationContract.js";
+import { oneAtATime, post, type Reply, type Send, tooMany } from "./requests.js";
+
+export type RegistrationState =
+  // `failed`: the dialog's mark for a check sent again after one failed.
+  | { step: "checking"; error?: string; failed?: true }
+  // `email`: the Sign in's, when the account may exist.
+  | { step: "ended"; error: string; email?: string }
+  | { step: "password"; email: string; error?: string; invalid?: "password" | "repeat" }
+  | { step: "code"; email: string; totpURI: string; setupKey: string; error?: string; invalid?: "code" }
+  | { step: "done"; email: string; backupCodes: string[] };
+
+export type MemberRegistration = {
+  readonly state: RegistrationState;
+  /** The request out, if any, which answers with the next state; a dialog opened again shows it. */
+  readonly pending: Promise<RegistrationState> | null;
+  check(signal?: AbortSignal): Promise<RegistrationState>;
+  setPassword(password: string, repeat: string): Promise<RegistrationState>;
+  confirm(code: string): Promise<RegistrationState>;
+};
+
+const said = (code: RegisterErrorCode) => REGISTER_ERRORS[code].message;
+
+export const REGISTER_MESSAGES = {
+  UNAVAILABLE: "Registration is unavailable.",
+  PASSWORD_LENGTH: `Use ${PASSWORD_MIN_LENGTH} to ${PASSWORD_MAX_LENGTH} characters.`,
+  PASSWORDS_DIFFER: "The passwords don't match.",
+  CODE_SHAPE: "Enter the 6-digit code from the app.",
+  INVALID_INVITE: said("INVALID_INVITE"),
+  ALREADY_REGISTERED: said("ALREADY_REGISTERED"),
+  INVITE_BUSY: said("INVITE_BUSY"),
+  SETUP_NOT_STARTED: said("SETUP_NOT_STARTED"),
+  WRONG_CODE: said("INVALID_SETUP_CODE"),
+  TOO_MANY_CODES: said("TOO_MANY_SETUP_CODES"),
+  DAMAGED_LINK: "This invite link is damaged. Open the whole link again, exactly as it was sent, or ask for a new invite.",
+  FAILED: "Registration failed. Try again. If it fails again, open the invite link again.",
+  MAYBE_REGISTERED:
+    "Your last try may have created your account. Try signing in. " +
+    "Its backup codes weren't shown, so ask for a new invite to get new ones.",
+} as const;
+
+/** The answers that end the invite, at any step: what each says. */
+const ENDINGS: Readonly<Record<string, string>> = {
+  "401 INVALID_INVITE": REGISTER_MESSAGES.INVALID_INVITE,
+  "409 ALREADY_REGISTERED": REGISTER_MESSAGES.ALREADY_REGISTERED,
+  "403 TOO_MANY_SETUP_CODES": REGISTER_MESSAGES.TOO_MANY_CODES,
+};
+
+const API = "/api/auth";
+
+const text = (value: unknown) => (typeof value === "string" && value !== "" ? value : null);
+
+/** Only what the flow reads from a reply. */
+type Fields = { email: string | null; totpURI: string | null; backupCodes: string[] };
+
+const pick = ({ email, totpURI, backupCodes }: Record<string, unknown>): Fields => ({
+  email: text(email),
+  totpURI: text(totpURI),
+  backupCodes: Array.isArray(backupCodes) ? backupCodes.filter((code): code is string => typeof code === "string") : [],
+});
+
+/** `token` null: the link's invite was damaged, so the flow starts ended and sends nothing. */
+export function createMemberRegistration(
+  token: string | null,
+  send: Send = (url, init) => fetch(url, init),
+): MemberRegistration {
+  let state: RegistrationState =
+    token === null ? { step: "ended", error: REGISTER_MESSAGES.DAMAGED_LINK } : { step: "checking" };
+  let invite = token;
+  // Sent only to finish; set by a started setup.
+  let password: string | null = null;
+  // A finish with no answer, or a fault other than a rolled-back write, may have made the account.
+  let finishUnanswered = false;
+
+  const { from, pending } = oneAtATime(
+    () => state,
+    (next) => {
+      state = next;
+      if (next.step === "done" || next.step === "ended") {
+        invite = null;
+        password = null;
+      }
+    },
+  );
+
+  const postToken = (path: string, body: object, signal?: AbortSignal) =>
+    post(send, `${API}${path}`, { token: invite, ...body }, pick, signal);
+
+  /** An answer every step reads the same way, or null for the step's own. */
+  const common = (reply: Reply<Fields> | null): { ended: string } | { error: string } | null => {
+    const ending = reply && ENDINGS[reply.key];
+    if (ending) {
+      return { ended: ending };
+    }
+    if (reply?.status === 429) {
+      return { error: tooMany(reply.retryAfter) };
+    }
+    if (reply?.key === "409 INVITE_BUSY") {
+      return { error: REGISTER_MESSAGES.INVITE_BUSY };
+    }
+    return null;
+  };
+
+  return {
+    get state() {
+      return state;
+    },
+
+    get pending() {
+      return pending();
+    },
+
+    check: (signal) =>
+      from("checking", async (current) => {
+        const reply = await postToken(REGISTER_CHECK_PATH, {}, signal);
+        if (signal?.aborted) {
+          return current;
+        }
+        const email = reply?.status === 200 ? reply.email : null;
+        if (email !== null) {
+          return { step: "password", email };
+        }
+        const answer = common(reply);
+        if (answer && "ended" in answer) {
+          return { step: "ended", error: answer.ended };
+        }
+        return { step: "checking", error: answer?.error ?? REGISTER_MESSAGES.UNAVAILABLE };
+      }),
+
+    setPassword: (typed, repeat) =>
+      from("password", async ({ email }) => {
+        if (typed.length < PASSWORD_MIN_LENGTH || typed.length > PASSWORD_MAX_LENGTH) {
+          return { step: "password", email, error: REGISTER_MESSAGES.PASSWORD_LENGTH, invalid: "password" };
+        }
+        if (typed !== repeat) {
+          return { step: "password", email, error: REGISTER_MESSAGES.PASSWORDS_DIFFER, invalid: "repeat" };
+        }
+        const reply = await postToken(REGISTER_START_PATH, {});
+        const totpURI = reply?.status === 200 ? reply.totpURI : null;
+        const setupKey = totpURI?.startsWith("otpauth://totp/") ? setupKeyOf(totpURI) : null;
+        if (totpURI !== null && setupKey) {
+          password = typed;
+          return { step: "code", email, totpURI, setupKey };
+        }
+        const answer = common(reply);
+        if (answer && "ended" in answer) {
+          return { step: "ended", error: answer.ended };
+        }
+        return { step: "password", email, error: answer?.error ?? REGISTER_MESSAGES.UNAVAILABLE };
+      }),
+
+    confirm: (typed) =>
+      from("code", async (current) => {
+        const { email } = current;
+        // Authenticator apps often show "123 456"; the server wants the digits alone.
+        const code = typed.replace(/\s/g, "");
+        if (!TOTP_CODE.test(code)) {
+          return { ...current, error: REGISTER_MESSAGES.CODE_SHAPE, invalid: "code" };
+        }
+        const reply = await postToken(REGISTER_FINISH_PATH, { password, code });
+        if (reply?.status === 200) {
+          // The account exists now, so this is done even if the reply is odd.
+          return { step: "done", email: reply.email ?? email, backupCodes: reply.backupCodes };
+        }
+        const { totpURI, setupKey } = current;
+        const maybeMade = finishUnanswered;
+        finishUnanswered ||= reply === null || (reply.status >= 500 && reply.key !== "500 REGISTRATION_FAILED");
+        const answer = common(reply);
+        if (answer && "ended" in answer) {
+          return maybeMade && reply?.key === "401 INVALID_INVITE"
+            ? { step: "ended", error: REGISTER_MESSAGES.MAYBE_REGISTERED, email }
+            : { step: "ended", error: answer.ended };
+        }
+        if (answer) {
+          return { step: "code", email, totpURI, setupKey, error: answer.error };
+        }
+        switch (reply?.key) {
+          case "401 INVALID_SETUP_CODE":
+            return { step: "code", email, totpURI, setupKey, error: REGISTER_MESSAGES.WRONG_CODE, invalid: "code" };
+          case "400 PASSWORD_TOO_SHORT":
+          case "400 PASSWORD_TOO_LONG":
+            password = null;
+            return { step: "password", email, error: REGISTER_MESSAGES.PASSWORD_LENGTH, invalid: "password" };
+          case "400 SETUP_NOT_STARTED":
+            password = null;
+            return { step: "password", email, error: REGISTER_MESSAGES.SETUP_NOT_STARTED };
+          // Rolled back, so a retry can work; after a secret change, only a new start does.
+          case "500 REGISTRATION_FAILED":
+            return { step: "code", email, totpURI, setupKey, error: REGISTER_MESSAGES.FAILED };
+          default:
+            return { step: "code", email, totpURI, setupKey, error: REGISTER_MESSAGES.UNAVAILABLE };
+        }
+      }),
+  };
+}

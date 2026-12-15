@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { createHmac, randomBytes } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { connect } from "node:net";
 import { PassThrough } from "node:stream";
 import { stripVTControlCharacters } from "node:util";
@@ -10,7 +11,7 @@ import { isAPIError } from "better-auth/api";
 import { SMTPClient } from "emailjs";
 import { parseAuthConfig } from "../server/authConfig.js";
 import { createApp } from "../server/app.js";
-import { UNREADABLE_TOTP_SECRET } from "../server/authLog.js";
+import { UNREADABLE_MEMBER_TOTP_SECRET, UNREADABLE_TOTP_SECRET } from "../server/authLog.js";
 import { createAuth } from "../server/betterAuth.js";
 import { ask, askNewPassword } from "../scripts/ownerScript.js";
 import {
@@ -23,7 +24,7 @@ import {
   resetOwner,
   signOutEverywhere,
 } from "../scripts/ownerSetup.js";
-import { createOwnerSignIn, MESSAGES } from "../src/ui/signIn/ownerSignIn.js";
+import { createSignIn, MESSAGES } from "../src/ui/signIn/signIn.js";
 import { startApiServer } from "./apiServer.js";
 import {
   authEnv,
@@ -144,7 +145,7 @@ describe("owner sign-in", () => {
   test("the sign-in form sends each issued backup code as is, past its shape check", async () => {
     for (const code of backupCodes) {
       const sent: string[] = [];
-      const form = createOwnerSignIn(async (url, init) => {
+      const form = createSignIn(async (url, init) => {
         sent.push(`${url} ${init?.body}`);
         return Response.json({ twoFactorRedirect: true }, { status: url === "/api/auth/sign-in/email" ? 200 : 401 });
       });
@@ -168,7 +169,7 @@ describe("owner sign-in", () => {
     assert.equal(second.status, 200);
     const response = await harness.me(cookieHeader(cookies));
     assert.equal(response.status, 200);
-    assert.deepEqual(await response.json(), { email: OWNER_EMAIL });
+    assert.deepEqual(await response.json(), { email: OWNER_EMAIL, role: "owner" });
   });
 
   test("password + backup code reaches /api/me, and each code works once", async () => {
@@ -251,7 +252,7 @@ describe("owner sign-in", () => {
   });
 
   test("the sign-in form calls a password too long for Better Auth or for the body cap a wrong password", async () => {
-    const form = createOwnerSignIn((url, init) => harness.post(url.slice("/api/auth".length), JSON.parse(String(init?.body))));
+    const form = createSignIn((url, init) => harness.post(url.slice("/api/auth".length), JSON.parse(String(init?.body))));
     for (const length of [129, 11_000]) {
       assert.deepEqual(
         await form.signIn(OWNER_EMAIL, "x".repeat(length)),
@@ -599,7 +600,7 @@ describe("resetting the owner", () => {
     const otherEmail = { ...harness.config, ownerEmail: "new@example.com" };
     await assert.rejects(
       resetOwner(harness.scriptAuth, otherEmail, resetPrompts(async () => NEW_PASSWORD)),
-      /The account here is for owner@example\.com; set AUTH_OWNER_EMAIL to it, or change the account's email\./,
+      /The owner account is for owner@example\.com; set AUTH_OWNER_EMAIL to it, or change the owner's email\./,
     );
     users().push({ ...users()[0], id: "second-user", email: "second@example.com" });
     const withSecond = rows();
@@ -805,12 +806,12 @@ describe("owner:create and the end of owner:reset", () => {
       untilCode.slice(2).join("\n"),
       /^\nAdd this to your authenticator app[^\n]*\n {2}Key: \w+\n {2}URI: otpauth:\S+\n$/,
     );
-    // The authenticator entry is named with the setup minute (UTC).
+    // The authenticator entry is named with the setup second (UTC).
     const uri = new URL(untilCode.join("\n").match(/URI: (\S+)/)?.[1] ?? "");
     const issuer = uri.searchParams.get("issuer") ?? "";
-    const [, day, hour, minute] = issuer.match(/^localhost-(\d{4}-\d{2}-\d{2})T(\d{2})(\d{2})Z$/) ?? [];
-    const setUp = Date.parse(`${day}T${hour}:${minute}Z`);
-    assert.ok(setUp > started - 60_000 && setUp <= Date.now(), issuer);
+    const [, day, hour, minute, second] = issuer.match(/^localhost-(\d{4}-\d{2}-\d{2})T(\d{2})(\d{2})(\d{2})Z$/) ?? [];
+    const setUp = Date.parse(`${day}T${hour}:${minute}:${second}Z`);
+    assert.ok(setUp > started - 1_000 && setUp <= Date.now(), issuer);
     assert.equal(uri.pathname, `/${issuer}:${encodeURIComponent(OWNER_EMAIL)}`);
     // The backup codes show only once the code is accepted.
     assert.match(afterCode.join("\n"), /^\nTwo-factor sign-in is on[^\n]*\nBackup codes[^\n]*(\n {2}\w{5}-\w{5}){10}$/);
@@ -1665,6 +1666,14 @@ describe("the two-factor session flag", () => {
     const { cookies } = await harness.signIn({ path: "/two-factor/verify-totp", code: totpCode(enrollment.totpURI) });
     assert.equal((await harness.me(cookieHeader(cookies))).status, 200);
   });
+
+  test("a session made outside an endpoint is unmarked", async () => {
+    const context = await harness.scriptAuth.$context;
+    const owner = await context.internalAdapter.findUserByEmail(OWNER_EMAIL);
+    assert.ok(owner);
+    const session = await context.internalAdapter.createSession(owner.user.id);
+    assert.equal((session as { twoFactorVerified?: unknown }).twoFactorVerified, false);
+  });
 });
 
 describe("the code lockout", () => {
@@ -1699,11 +1708,11 @@ describe("the code lockout", () => {
 
 describe("a code check whose TOTP secret BETTER_AUTH_SECRET can't read", () => {
   const db = emptyMemoryDb();
-  /** Reads of the twoFactor table that name no user: only the log line's. */
-  let twoFactorScans = 0;
+  /** Reads of the twoFactor table since the code step was sent. Better Auth reads the row once, so a second is the log line's. */
+  let twoFactorReads = 0;
   /** What the database fails at, when a test says so. */
-  let failing: "two-factor scans" | "user look-ups" | "new sessions" | undefined;
-  let slowScans = false;
+  let failing: "the line's read" | "user look-ups" | "new sessions" | undefined;
+  let slowLineReads = false;
   const counted = () => {
     const memory = memoryAdapter(db);
     const adapter: typeof memory = (options) =>
@@ -1713,14 +1722,15 @@ describe("a code check whose TOTP secret BETTER_AUTH_SECRET can't read", () => {
           if (!["findOne", "findMany", "create"].includes(String(key)) || typeof value !== "function") {
             return value;
           }
-          return async (input: { model: string; where?: unknown[] }) => {
-            const scan = key === "findMany" && input.model === "twoFactor" && !input.where?.length;
-            twoFactorScans += scan ? 1 : 0;
-            if (scan && slowScans) {
+          return async (input: { model: string }) => {
+            const read = key !== "create" && input.model === "twoFactor";
+            twoFactorReads += read ? 1 : 0;
+            const lineRead = read && twoFactorReads > 1;
+            if (lineRead && slowLineReads) {
               await delay(100);
             }
             if (
-              (scan && failing === "two-factor scans") ||
+              (lineRead && failing === "the line's read") ||
               (key === "findOne" && input.model === "user" && failing === "user look-ups") ||
               (key === "create" && input.model === "session" && failing === "new sessions")
             ) {
@@ -1732,37 +1742,49 @@ describe("a code check whose TOTP secret BETTER_AUTH_SECRET can't read", () => {
       });
     return adapter;
   };
-  // Each gets its own random secret; the terminal's encrypts the TOTP secret. Production's AUTH_OWNER_EMAIL is wrong too.
+  // Each gets its own random secret; the terminal's encrypts the owner's TOTP secret. Production's AUTH_OWNER_EMAIL is wrong too.
   let terminal: Awaited<ReturnType<typeof startAuthApi>>;
   let production: Awaited<ReturnType<typeof startAuthApi>>;
   let enrollment: Awaited<ReturnType<typeof terminal.setUpOwner>>;
+  /** Registered on production, so production reads its TOTP secret; its row comes first. */
+  let readable: Awaited<ReturnType<typeof production.registerMember>>;
+  /** Registered on the terminal's site, so production can't read its TOTP secret. */
+  let unreadable: Awaited<ReturnType<typeof terminal.registerMember>>;
   before(async () => {
     terminal = await startAuthApi(counted());
     production = await startAuthApi(counted(), { ...authEnv(), AUTH_OWNER_EMAIL: "someone-else@example.com" });
     enrollment = await terminal.setUpOwner();
+    readable = await production.registerMember("readable@example.com", "a member's long passphrase");
+    unreadable = await terminal.registerMember("unreadable@example.com", "another member's passphrase");
+    // A read of any one row finds this readable one, not the code step's.
+    const id = (db.user as unknown as { id: string; email: string }[]).find((user) => user.email === readable.email)?.id;
+    const first = db.twoFactor.findIndex((row) => (row as { userId?: unknown }).userId === id);
+    assert.ok(first > 0);
+    db.twoFactor.unshift(...db.twoFactor.splice(first, 1));
   });
   after(async () => {
     await terminal.api.close();
     await production.api.close();
   });
 
-  const lines = (errors: { mock: { calls: { arguments: unknown[] }[] } }) =>
-    errors.mock.calls.filter((call) => call.arguments[0] === UNREADABLE_TOTP_SECRET).length;
+  const lines = (errors: { mock: { calls: { arguments: unknown[] }[] } }, line = UNREADABLE_TOTP_SECRET) =>
+    errors.mock.calls.filter((call) => call.arguments[0] === line).length;
   /** The password step, for a code step to follow. */
-  const pending = async (site: typeof terminal) =>
-    cookieHeader(cookiesOf(await site.post("/sign-in/email", { email: OWNER_EMAIL, password: OWNER_PASSWORD })));
-  /** The code step after a password step, counting only its own scans. */
-  const codeStep = async (site: typeof terminal, path: string, code: string) => {
-    const cookie = await pending(site);
-    twoFactorScans = 0;
+  const pending = async (site: typeof terminal, email = OWNER_EMAIL, password = OWNER_PASSWORD) =>
+    cookieHeader(cookiesOf(await site.post("/sign-in/email", { email, password })));
+  /** A code step with `cookie`, counting only its own reads. */
+  const send = (site: typeof terminal, path: string, code: string, cookie: string) => {
+    twoFactorReads = 0;
     return site.post(path, { code }, { cookie });
   };
+  /** The code step after a password step. */
+  const codeStep = async (site: typeof terminal, path: string, code: string) => send(site, path, code, await pending(site));
 
   test("logs one clear line per code check before the answer, whatever AUTH_OWNER_EMAIL says, and answers as Better Auth does", async (t) => {
     const errors = t.mock.method(console, "error", () => {});
-    slowScans = true;
+    slowLineReads = true;
     t.after(() => {
-      slowScans = false;
+      slowLineReads = false;
     });
     const checks = [
       ["/two-factor/verify-totp", totpCode(enrollment.totpURI)],
@@ -1774,6 +1796,21 @@ describe("a code check whose TOTP secret BETTER_AUTH_SECRET can't read", () => {
       assert.equal(await answer.text(), "");
       assert.equal(lines(errors), index + 1);
     }
+    assert.equal(lines(errors, UNREADABLE_MEMBER_TOTP_SECRET), 0);
+  });
+
+  test("names the member when it is a member's code step, and reads that account's row, not the first one", async (t) => {
+    const errors = t.mock.method(console, "error", () => {});
+    const member = (who: typeof readable) => pending(production, who.email, who.password);
+    const unread = await send(production, "/two-factor/verify-totp", totpCode(unreadable.totpURI), await member(unreadable));
+    assert.equal(unread.status, 500);
+    assert.equal(await unread.text(), "");
+    assert.equal(lines(errors, UNREADABLE_MEMBER_TOTP_SECRET), 1);
+    assert.equal(lines(errors), 0);
+    // Production reads this member's, so it signs in, and the owner's line still comes from the owner's row.
+    assert.equal((await send(production, "/two-factor/verify-totp", totpCode(readable.totpURI), await member(readable))).status, 200);
+    assert.equal((await codeStep(production, "/two-factor/verify-totp", totpCode(enrollment.totpURI))).status, 500);
+    assert.deepEqual([lines(errors), lines(errors, UNREADABLE_MEMBER_TOTP_SECRET)], [1, 1]);
   });
 
   test("a failed look-up loses only the line, and other 500s add none", async (t) => {
@@ -1781,7 +1818,7 @@ describe("a code check whose TOTP secret BETTER_AUTH_SECRET can't read", () => {
     t.after(() => {
       failing = undefined;
     });
-    const code = { code: totpCode(enrollment.totpURI) };
+    const code = totpCode(enrollment.totpURI);
     // The sign-in log counts code-step 500s.
     const logged500s = () =>
       (db.authEvent as unknown as { path: string; status: number; count: number }[])
@@ -1789,8 +1826,8 @@ describe("a code check whose TOTP secret BETTER_AUTH_SECRET can't read", () => {
         .reduce((sum, row) => sum + row.count, 0);
     const before500s = logged500s();
     let cookie = await pending(production);
-    failing = "two-factor scans";
-    const answer = await production.post("/two-factor/verify-totp", code, { cookie });
+    failing = "the line's read";
+    const answer = await send(production, "/two-factor/verify-totp", code, cookie);
     assert.equal(answer.status, 500);
     assert.equal(await answer.text(), "");
     assert.equal(logged500s(), before500s + 1);
@@ -1800,24 +1837,32 @@ describe("a code check whose TOTP secret BETTER_AUTH_SECRET can't read", () => {
     failing = undefined;
     cookie = await pending(terminal);
     failing = "new sessions";
-    assert.equal((await terminal.post("/two-factor/verify-totp", code, { cookie })).status, 500);
+    assert.equal((await send(terminal, "/two-factor/verify-totp", code, cookie)).status, 500);
     // No TOTP row, so nothing to read.
     failing = undefined;
     cookie = await pending(production);
     const rows = db.twoFactor.splice(0);
     t.after(() => void db.twoFactor.push(...rows));
     failing = "user look-ups";
-    assert.equal((await production.post("/two-factor/verify-totp", code, { cookie })).status, 500);
+    assert.equal((await send(production, "/two-factor/verify-totp", code, cookie)).status, 500);
     assert.equal(lines(errors), 0);
+    assert.equal(lines(errors, UNREADABLE_MEMBER_TOTP_SECRET), 0);
+  });
+
+  test("the docs quote both lines as the logs show them", async () => {
+    const docs = await readFile(new URL("../docs/owner-sign-in.md", import.meta.url), "utf8");
+    for (const line of [UNREADABLE_TOTP_SECRET, UNREADABLE_MEMBER_TOTP_SECRET]) {
+      assert.ok(docs.includes(`"${line.split(";")[0]}"`), line);
+    }
   });
 
   test("a wrong or a right code logs nothing and looks nothing more up", async (t) => {
     const errors = t.mock.method(console, "error", () => {});
     const wrong = totpCode(enrollment.totpURI) === "000000" ? "111111" : "000000";
     assert.equal((await codeStep(terminal, "/two-factor/verify-totp", wrong)).status, 401);
-    assert.equal(twoFactorScans, 0);
+    assert.equal(twoFactorReads, 1);
     assert.equal((await codeStep(terminal, "/two-factor/verify-totp", totpCode(enrollment.totpURI))).status, 200);
-    assert.equal(twoFactorScans, 0);
+    assert.equal(twoFactorReads, 1);
     assert.equal(lines(errors), 0);
   });
 });

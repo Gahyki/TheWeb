@@ -1,0 +1,17 @@
+// Opens, lists and cancels member invites: npm run owner:invite <email> | list | cancel <email>.
+// Needs the same settings as owner:create; the owner account must exist.
+import { INVITE_USAGE, parseInviteArgs, runInviteScript } from "./inviteCommand.js";
+import { openScriptAuth } from "./ownerScript.js";
+
+const args = process.argv.slice(2);
+if (parseInviteArgs(args) === null) {
+  console.log(INVITE_USAGE);
+  process.exitCode = 1;
+} else {
+  const { config, pool, auth } = openScriptAuth();
+  try {
+    process.exitCode = await runInviteScript(auth, config, args, (text) => console.log(text));
+  } finally {
+    await pool.end();
+  }
+}

@@ -1,6 +1,7 @@
 import { isAPIError } from "better-auth/api";
 import type { AuthConfig } from "../server/authConfig.js";
 import type { Auth } from "../server/betterAuth.js";
+import { setupKeyOf, totpIssuer } from "../server/registrationContract.js";
 import { decryptTotpSecret } from "../server/totpSecret.js";
 import { type LiveCheckOptions, reportLiveCheck, type SiteConfig } from "./liveCheck.js";
 
@@ -11,6 +12,8 @@ export type Prompts = {
   say: (text: string) => void;
   ask: (question: string, hidden?: boolean) => Promise<string>;
   askNewPassword: (label: string) => Promise<string>;
+  /** Draws the otpauth:// URI as a QR code, where the output can show one. */
+  showQr?: (uri: string) => void;
 };
 
 /** Session cookies from a server-side auth call, as a request Cookie header. */
@@ -22,26 +25,56 @@ function cookieHeader(responseHeaders: Headers) {
   return new Headers({ cookie: cookies.join("; ") });
 }
 
+/** The auth context, once the database has the schema this code expects. */
+async function checkedContext(auth: Auth) {
+  const context = await auth.$context;
+  try {
+    await context.explicitSchemaCheck?.();
+  } catch (error) {
+    if (error instanceof Error && (error as { code?: unknown }).code === "SCHEMA_MISMATCH") {
+      // Better Auth's own help names its CLI, not this repo's migrations.
+      const [found] = error.message.split("\n\n  help:");
+      throw new Error(`The database is missing a migration; run npm run db:migrate.\n\n${found}`);
+    }
+    throw error;
+  }
+  return context;
+}
+
 /** Throws unless the schema is current and `password` fits the length rules. */
 async function checkSchemaAndPassword(auth: Auth, password: string) {
-  const context = await auth.$context;
-  await context.explicitSchemaCheck?.();
+  const context = await checkedContext(auth);
   const { minPasswordLength, maxPasswordLength } = context.password.config;
   if (password.length < minPasswordLength || password.length > maxPasswordLength) {
     throw new Error(`The password must be ${minPasswordLength}–${maxPasswordLength} characters.`);
   }
 }
 
+const isOwner = (user: object) => (user as { role?: unknown }).role === "owner";
+// Owner scripts name the account "Owner"; registration names members "Member".
+const notOwnerMessage = (email: string, user: { name?: unknown }) =>
+  user.name === "Owner"
+    ? `${email} is a member account, made by an owner script from before invites. To make it the owner again, see Set up step 4 in docs/owner-sign-in.md.`
+    : `${email} is a member account, not the owner's. Set AUTH_OWNER_EMAIL to the owner's email.`;
+
+/** Up to `limit` accounts with the owner role. */
+const listOwners = (context: Awaited<Auth["$context"]>, limit: number) =>
+  context.internalAdapter.listUsers(limit, 0, undefined, [{ field: "role", value: "owner" }]);
+
 /** Creates the owner with a password. Sign-ups are off, so this goes around the HTTP route. */
 export async function createOwner(auth: Auth, email: string, password: string) {
   await checkSchemaAndPassword(auth, password);
   const context = await auth.$context;
-  if ((await context.internalAdapter.countTotalUsers()) > 0) {
-    throw new Error("An account already exists.");
+  const [owner] = await listOwners(context, 1);
+  if (owner) {
+    throw new Error(`An account already exists for the owner: ${owner.email}.`);
+  }
+  if (await context.internalAdapter.findUserByEmail(email)) {
+    throw new Error(`An account already exists for ${email}.`);
   }
   const hash = await context.password.hash(password);
   const user = await context.internalAdapter.createUser(
-    { email, name: "Owner", emailVerified: true },
+    { email, name: "Owner", emailVerified: true, role: "owner" },
     { method: "email-password" },
   );
   try {
@@ -63,8 +96,11 @@ export async function createOwner(auth: Auth, email: string, password: string) {
  * of one without TOTP yet. Returns the password.
  */
 export async function createOwnerIfMissing(auth: Auth, email: string, prompts: Prompts) {
-  const context = await auth.$context;
+  const context = await checkedContext(auth);
   const existing = await context.internalAdapter.findUserByEmail(email);
+  if (existing && !isOwner(existing.user)) {
+    throw new Error(notOwnerMessage(email, existing.user));
+  }
   if ((existing?.user as { twoFactorEnabled?: boolean | null } | undefined)?.twoFactorEnabled) {
     throw new Error(`Two-factor sign-in is already set up for ${email}. To start over, run npm run owner:reset.`);
   }
@@ -85,9 +121,11 @@ export async function beginTotpEnrollment(auth: Auth, email: string, password: s
   }
   const signIn = await auth.api.signInEmail({ body: { email, password }, returnHeaders: true });
   const headers = cookieHeader(signIn.headers);
-  // The setup time (UTC, without ":") tells this authenticator entry from older ones.
-  const issuer = `${context.appName}-${new Date().toISOString().slice(0, 16).replace(":", "")}Z`;
-  const enabled = await auth.api.enableTwoFactor({ headers, body: { password, method: "totp", issuer } });
+  // The setup time tells this authenticator entry from older ones.
+  const enabled = await auth.api.enableTwoFactor({
+    headers,
+    body: { password, method: "totp", issuer: totpIssuer(context.appName) },
+  });
   if (enabled.method !== "totp") {
     throw new Error("Expected a TOTP setup.");
   }
@@ -119,17 +157,17 @@ export async function finishTotpEnrollment(
 }
 
 /** Sets up TOTP for the owner, then prints the backup codes once. */
-export async function enrollTotp(auth: Auth, email: string, password: string, { say, ask }: Prompts) {
+export async function enrollTotp(auth: Auth, email: string, password: string, { say, ask, showQr }: Prompts) {
   const enrollment = await beginTotpEnrollment(auth, email, password);
-  const secret = new URL(enrollment.totpURI).searchParams.get("secret");
   say("\nAdd this to your authenticator app (setup key, time-based):");
-  say(`  Key: ${secret}`);
+  showQr?.(enrollment.totpURI);
+  say(`  Key: ${setupKeyOf(enrollment.totpURI)}`);
   say(`  URI: ${enrollment.totpURI}\n`);
   await finishTotpEnrollment(auth, enrollment, (retry) =>
     ask(retry ? "That code is wrong; try again: " : "Enter the 6-digit code from the app: "),
   );
 
-  say("\nTwo-factor sign-in is on, and every session was signed out.");
+  say("\nTwo-factor sign-in is on, and you were signed out of every session.");
   say("Backup codes (each works once; store them offline now, they are not shown again):");
   for (const code of enrollment.backupCodes) {
     say(`  ${code}`);
@@ -146,18 +184,19 @@ type Row = Record<string, unknown>;
 const pick = (row: Row | null, fields: string[]) =>
   row ? Object.fromEntries(fields.map((field) => [field, row[field] ?? null])) : null;
 
-/** The owner's user; if missing, the error says what to fix. */
-async function requireOwner(auth: Auth, email: string) {
-  const context = await auth.$context;
+/** The owner's user: `email`'s account, with the owner role. Otherwise the error says what to fix. */
+export async function requireOwner(auth: Auth, email: string) {
+  const context = await checkedContext(auth);
   const existing = await context.internalAdapter.findUserByEmail(email);
   if (existing) {
+    if (!isOwner(existing.user)) {
+      throw new Error(notOwnerMessage(email, existing.user));
+    }
     return { context, user: existing.user };
   }
-  const [only, another] = await context.internalAdapter.listUsers(2);
+  const [only, another] = await listOwners(context, 2);
   if (only && !another) {
-    throw new Error(
-      `The account here is for ${only.email}; set AUTH_OWNER_EMAIL to it, or change the account's email.`,
-    );
+    throw new Error(`The owner account is for ${only.email}; set AUTH_OWNER_EMAIL to it, or change the owner's email.`);
   }
   throw new Error(`No account for ${email}.${only ? "" : " Run npm run owner:create."}`);
 }
@@ -261,8 +300,8 @@ export async function checkOwner(auth: Auth, config: SiteConfig, prompts: Prompt
 }
 
 /**
- * Deletes the owner with their sessions, password and two-factor row. Sign-ins
- * still waiting for a code point at the old id, so they can't finish.
+ * Deletes the owner with their sessions, password and two-factor row; members stay.
+ * Sign-ins still waiting for a code point at the old id, so they can't finish.
  */
 async function deleteOwner(auth: Auth, email: string) {
   const { context, user } = await requireOwner(auth, email);
@@ -281,9 +320,9 @@ export async function resetOwner(
   { ownerEmail: email, databaseUrl }: Pick<AuthConfig, "ownerEmail" | "databaseUrl">,
   prompts: Prompts,
 ) {
-  const context = await auth.$context;
-  if ((await context.internalAdapter.countTotalUsers()) > 1) {
-    throw new Error("More than one account exists; nothing changed.");
+  const context = await checkedContext(auth);
+  if ((await listOwners(context, 2)).length > 1) {
+    throw new Error("More than one account has the owner role; nothing changed.");
   }
   if (
     !(await canReadTotpSecret(auth, email)) &&

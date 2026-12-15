@@ -15,6 +15,7 @@
     "owner:create": "tsx scripts/create-owner.ts",
     "owner:reset": "tsx scripts/reset-owner.ts",
     "owner:check": "tsx scripts/check-owner.ts",
+    "owner:invite": "tsx scripts/invite.ts",
     "owner:sign-out": "tsx scripts/sign-out-owner.ts",
     "build:server": "tsc -p tsconfig.server.json --noEmit false --outDir build/server",
     "build": "npm run typecheck && npm run build:server && vite build",
@@ -45,6 +46,7 @@
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.1",
     "concurrently": "^10.1.0",
+    "jsqr": "^1.4.0",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",
     "vite": "^8.4.1"
@@ -63,6 +65,7 @@
     "express-rate-limit": "^8.7.5",
     "gsap": "^3.15.1",
     "helmet": "^8.3.0",
+    "lean-qr": "^2.7.4",
     "pg": "^8.23.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",

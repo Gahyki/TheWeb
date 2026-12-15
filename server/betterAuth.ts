@@ -4,14 +4,30 @@ import { createCookieGetter } from "better-auth/cookies";
 import { twoFactor } from "better-auth/plugins/two-factor";
 import { Pool } from "pg";
 import type { AuthConfig } from "./authConfig.js";
+import { INVITE_IDENTIFIER_PREFIX } from "./inviteStore.js";
+import { registration } from "./registration.js";
+import {
+  type AccountRole,
+  PASSWORD_MAX_LENGTH,
+  PASSWORD_MIN_LENGTH,
+  REGISTER_CHECK_PATH,
+  REGISTER_FINISH_PATH,
+  REGISTER_START_PATH,
+} from "./registrationContract.js";
 
-/** Endpoints the browser may call, with their method. Enrollment and account changes are script-only. */
+/**
+ * Endpoints the browser may call, with their method. Enrollment, account changes and invites
+ * are script-only; registration takes an invite, never a session.
+ */
 export const HTTP_AUTH_ROUTES: ReadonlyMap<string, "GET" | "POST"> = new Map([
   ["/sign-in/email", "POST"],
   ["/sign-out", "POST"],
   ["/get-session", "GET"],
   ["/two-factor/verify-totp", "POST"],
   ["/two-factor/verify-backup-code", "POST"],
+  [REGISTER_CHECK_PATH, "POST"],
+  [REGISTER_START_PATH, "POST"],
+  [REGISTER_FINISH_PATH, "POST"],
 ]);
 
 export const SECOND_FACTOR_PATHS: ReadonlySet<string> = new Set([
@@ -39,6 +55,8 @@ const authEventsPlugin = {
         path: { type: "string", required: true },
         status: { type: "number", required: true },
         code: { type: "string", required: false },
+        // "owner" or "member" when the answer is known to be for one; never a user id.
+        account: { type: "string", required: false },
         // A counted row's key: client, path, status, code and hour (50 new an hour, then shared).
         bucket: { type: "string", required: false, unique: true },
         count: { type: "number", required: true, defaultValue: 1 },
@@ -48,6 +66,48 @@ const authEventsPlugin = {
 } satisfies BetterAuthPlugin;
 
 export type AuthMode = "http" | "script";
+
+type HookContext = Parameters<Parameters<typeof createAuthMiddleware>[0]>[0];
+
+/** The user a code check is for, as the database has it. */
+export type CodeStepUser = { id: string; email: string; role?: unknown };
+
+/** The user of each code check, worked out before Better Auth answers it; keyed by the request auth.handler got. */
+const codeStepUsers = new WeakMap<Request, CodeStepUser | null>();
+
+/** The code check's user, for the sign-in log: undefined when Better Auth never saw the request, null when it found none. */
+export const codeStepUserOf = (request: Request) => codeStepUsers.get(request);
+
+/** The owner's email only as the owner, and every other email only as a member; null for any other account. */
+export function roleOf(user: { email: string; role?: unknown } | null | undefined, ownerEmail: string): AccountRole | null {
+  if (user?.role === "owner") {
+    return user.email === ownerEmail ? "owner" : null;
+  }
+  return user?.role === "member" && user.email !== ownerEmail ? "member" : null;
+}
+
+/**
+ * Whose code this is, the way the two-factor plugin picks: the live session's user, else the
+ * pending sign-in's. Read only, and an unsigned cookie stops before the database.
+ */
+async function codeStepUser(context: HookContext): Promise<CodeStepUser | null> {
+  try {
+    const { authCookies, createAuthCookie, internalAdapter, secret } = context.context;
+    const sessionToken = await context.getSignedCookie(authCookies.sessionToken.name, secret);
+    const live = sessionToken ? await internalAdapter.findSession(sessionToken) : null;
+    if (live && new Date(live.session.expiresAt).getTime() > Date.now()) {
+      return live.user;
+    }
+    const pending = await context.getSignedCookie(createAuthCookie("two_factor").name, secret);
+    const verification = pending ? await internalAdapter.findVerificationValue(pending) : null;
+    if (!verification || new Date(verification.expiresAt).getTime() <= Date.now()) {
+      return null;
+    }
+    return await internalAdapter.findUserById(verification.value);
+  } catch {
+    return null;
+  }
+}
 
 export function createPool(databaseUrl: string) {
   const pool = new Pool({
@@ -82,7 +142,18 @@ export function createAuthOptions(
     emailAndPassword: {
       enabled: true,
       disableSignUp: true,
-      minPasswordLength: 12,
+      minPasswordLength: PASSWORD_MIN_LENGTH,
+      maxPasswordLength: PASSWORD_MAX_LENGTH,
+    },
+    user: {
+      additionalFields: {
+        // Set only by the owner scripts and by registration; never by a client.
+        role: { type: ["owner", "member"], required: true, input: false },
+      },
+    },
+    verification: {
+      // Invite tokens are stored as their SHA-256; Better Auth's own identifiers stay as they are.
+      storeIdentifier: { default: "plain", overrides: { [INVITE_IDENTIFIER_PREFIX]: "hashed" } },
     },
     session: {
       // A day after sign-in, with no refresh. rememberMe: false gets a fixed day from Better Auth, not from here.
@@ -98,8 +169,9 @@ export function createAuthOptions(
         create: {
           before: async (_session, context) => ({
             data: {
+              // Outside an endpoint, context is undefined.
               twoFactorVerified:
-                context !== null &&
+                context != null &&
                 SECOND_FACTOR_PATHS.has(context.path) &&
                 !context.context.session,
             },
@@ -122,6 +194,9 @@ export function createAuthOptions(
         if (SECOND_FACTOR_PATHS.has(context.path) && context.body?.trustDevice) {
           throw new APIError("BAD_REQUEST", { message: "Trusted devices are disabled." });
         }
+        if (mode === "http" && SECOND_FACTOR_PATHS.has(context.path) && context.request) {
+          codeStepUsers.set(context.request, await codeStepUser(context));
+        }
       }),
     },
     plugins: [
@@ -132,6 +207,7 @@ export function createAuthOptions(
         // Better Auth's default, set here because the sign-in form's lock message says 15 minutes.
         accountLockout: { durationSeconds: 15 * 60 },
       }),
+      registration({ ownerEmail: config.ownerEmail }),
     ],
   } satisfies BetterAuthOptions;
 }

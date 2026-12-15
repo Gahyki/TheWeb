@@ -238,7 +238,7 @@ describe("owner sign-in on Postgres", { skip: !databaseUrl && !process.env.GITHU
     const failed =
       /\n {2}\w{5}-\w{5}\n\nChecking that [^\n]*\nType [^\n]*: \nThe check failed\. Production couldn't check the code\.[^\n]*\nSetup itself finished, so keep the backup codes above and the new authenticator entry\.\n$/;
 
-    // Every run signs in from 127.0.0.1, which Better Auth allows 3 times in 10 s.
+    // The scripts send no client IP, so Better Auth puts their sign-ins in one shared bucket: 3 per 10 s.
     const freshLimits = () => pool?.query('delete from "rateLimit"');
     await pool?.query('delete from "user"');
     await freshLimits();
@@ -251,7 +251,7 @@ describe("owner sign-in on Postgres", { skip: !databaseUrl && !process.env.GITHU
     await freshLimits();
     const reset = await runScript("reset-owner", env, [OWNER_EMAIL, fourth, fourth, code, host]);
     assert.equal(reset.code, 1, reset.output);
-    assert.match(reset.output, /\nDeleting the account\./);
+    assert.match(reset.output, /\nDeleting the account\. If this stops before it prints the backup codes, run npm run owner:create to finish\./);
     assert.match(reset.output, failed);
   });
 });

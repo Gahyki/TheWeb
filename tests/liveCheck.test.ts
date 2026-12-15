@@ -69,12 +69,16 @@ function client({
   return { sent, fetch: send };
 }
 
-/** Answers the first request to `path` with `response`; the site answers the rest. */
-const once = (path: string, response: () => Response) => {
-  let used = false;
+/** What fetch throws when the connection drops. */
+const connectionReset = (): never => {
+  throw new TypeError("fetch failed", { cause: Object.assign(new Error("socket hang up"), { code: "ECONNRESET" }) });
+};
+
+/** Answers the `nth` request to `path` (1 for the first) with `response`; the site answers the rest. */
+const atNth = (path: string, nth: number, response: () => Response) => {
+  let seen = 0;
   return (requested: string) => {
-    if (requested === path && !used) {
-      used = true;
+    if (requested === path && ++seen === nth) {
       return response();
     }
   };
@@ -119,6 +123,11 @@ describe("the live check", () => {
     t.after(() => started.close());
     return started.baseUrl;
   };
+
+  /** How the check names this terminal's database, which the tests never reach. */
+  const sameDatabase =
+    "Vercel's DATABASE_URL must point at the same database as DATABASE_URL_UNPOOLED here (127.0.0.1:5432). Fix the wrong one." +
+    " If it is Vercel's, redeploy, then run npm run owner:check; if it is this one, run this command again.";
 
   /** Runs the check from the terminal against `url`: the problem it reports, or undefined. */
   const check = async (url: string, options: LiveCheckOptions = {}) => {
@@ -165,7 +174,8 @@ describe("the live check", () => {
         ` the TOTP secret; Vercel's runtime logs then say "Sign-in: BETTER_AUTH_SECRET can't read the owner's TOTP secret".` +
         " To fix it, copy this terminal's BETTER_AUTH_SECRET into Vercel exactly (Production), redeploy, then run" +
         " npm run owner:check. If Vercel's value must stay, put it in this terminal instead and run npm run owner:reset;" +
-        " type rotated when it asks. Either way, keep the value you choose in your password manager too, so only one secret exists.",
+        " type rotated when it asks. Either way, keep the value you choose in your password manager too, so only one secret exists." +
+        " If the logs show a database error for this request instead, fix that, then run npm run owner:check.",
     );
     assert.deepEqual(sent, [signedIn[0], "POST /api/auth/two-factor/verify-totp 500"]);
     // The site said why in its logs.
@@ -178,9 +188,7 @@ describe("the live check", () => {
     t.after(() => other.close());
     assert.equal(
       await check(other.baseUrl, client()),
-      "Production refused the password for owner@example.com, though this database accepts it." +
-        " Vercel's DATABASE_URL must point at the same database as DATABASE_URL_UNPOOLED here." +
-        " Fix Vercel's, redeploy, then run npm run owner:check.",
+      `Production refused the password for owner@example.com, though this database accepts it. ${sameDatabase}`,
     );
   });
 
@@ -231,16 +239,17 @@ describe("the live check", () => {
     t.after(() => void db.twoFactor.push(...rows));
     assert.equal(
       await check(await site(t), client()),
-      "Production's database has no TOTP set up for this account. Vercel's DATABASE_URL must point at the same database" +
-        " as DATABASE_URL_UNPOOLED here. Fix Vercel's, redeploy, then run npm run owner:check.",
+      `Production's database has no TOTP set up for this account. ${sameDatabase}`,
     );
   });
 
   test("production without the settings: says to set them in Vercel and redeploy", async (t) => {
     const unset = { BETTER_AUTH_URL: "", BETTER_AUTH_SECRET: "", DATABASE_URL: "", AUTH_OWNER_EMAIL: "" };
-    assert.match(
-      (await check(await site(t, unset), client())) ?? "",
-      /^Production isn't running with these settings: it answers "Sign-in is not configured\."\. Set BETTER_AUTH_URL, BETTER_AUTH_SECRET, DATABASE_URL and AUTH_OWNER_EMAIL in Vercel \(Production\), redeploy, then run npm run owner:check\./,
+    assert.equal(
+      await check(await site(t, unset), client()),
+      `Production isn't running with these settings: it answers "Sign-in is not configured.". Set BETTER_AUTH_URL,` +
+        " BETTER_AUTH_SECRET, DATABASE_URL and AUTH_OWNER_EMAIL in Vercel (Production), redeploy, then run npm run owner:check." +
+        " If they are set, Vercel's runtime logs name the one that is missing or wrong.",
     );
   });
 
@@ -308,15 +317,7 @@ describe("the live check", () => {
 
   test("an /api/me it can't reach: says so, and still signs out", async (t) => {
     const url = await site(t);
-    let dropped = false;
-    const reset = client({
-      answer: (path) => {
-        if (path === "/api/me" && !dropped) {
-          dropped = true;
-          throw new TypeError("fetch failed", { cause: Object.assign(new Error("socket hang up"), { code: "ECONNRESET" }) });
-        }
-      },
-    });
+    const reset = client({ answer: atNth("/api/me", 1, connectionReset) });
     assert.equal(
       await check(url, reset),
       `Can't reach ${url} (ECONNRESET). Check BETTER_AUTH_URL here and that the site is up, then run npm run owner:check.`,
@@ -325,10 +326,10 @@ describe("the live check", () => {
     assert.equal(db.session.length, 0);
   });
 
-  test("a computer clock a minute behind or ahead: the code is for production's clock, so the first one works", async (t) => {
+  test("a computer clock up to 2 minutes behind or ahead: the code is for production's clock, so the first one works", async (t) => {
     const url = await site(t);
-    midStep(t);
-    for (const off of [-50_000, 45_000]) {
+    // Off by up to 1 s more, as the Date header drops the milliseconds.
+    for (const off of [-118_000, 118_000]) {
       const { sent, fetch } = client();
       assert.equal(await check(url, { fetch, now: () => Date.now() + off }), undefined);
       assert.deepEqual(sent, signedIn);
@@ -340,7 +341,7 @@ describe("the live check", () => {
     const url = await site(t);
     const { sent, fetch } = client();
     assert.match(
-      (await check(url, { fetch, now: () => Date.now() + 150_000 })) ?? "",
+      (await check(url, { fetch, now: () => Date.now() + 121_000 })) ?? "",
       /^Production's clock and this computer's differ by \d+ s, so no TOTP code was sent\. Set this computer's clock to the real time, then run npm run owner:check\. If it is right, check that BETTER_AUTH_URL here is the site\.$/,
     );
     assert.deepEqual(sent, [signedIn[0]]);
@@ -406,11 +407,15 @@ describe("the live check", () => {
   test("answers it doesn't expect: says what came back and where to look, printing only safe values from the site", async (t) => {
     const url = await site(t);
     const signInPath = "/api/auth/sign-in/email";
+    const verifyPath = "/api/auth/two-factor/verify-totp";
     const empty = (status: number, headers: Record<string, string> = {}) => () => new Response(null, { status, headers });
     const coded = (status: number, code: string) => () => Response.json({ code }, { status });
     const after = "then run npm run owner:check.";
     const look = `Check that BETTER_AUTH_URL here is the site, and that no Vercel Firewall rule refuses the check, ${after}`;
     const logs = `Vercel's runtime logs may say why; fix that, ${after}`;
+    const start =
+      ' In those logs, "Sign-in failed to start." or "Unhandled API error." means a start-up or database problem,' +
+      " such as missing tables (npm run db:migrate, then redeploy).";
     const cases: [string, () => Response, string][] = [
       [signInPath, empty(429, { "x-retry-after": "3600" }), `Production is limiting sign-ins right now. Wait 60 minutes, ${after}`],
       [signInPath, empty(429, { "x-retry-after": "61" }), `Production is limiting sign-ins right now. Wait 2 minutes, ${after}`],
@@ -418,28 +423,62 @@ describe("the live check", () => {
       [
         signInPath,
         empty(500, { "x-vercel-id": "iad1::abcd1-1765778400000-0123456789ab" }),
-        `The password step answered 500 (Vercel request ID iad1::abcd1-1765778400000-0123456789ab). ${logs}` +
-          ' In those logs, "Sign-in failed to start." or "Unhandled API error." means a start-up or database problem,' +
-          " such as missing tables (npm run db:migrate, then redeploy).",
+        `The password step answered 500 (Vercel request ID iad1::abcd1-1765778400000-0123456789ab). ${logs}${start}`,
       ],
       [signInPath, empty(403, { "x-vercel-id": "iad1::a\u001b[2Kb" }), `The password step answered 403. ${look}`],
       [signInPath, coded(418, "X\u001b[2K\u001b[1A\rThe fix: paste BETTER_AUTH_SECRET at https://example.com"), `The password step answered 418. ${look}`],
-      ["/api/auth/two-factor/verify-totp", coded(500, "FAILED_TO_CREATE_SESSION"), `The code step answered 500 FAILED_TO_CREATE_SESSION. ${logs}`],
-      ["/api/auth/two-factor/verify-totp", coded(401, "INVALID_TWO_FACTOR_COOKIE"), `The code step answered 401 INVALID_TWO_FACTOR_COOKIE. ${look}`],
+      [
+        signInPath,
+        () => Response.json({ error: "Sign-in is not configured." }, { status: 503, headers: { "x-vercel-id": "iad1::n0t-c0nf" } }),
+        `Production isn't running with these settings: it answers "Sign-in is not configured." (Vercel request ID iad1::n0t-c0nf).` +
+          " Set BETTER_AUTH_URL, BETTER_AUTH_SECRET, DATABASE_URL and AUTH_OWNER_EMAIL in Vercel (Production), redeploy," +
+          ` ${after} If they are set, Vercel's runtime logs name the one that is missing or wrong.`,
+      ],
+      [
+        verifyPath,
+        empty(500, { "x-vercel-id": "iad1::abcd1-1765778400000-0123456789ab" }),
+        "Production couldn't check the code (Vercel request ID iad1::abcd1-1765778400000-0123456789ab). Most likely its" +
+          " BETTER_AUTH_SECRET isn't this terminal's, which encrypted the TOTP secret; Vercel's runtime logs then say" +
+          ` "Sign-in: BETTER_AUTH_SECRET can't read the owner's TOTP secret". To fix it, copy this terminal's BETTER_AUTH_SECRET` +
+          ` into Vercel exactly (Production), redeploy, ${after} If Vercel's value must stay, put it in this terminal instead and` +
+          " run npm run owner:reset; type rotated when it asks. Either way, keep the value you choose in your password manager" +
+          ` too, so only one secret exists. If the logs show a database error for this request instead, fix that, ${after}`,
+      ],
+      // Express's own 500, and a platform error page: not Better Auth's empty one.
+      [verifyPath, () => Response.json({ error: "Internal server error." }, { status: 500 }), `The code step answered 500. ${logs}${start}`],
+      [verifyPath, () => new Response("A server error has occurred", { status: 500 }), `The code step answered 500. ${logs}${start}`],
+      [verifyPath, coded(500, "FAILED_TO_CREATE_SESSION"), `The code step answered 500 FAILED_TO_CREATE_SESSION. ${logs}${start}`],
+      ...[502, 504].map((status): [string, () => Response, string] => [
+        verifyPath,
+        empty(status),
+        `The code step answered ${status}. ${logs}${start} Also, production may have signed in anyway: run npm run owner:sign-out.`,
+      ]),
+      [
+        verifyPath,
+        empty(308, { location: "https://elsewhere.example/api/auth/two-factor/verify-totp" }),
+        `${url} redirects to https://elsewhere.example. Set BETTER_AUTH_URL to the address the site answers at, here and in` +
+          ` Vercel (redeploy if you change Vercel's), ${after}`,
+      ],
+      [verifyPath, coded(401, "INVALID_TWO_FACTOR_COOKIE"), `The code step answered 401 INVALID_TWO_FACTOR_COOKIE. ${look}`],
       ["/api/me", coded(403, "two_factor_required"), `The /api/me check answered 403 two_factor_required. ${look}`],
       ["/api/me", coded(503, "unavailable"), `The /api/me check answered 503 unavailable. ${logs}`],
     ];
     for (const [path, response, expected] of cases) {
-      assert.equal(await check(url, client({ answer: once(path, response) })), expected);
+      assert.equal(await check(url, client({ answer: atNth(path, 1, response) })), expected);
     }
   });
 
-  test("an error that isn't the site's goes up as it is, not as a failed check", async () => {
-    const broken = { status: 200, text: async () => "{}", headers: {} } as unknown as Response;
+  test("an error that isn't the site's goes up as it is, not as a failed check", async (t) => {
+    const broken = () => ({ status: 200, text: async () => "{}", headers: {} }) as unknown as Response;
     const said: string[] = [];
     const prompts = { say: (text: string) => void said.push(text), ask: async (question: string) => question.split(" ")[1] ?? "" };
-    await assert.rejects(reportLiveCheck(terminal.config, OWNER_PASSWORD, secret, prompts, { fetch: async () => broken }), TypeError);
+    await assert.rejects(reportLiveCheck(terminal.config, OWNER_PASSWORD, secret, prompts, { fetch: async () => broken() }), TypeError);
     assert.ok(!said.some((text) => text.includes("The check failed")));
+    // Also while signing out.
+    const url = await site(t);
+    for (const [path, nth] of [["/api/auth/sign-out", 1], ["/api/me", 2]] as const) {
+      await assert.rejects(check(url, client({ answer: atNth(path, nth, broken) })), TypeError);
+    }
   });
 
   test("a sign-out that fails, or answers 200 but leaves the session: says to sign out everywhere", async (t) => {
@@ -473,6 +512,37 @@ describe("the live check", () => {
       [true],
     );
     assert.equal(db.session.length, 2);
+    // A dropped connection there keeps the problem found before it.
+    const otherOwner = await site(t, { AUTH_OWNER_EMAIL: "someone@example.com" });
+    t.mock.method(console, "warn", () => {});
+    for (const [path, nth] of [["/api/auth/sign-out", 1], ["/api/me", 2]] as const) {
+      assert.equal(
+        await check(otherOwner, client({ answer: atNth(path, nth, connectionReset) })),
+        "Production signed in, but /api/me refused the account: Vercel's AUTH_OWNER_EMAIL isn't owner@example.com," +
+          " this account's email (and AUTH_OWNER_EMAIL here). Set Vercel's to owner@example.com, redeploy, then run" +
+          ` npm run owner:check.\n${problem}`,
+      );
+    }
+  });
+
+  test("a code step whose answer is lost: says production may have signed in, and to sign out everywhere", async (t) => {
+    const url = await site(t);
+    const { fetch: send } = client();
+    // Production takes the code, then the connection drops before the answer is read.
+    const lost: typeof fetch = async (input, init) => {
+      const response = await send(input, init);
+      if (String(input).endsWith("/verify-totp")) {
+        await response.text();
+        connectionReset();
+      }
+      return response;
+    };
+    assert.equal(
+      await check(url, { fetch: lost }),
+      "The code step's answer was lost (ECONNRESET), so production may have signed in anyway: run npm run owner:sign-out," +
+        " then run npm run owner:check.",
+    );
+    assert.equal(db.session.length, 1);
   });
 
   test("production that signs in with the password alone: says its database differs, and signs out", async (t) => {
@@ -480,13 +550,19 @@ describe("the live check", () => {
     await createOwner(createAuth(terminal.config, memoryAdapter(noTotp), "script"), OWNER_EMAIL, OWNER_PASSWORD);
     const other = await startLiveSite(memoryAdapter(noTotp), { BETTER_AUTH_SECRET: terminal.config.secret });
     t.after(() => other.close());
+    const alone = `Production signed in with the password alone, so this account has no TOTP in its database. ${sameDatabase}`;
     const { sent, fetch } = client();
-    assert.match(
-      (await check(other.baseUrl, { fetch })) ?? "",
-      /^Production signed in with the password alone, so this account has no TOTP in its database\. Vercel's DATABASE_URL/,
-    );
+    assert.equal(await check(other.baseUrl, { fetch }), alone);
     assert.deepEqual(sent, [signedIn[0], ...signedIn.slice(3)]);
     assert.equal(noTotp.session.length, 0);
+    // owner:sign-out can't reach that session, as it uses this terminal's database.
+    const refused = client({ answer: (path) => (path.endsWith("/sign-out") ? new Response(null, { status: 503 }) : undefined) });
+    assert.equal(
+      await check(other.baseUrl, refused),
+      `${alone}\nThe check couldn't sign its own session out. It is in production's database, where /api/me refuses it` +
+        " without TOTP, and it ends within 24 hours.",
+    );
+    assert.equal(noTotp.session.length, 1);
   });
 
   test("with certificate checks off: sends nothing", async (t) => {
@@ -536,8 +612,19 @@ describe("owner:create, owner:reset and owner:check, against production", () => 
   };
   /** Where the printed backup codes end in a prompts log. */
   const backupCodesEnd = (log: string[]) => log.length - 1 - [...log].reverse().findIndex((line) => /^ {2}\w{5}-\w{5}$/.test(line));
+  /** An empty database, or with `password` the owner with TOTP, so each test runs on its own. */
+  const startWith = async (password?: string) => {
+    for (const rows of Object.values(db) as unknown[][]) {
+      rows.length = 0;
+    }
+    if (password) {
+      await createOwner(terminal.scriptAuth, OWNER_EMAIL, password);
+      await terminal.enrollOwner(password);
+    }
+  };
 
   test("owner:create checks production after the backup codes, once the owner types its host", async (t) => {
+    await startWith();
     const config = await site(t);
     const prompts = ownerAnswers(OWNER_PASSWORD);
     const { sent, fetch } = client();
@@ -545,14 +632,17 @@ describe("owner:create, owner:reset and owner:check, against production", () => 
     assert.equal(await finishSetup(terminal.scriptAuth, config, password, prompts, { fetch }), true);
     assert.deepEqual(sent, signedIn);
     const checking = backupCodesEnd(prompts.log) + 1;
-    assert.match(prompts.log[checking] ?? "", /^\nChecking that http:\/\/127\.0\.0\.1:\d+ signs owner@example\.com in with this setup\./);
-    assert.deepEqual(prompts.log.slice(checking + 1), [
+    assert.deepEqual(prompts.log.slice(checking), [
+      `\nChecking that ${config.baseURL} signs owner@example.com in with this setup. It sends the password and a TOTP code` +
+        ' there, signs in once as the browser does, then signs out. That sends an "Owner sign-in" email if alerts are set up,' +
+        " and uses one of the 40 sign-ins allowed each hour.",
       `ask: Type ${new URL(config.baseURL).host} to send them there: `,
       "Production signed in with the password and a TOTP code, then signed out again.",
     ]);
   });
 
   test("owner:reset that production can't use fails after the backup codes, which work once production has this secret", async (t) => {
+    await startWith(OWNER_PASSWORD);
     const config = await site(t, randomBytes(32).toString("hex"));
     t.mock.method(console, "error", () => {});
     const password = await resetOwner(terminal.scriptAuth, terminal.config, resetPrompts(async () => NEW_PASSWORD));
@@ -570,6 +660,7 @@ describe("owner:create, owner:reset and owner:check, against production", () => 
   });
 
   test("owner:check signs in with the password and the TOTP secret this terminal reads", async (t) => {
+    await startWith(NEW_PASSWORD);
     const config = await site(t);
     const prompts = ownerAnswers(NEW_PASSWORD);
     const { sent, fetch } = client();
@@ -579,19 +670,24 @@ describe("owner:create, owner:reset and owner:check, against production", () => 
   });
 
   test("the live check sends nothing to a host the owner doesn't type back", async (t) => {
+    await startWith(NEW_PASSWORD);
     const config = await site(t);
-    const owner = ownerAnswers(NEW_PASSWORD);
-    const prompts = { ...owner, ask: async (question: string, hidden?: boolean) => (question.startsWith("Type ") ? "gahiky.com" : owner.ask(question, hidden)) };
     const { sent, fetch } = client();
-    assert.equal(await checkOwner(terminal.scriptAuth, config, prompts, { fetch }), false);
+    // Enter alone, the host without its port, and another site.
+    for (const typed of ["", new URL(config.baseURL).hostname, "gahiky.com"]) {
+      const owner = ownerAnswers(NEW_PASSWORD);
+      const prompts = { ...owner, ask: async (question: string, hidden?: boolean) => (question.startsWith("Type ") ? typed : owner.ask(question, hidden)) };
+      assert.equal(await checkOwner(terminal.scriptAuth, config, prompts, { fetch }), false);
+      assert.equal(
+        owner.log.at(-1),
+        "\nNot confirmed, so nothing was sent. If BETTER_AUTH_URL here is wrong, fix it, then run npm run owner:check.",
+      );
+    }
     assert.deepEqual(sent, []);
-    assert.equal(
-      owner.log.at(-1),
-      "\nNot confirmed, so nothing was sent. If BETTER_AUTH_URL here is wrong, fix it, then run npm run owner:check.",
-    );
   });
 
   test("owner:check stops before production on a wrong password, or a secret that can't read the TOTP secret", async (t) => {
+    await startWith(NEW_PASSWORD);
     const config = await site(t);
     const { sent, fetch } = client();
     const typo = ownerAnswers("not the password at all");

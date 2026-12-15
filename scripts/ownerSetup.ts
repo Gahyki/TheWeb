@@ -304,8 +304,8 @@ export async function resetOwner(
     prompts.say(`The record changed while you typed; save this one too:\n${JSON.stringify(latest, null, 2)}`);
   }
   prompts.say(
-    "Deleting the account. If this stops, run npm run owner:create to finish. If that fails," +
-      " run npm run owner:reset again with another new password.",
+    "Deleting the account. If this stops before it prints the backup codes, run npm run owner:create to finish." +
+      " If that fails, run npm run owner:reset again with another new password.",
   );
   await deleteOwner(auth, email);
   await createOwner(auth, email, password);

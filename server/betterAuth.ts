@@ -4,6 +4,9 @@ import { createCookieGetter } from "better-auth/cookies";
 import { twoFactor } from "better-auth/plugins/two-factor";
 import { Pool } from "pg";
 import type { AuthConfig } from "./authConfig.js";
+import { INVITE_IDENTIFIER_PREFIX } from "./inviteStore.js";
+import { registration } from "./registration.js";
+import { PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH } from "./registrationContract.js";
 
 /** Endpoints the browser may call, with their method. Enrollment and account changes are script-only. */
 export const HTTP_AUTH_ROUTES: ReadonlyMap<string, "GET" | "POST"> = new Map([
@@ -39,6 +42,8 @@ const authEventsPlugin = {
         path: { type: "string", required: true },
         status: { type: "number", required: true },
         code: { type: "string", required: false },
+        // "owner" or "member" when the answer is known to be for one; never a user id.
+        account: { type: "string", required: false },
         // A counted row's key: client, path, status, code and hour (50 new an hour, then shared).
         bucket: { type: "string", required: false, unique: true },
         count: { type: "number", required: true, defaultValue: 1 },
@@ -82,7 +87,18 @@ export function createAuthOptions(
     emailAndPassword: {
       enabled: true,
       disableSignUp: true,
-      minPasswordLength: 12,
+      minPasswordLength: PASSWORD_MIN_LENGTH,
+      maxPasswordLength: PASSWORD_MAX_LENGTH,
+    },
+    user: {
+      additionalFields: {
+        // Set only by the owner scripts and by registration; never by a client.
+        role: { type: ["owner", "member"], required: true, input: false },
+      },
+    },
+    verification: {
+      // Invite tokens are stored as their SHA-256; Better Auth's own identifiers stay as they are.
+      storeIdentifier: { default: "plain", overrides: { [INVITE_IDENTIFIER_PREFIX]: "hashed" } },
     },
     session: {
       // A day after sign-in, with no refresh. rememberMe: false gets a fixed day from Better Auth, not from here.
@@ -132,6 +148,7 @@ export function createAuthOptions(
         // Better Auth's default, set here because the sign-in form's lock message says 15 minutes.
         accountLockout: { durationSeconds: 15 * 60 },
       }),
+      registration({ ownerEmail: config.ownerEmail }),
     ],
   } satisfies BetterAuthOptions;
 }

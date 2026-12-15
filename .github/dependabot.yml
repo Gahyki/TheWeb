@@ -18,13 +18,13 @@ updates:
         patterns: ["react", "react-dom", "@types/react", "@types/react-dom"]
         update-types: [major]
       # Not auto-merged: no test pins most library defaults or the TLS path
-      # (docs/owner-sign-in.md, Library updates).
+      # (docs/owner-sign-in.md, Library updates). lean-qr draws TOTP secrets.
       auth:
-        patterns: ["better-auth", "@better-auth/*", "pg"]
+        patterns: ["better-auth", "@better-auth/*", "pg", "lean-qr"]
         update-types: [minor, patch]
       minor-and-patch:
         # Same as auth's patterns: a group with no patterns takes them too.
-        exclude-patterns: ["better-auth", "@better-auth/*", "pg"]
+        exclude-patterns: ["better-auth", "@better-auth/*", "pg", "lean-qr"]
         update-types: [minor, patch]
 
   - package-ecosystem: github-actions

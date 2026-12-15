@@ -41,7 +41,7 @@ export async function createOwner(auth: Auth, email: string, password: string) {
   }
   const hash = await context.password.hash(password);
   const user = await context.internalAdapter.createUser(
-    { email, name: "Owner", emailVerified: true },
+    { email, name: "Owner", emailVerified: true, role: "owner" },
     { method: "email-password" },
   );
   try {

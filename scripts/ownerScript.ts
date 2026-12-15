@@ -4,6 +4,7 @@ import { type Readable, Writable } from "node:stream";
 import { parseAuthConfig } from "../server/authConfig.js";
 import { createAuth, createPool } from "../server/betterAuth.js";
 import type { Prompts } from "./ownerSetup.js";
+import { renderTerminalQr } from "./terminalQr.js";
 
 type Terminal = { input: Readable & { isTTY?: boolean }; output: Writable & { columns?: number } };
 
@@ -63,4 +64,16 @@ export function openScriptAuth() {
   return { config, pool, auth: createAuth(config, pool, "script") };
 }
 
-export const terminalPrompts: Prompts = { say: (text) => console.log(text), ask, askNewPassword };
+/** Prints `uri` as a QR code, only on a terminal: piped or saved output gets the key and URI alone. */
+export function showQr(uri: string, output: Writable & { isTTY?: boolean } = process.stdout) {
+  if (output.isTTY) {
+    output.write(`${renderTerminalQr(uri)}\n`);
+  }
+}
+
+export const terminalPrompts: Prompts = {
+  say: (text) => console.log(text),
+  ask,
+  askNewPassword,
+  showQr,
+};

@@ -36,6 +36,7 @@ import {
   OWNER_EMAIL,
   OWNER_PASSWORD,
   ORIGIN,
+  ownerAnswers,
   printedRecord,
   resetPrompts,
   startAuthApi,
@@ -781,25 +782,6 @@ describe("the first TOTP code in the owner scripts", () => {
     assert.deepEqual(codes.retries, [false]);
   });
 });
-
-/** Prompts that answer like the owner: `password`, or a code for the key shown. `log` keeps what was said and asked. */
-function ownerAnswers(password: string) {
-  const log: string[] = [];
-  return {
-    log,
-    say: (text: string) => {
-      log.push(text);
-    },
-    ask: async (question: string, hidden = false) => {
-      log.push(`${hidden ? "hidden" : "ask"}: ${question}`);
-      return /code/.test(question) ? totpCode(log.join("\n").match(/URI: (\S+)/)?.[1] ?? "") : password;
-    },
-    askNewPassword: async (label: string) => {
-      log.push(`new: ${label}`);
-      return password;
-    },
-  };
-}
 
 describe("owner:create and the end of owner:reset", () => {
   const db = emptyMemoryDb();

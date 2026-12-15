@@ -2,6 +2,7 @@ import { isAPIError } from "better-auth/api";
 import type { AuthConfig } from "../server/authConfig.js";
 import type { Auth } from "../server/betterAuth.js";
 import { readTotpSecret } from "../server/totpSecret.js";
+import { type LiveCheckOptions, reportLiveCheck, type SiteConfig } from "./liveCheck.js";
 
 export type Enrollment = { userId: string; headers: Headers; totpURI: string; backupCodes: string[] };
 
@@ -194,6 +195,56 @@ async function readsTotpSecret(auth: Auth, email: string) {
   const { context, user } = await requireOwner(auth, email);
   const totp = await readTotpSecret(context, user.id);
   return totp === null || totp.secret !== undefined;
+}
+
+/** The owner's TOTP secret as this BETTER_AUTH_SECRET reads it; if it can't, the error says what to fix. */
+async function ownerTotpSecret(auth: Auth, email: string) {
+  const { context, user } = await requireOwner(auth, email);
+  const totp = (user as { twoFactorEnabled?: boolean | null }).twoFactorEnabled
+    ? await readTotpSecret(context, user.id)
+    : null;
+  if (!totp) {
+    throw new Error(`Two-factor sign-in isn't set up for ${email}. Run npm run owner:create.`);
+  }
+  if (totp.secret === undefined) {
+    throw new Error(
+      "This BETTER_AUTH_SECRET can't read the TOTP secret, so it isn't the secret used at setup." +
+        " Load that one (your password manager's copy) and run this again. If it's lost, follow Recovery in docs/owner-sign-in.md.",
+    );
+  }
+  return totp.secret;
+}
+
+/**
+ * The end of owner:create and owner:reset: sets up TOTP, prints the backup
+ * codes, then checks that production can sign in with them. False if it can't yet.
+ */
+export async function finishSetup(
+  auth: Auth,
+  config: SiteConfig,
+  password: string,
+  prompts: Prompts,
+  options: LiveCheckOptions = {},
+) {
+  await enrollTotp(auth, config.ownerEmail, password, prompts);
+  const codeUsedAt = (options.now ?? Date.now)();
+  const secret = await ownerTotpSecret(auth, config.ownerEmail);
+  if (await reportLiveCheck(config, password, secret, prompts.say, { ...options, codeUsedAt })) {
+    return true;
+  }
+  prompts.say("Setup itself finished, so keep the backup codes above. Only production can't use it yet.");
+  return false;
+}
+
+/** owner:check: signs in on the live site with the password and this terminal's setup. False if production can't use it yet. */
+export async function checkOwner(auth: Auth, config: SiteConfig, { say, ask }: Prompts, options: LiveCheckOptions = {}) {
+  const secret = await ownerTotpSecret(auth, config.ownerEmail);
+  const password = await ask(`Password for ${config.ownerEmail}: `, true);
+  // Checked here first, so a typo doesn't use up a production sign-in.
+  if (!(await isCurrentPassword(auth, config.ownerEmail, password))) {
+    throw new Error(`That isn't the password for ${config.ownerEmail}.`);
+  }
+  return reportLiveCheck(config, password, secret, say, options);
 }
 
 /**

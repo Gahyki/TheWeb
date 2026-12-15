@@ -3,6 +3,7 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { INVITE_FRAGMENT, readInviteFragment } from "../server/registrationContract.js";
 import App from "./App";
+import { hostRole } from "./hosts";
 import {
   MOBILE_MEDIA_QUERY,
   REDUCED_MOTION_MEDIA_QUERY,
@@ -41,32 +42,55 @@ function takeInvite() {
   window.history.replaceState({}, "", ROUTE_PATHS[here]);
 }
 
-takeInvite();
-// An invite link opened over this page only changes the fragment.
-window.addEventListener("hashchange", takeInvite);
-
-// Canonicalize non-canonical deep links (e.g. trailing slash) so history
-// entries always carry the canonical path.
-if (window.location.pathname !== ROUTE_PATHS[route]) {
-  window.history.replaceState({}, "", ROUTE_PATHS[route]);
+/** Sign-in lives on the app host and the resume on the site host: the page for the other host, or null. vercel.json redirects these too. */
+function otherHostPage() {
+  const host = hostRole(window.location);
+  const { pathname, search, hash } = window.location;
+  if (host.role === "site" && route === "blackHole") {
+    // The fragment carries an invite link's token.
+    return `${host.app}${ROUTE_PATHS.blackHole}${hash}`;
+  }
+  if (host.role === "app" && route !== "blackHole") {
+    return `${host.site}${pathname}${search}`;
+  }
+  return null;
 }
 
-useSiteStore.setState({
-  view: route === "blackHole" ? "overview" : route,
-  blackHole: route === "blackHole" ? "collapsing" : "off",
-  isMobile: window.matchMedia(MOBILE_MEDIA_QUERY).matches,
-  shortLandscape: window.matchMedia(SHORT_LANDSCAPE_MEDIA_QUERY).matches,
-  reducedMotion: window.matchMedia(REDUCED_MOTION_MEDIA_QUERY).matches,
-});
+function start() {
+  takeInvite();
+  // An invite link opened over this page only changes the fragment.
+  window.addEventListener("hashchange", takeInvite);
 
-const rootElement = document.getElementById("root");
+  // Canonicalize non-canonical deep links (e.g. trailing slash) so history
+  // entries always carry the canonical path.
+  if (window.location.pathname !== ROUTE_PATHS[route]) {
+    window.history.replaceState({}, "", ROUTE_PATHS[route]);
+  }
 
-if (!rootElement) {
-  throw new Error("The React root element is missing.");
+  useSiteStore.setState({
+    view: route === "blackHole" ? "overview" : route,
+    blackHole: route === "blackHole" ? "collapsing" : "off",
+    isMobile: window.matchMedia(MOBILE_MEDIA_QUERY).matches,
+    shortLandscape: window.matchMedia(SHORT_LANDSCAPE_MEDIA_QUERY).matches,
+    reducedMotion: window.matchMedia(REDUCED_MOTION_MEDIA_QUERY).matches,
+  });
+
+  const rootElement = document.getElementById("root");
+
+  if (!rootElement) {
+    throw new Error("The React root element is missing.");
+  }
+
+  createRoot(rootElement).render(
+    <StrictMode>
+      <App />
+    </StrictMode>,
+  );
 }
 
-createRoot(rootElement).render(
-  <StrictMode>
-    <App />
-  </StrictMode>,
-);
+const elsewhere = otherHostPage();
+if (elsewhere) {
+  window.location.replace(elsewhere);
+} else {
+  start();
+}

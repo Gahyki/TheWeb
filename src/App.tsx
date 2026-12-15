@@ -1,4 +1,5 @@
 import { Component, useEffect, type ReactNode } from "react";
+import { hostRole } from "./hosts";
 import {
   MOBILE_MEDIA_QUERY,
   REDUCED_MOTION_MEDIA_QUERY,
@@ -9,15 +10,22 @@ import { BODY_ORDER } from "./scene/config";
 import { Scene } from "./scene/Scene";
 import { useSiteStore } from "./state/store";
 import { Chrome } from "./ui/Chrome";
+import { shownRegistration } from "./ui/signIn/inviteToken";
 import { SignInLayer } from "./ui/signIn/SignInLayer";
 import { SectionPanel } from "./ui/SectionPanel";
 
 function useRouterSync() {
   useEffect(() => {
     let traversing = false;
+    const host = hostRole(window.location);
     const unsubscribe = useSiteStore.subscribe((state, previous) => {
       const route = routeOf(state);
       if (route !== routeOf(previous)) {
+        // The app host has only /void; the rest is the site's. A held registration closes in place, as leaving would lose it.
+        if (host.role === "app" && route !== "blackHole" && shownRegistration() === null) {
+          window.location.assign(`${host.site}${ROUTE_PATHS[route]}`);
+          return;
+        }
         // Compare routes, not raw paths: a non-canonical URL (e.g. /contact/)
         // must not trigger a push after Back, which would kill forward
         // history mid-traversal.

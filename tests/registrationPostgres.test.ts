@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { after, before, describe, test } from "node:test";
+import { after, afterEach, beforeEach, describe, test } from "node:test";
 import { inspect } from "node:util";
 import { listInvites, newInviteToken, type OpenInvite, readInvite } from "../server/inviteStore.js";
 import { REGISTER_FINISH_PATH, REGISTER_START_PATH, setupKeyOf } from "../server/registrationContract.js";
@@ -30,12 +30,12 @@ describe("registration on Postgres", { skip: skipPostgres }, () => {
       [email],
     );
 
-  before(async () => {
+  beforeEach(async () => {
     database = await freshDatabase();
     harness = await startRegistrationApi(database.pool, { env: { ...authEnv(), TRUST_PROXY_HOPS: "1" } });
     await harness.setUpOwner();
   });
-  after(async () => {
+  afterEach(async () => {
     await harness?.api.close();
     await database?.drop();
   });

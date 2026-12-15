@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { before, describe, test } from "node:test";
+import { beforeEach, describe, test } from "node:test";
 import { memoryAdapter } from "better-auth/adapters/memory";
 import { parseAuthConfig } from "../server/authConfig.js";
 import { type Auth, createAuth } from "../server/betterAuth.js";
@@ -41,7 +41,7 @@ describe("npm run owner:invite", () => {
   let auth: Auth;
   let context: InviteContext;
   const stored = () => JSON.stringify(db.verification);
-  before(async () => {
+  beforeEach(async () => {
     ({ db, config, auth } = openAuth());
     context = await auth.$context;
     await createOwner(auth, OWNER_EMAIL, OWNER_PASSWORD);
@@ -89,6 +89,8 @@ describe("npm run owner:invite", () => {
   });
 
   test("list shows each open invite, oldest first, and no token", async () => {
+    await run(context, config, [MEMBER]);
+    await run(context, config, ["other@example.com"], NOW + 1);
     const { said: started } = await run(context, config, ["started@example.com"], NOW + 2);
     await run(context, config, ["newer@example.com"], NOW + 3);
     // Then the member of the older invite started the setup and typed two wrong codes, which writes its row again.
@@ -127,6 +129,7 @@ describe("npm run owner:invite", () => {
 
   test("cancel ends the email's invite; one with none exits 1", async () => {
     const others = async () => JSON.stringify((await listInvites(context, LATER)).filter((invite) => invite.email !== "cancel.me@example.com"));
+    const { said: kept } = await run(context, config, [MEMBER]);
     const { said: invited } = await run(context, config, ["cancel.me@example.com"]);
     const othersBefore = await others();
     assert.deepEqual(await run(context, config, ["cancel", " Cancel.Me@example.com "], LATER), {
@@ -139,6 +142,7 @@ describe("npm run owner:invite", () => {
       said: ["No open invite for cancel.me@example.com."],
     });
     assert.equal(await others(), othersBefore);
+    assert.ok(await readInvite(context, tokenOf(kept), LATER));
   });
 
   test("the owner's email, a taken email and a non-email are refused, and nothing is written", async () => {

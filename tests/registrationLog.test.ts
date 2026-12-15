@@ -33,11 +33,13 @@ describe("registration and members in the sign-in log", () => {
   const subjects = () => sent.map((mail) => mail.subject);
   const shape = (rows: Row[]) =>
     rows.map((row) => [row.path, row.status, row.code ?? null, row.account ?? null, row.bucket ? "counted" : "own", row.count]);
-  const wrongCodeSlots = () =>
-    (db.rateLimit as unknown as Row[]).filter((row) => String(row.key).startsWith("sign-in-log|wrong-code|")).length;
+  const isWrongCodeSlot = (row: Row) => String(row.key).startsWith("sign-in-log|wrong-code|");
+  const wrongCodeSlots = () => (db.rateLimit as unknown as Row[]).filter(isWrongCodeSlot).length;
   const reset = () => {
     events().length = 0;
     sent.length = 0;
+    const limits = db.rateLimit as unknown as Row[];
+    limits.splice(0, limits.length, ...limits.filter((row) => !isWrongCodeSlot(row)));
   };
 
   before(async () => {

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { after, before, describe, test } from "node:test";
+import { afterEach, beforeEach, describe, test } from "node:test";
 import { parseAuthConfig } from "../server/authConfig.js";
 import { type Auth, createAuth } from "../server/betterAuth.js";
 import { createOwner, requireOwner } from "../scripts/ownerSetup.js";
@@ -14,7 +14,7 @@ describe("one owner, held by Postgres", { skip: skipPostgres }, () => {
   let auth: Auth;
   const roles = async () =>
     (await database.pool.query('select "email", "role" from "user" order by "email"')).rows;
-  before(async () => {
+  beforeEach(async () => {
     database = await freshDatabase();
     const settings = parseAuthConfig(authEnv(), [ORIGIN]);
     assert.ok("config" in settings);
@@ -25,7 +25,7 @@ describe("one owner, held by Postgres", { skip: skipPostgres }, () => {
       { method: "email-password" },
     );
   });
-  after(() => database?.drop());
+  afterEach(() => database?.drop());
 
   test("two owner:creates at once leave exactly one owner, with a password, and no stray rows", async () => {
     const results = await Promise.allSettled([
@@ -47,6 +47,7 @@ describe("one owner, held by Postgres", { skip: skipPostgres }, () => {
   });
 
   test("when owner:create's own check misses the owner, the one-owner index still refuses", async () => {
+    await createOwner(auth, OWNER_EMAIL, OWNER_PASSWORD);
     const unchanged = await roles();
     const { internalAdapter } = await auth.$context;
     const { listUsers } = internalAdapter;
@@ -61,6 +62,7 @@ describe("one owner, held by Postgres", { skip: skipPostgres }, () => {
   });
 
   test("a member can't be turned into a second owner, even past the scripts", async () => {
+    await createOwner(auth, OWNER_EMAIL, OWNER_PASSWORD);
     const unchanged = await roles();
     await assert.rejects(
       database.pool.query(`update "user" set "role" = 'owner' where "email" = $1`, [MEMBER]),

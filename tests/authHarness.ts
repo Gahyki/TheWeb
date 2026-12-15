@@ -7,7 +7,7 @@ import type { SendAlert } from "../server/authLog.js";
 import { createAuth, createPool } from "../server/betterAuth.js";
 import { HOUR, type SignInBudget } from "../server/signInBudget.js";
 import { beginTotpEnrollment, createOwner, finishTotpEnrollment } from "../scripts/ownerSetup.js";
-import { startApiServer } from "./apiServer.js";
+import { serveAt, startApiServer } from "./apiServer.js";
 
 export const ORIGIN = "http://localhost:5173";
 export const OWNER_EMAIL = "owner@example.com";
@@ -65,11 +65,13 @@ export function cookiesOf(source: Response | Headers) {
 export const cookieHeader = (cookies: Map<string, string>) =>
   [...cookies].map(([name, value]) => `${name}=${value}`).join("; ");
 
+// Tests sign in far more often than the owner would.
+const TEST_BUDGET: SignInBudget = { perMinute: 1_000_000, perHour: 1_000_000 };
+
 export async function startAuthApi(
   database: BetterAuthOptions["database"],
   env = authEnv(),
-  // Tests sign in far more often than the owner would.
-  signInBudget: SignInBudget = { perMinute: 1_000_000, perHour: 1_000_000 },
+  signInBudget = TEST_BUDGET,
   sendAlert?: SendAlert,
 ) {
   const settings = parseAuthConfig(env, [ORIGIN]);
@@ -121,6 +123,46 @@ export async function startAuthApi(
   };
 
   return { api, config: settings.config, scriptAuth, post, me, enrollOwner, setUpOwner, signIn };
+}
+
+/**
+ * The API as production runs it, with BETTER_AUTH_URL at its own address:
+ * what the owner scripts' live check signs in to. `env` overrides authEnv().
+ */
+export function startLiveSite(
+  database: BetterAuthOptions["database"],
+  env: NodeJS.ProcessEnv = {},
+  { signInBudget = TEST_BUDGET, sendAlert }: { signInBudget?: SignInBudget; sendAlert?: SendAlert } = {},
+) {
+  return serveAt((url) =>
+    createApp({ env: { ...authEnv(), BETTER_AUTH_URL: url, ...env }, authDatabase: database, signInBudget, sendAlert }),
+  );
+}
+
+/**
+ * Prompts that answer like the owner: `password`, a code for the key shown, or
+ * the host the live check names. `log` keeps what was said and asked.
+ */
+export function ownerAnswers(password: string) {
+  const log: string[] = [];
+  return {
+    log,
+    say: (text: string) => {
+      log.push(text);
+    },
+    ask: async (question: string, hidden = false) => {
+      log.push(`${hidden ? "hidden" : "ask"}: ${question}`);
+      const host = question.match(/^Type (\S+) to send them there: $/)?.[1];
+      if (host) {
+        return host;
+      }
+      return /code/.test(question) ? totpCode(log.join("\n").match(/URI: (\S+)/)?.[1] ?? "") : password;
+    },
+    askNewPassword: async (label: string) => {
+      log.push(`new: ${label}`);
+      return password;
+    },
+  };
 }
 
 /** Answers for resetOwner's prompts; `said` and `asked` keep what it prints and asks. */

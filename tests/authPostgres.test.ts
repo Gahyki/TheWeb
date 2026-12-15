@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { after, before, describe, test } from "node:test";
+import { UNREADABLE_TOTP_SECRET } from "../server/authLog.js";
 import { createPool } from "../server/betterAuth.js";
 import { resetOwner } from "../scripts/ownerSetup.js";
 import { takeSignInBudget } from "../server/signInBudget.js";
@@ -15,8 +18,36 @@ import {
   printedRecord,
   resetPrompts,
   startAuthApi,
+  startLiveSite,
   totpCode,
 } from "./authHarness.js";
+
+/**
+ * Runs scripts/<name>.ts as npm would, typing `answers` at its prompts (a
+ * function answers from the output so far): its exit code and output. It is
+ * killed after 30 s, so a prompt the test doesn't answer fails it.
+ */
+function runScript(name: string, env: NodeJS.ProcessEnv, answers: (string | ((output: string) => string))[]) {
+  const child = spawn(process.execPath, ["--import", "tsx", `scripts/${name}.ts`], {
+    cwd: new URL("..", import.meta.url),
+    env,
+    timeout: 30_000,
+  });
+  let output = "";
+  child.stdout.on("data", (chunk) => {
+    output += chunk;
+    if (String(chunk).endsWith(": ")) {
+      const answer = answers.shift() ?? "";
+      child.stdin.write(`${typeof answer === "function" ? answer(output) : answer}\n`);
+    }
+  });
+  child.stderr.on("data", (chunk) => {
+    output += chunk;
+  });
+  return new Promise<{ code: number | null; output: string }>((resolve) => {
+    child.on("close", (code) => resolve({ code, output }));
+  });
+}
 
 // Opt-in locally, required in CI: TEST_DATABASE_URL must point at an EMPTY database on this machine.
 const databaseUrl = process.env.TEST_DATABASE_URL;
@@ -155,5 +186,72 @@ describe("owner sign-in on Postgres", { skip: !databaseUrl && !process.env.GITHU
       { password: NEW_PASSWORD },
     );
     assert.equal((await harness.me(cookieHeader(cookies))).status, 200);
+  });
+
+  test("npm run owner:check signs in on the live site, and exits 1 when production or this terminal can't read the TOTP secret", async (t) => {
+    const errors = t.mock.method(console, "error", () => {});
+    const sameSecret = await startLiveSite(pool, { BETTER_AUTH_SECRET: harness.config.secret });
+    const otherSecret = await startLiveSite(pool);
+    t.after(() => Promise.all([sameSecret.close(), otherSecret.close()]));
+    // Only what the script needs, so nothing from this shell reaches it.
+    const env = {
+      BETTER_AUTH_URL: sameSecret.baseUrl,
+      BETTER_AUTH_SECRET: harness.config.secret,
+      DATABASE_URL_UNPOOLED: databaseUrl,
+      AUTH_OWNER_EMAIL: OWNER_EMAIL,
+    };
+    const checked = await runScript("check-owner", env, [NEW_PASSWORD, new URL(sameSecret.baseUrl).host]);
+    assert.equal(checked.code, 0, checked.output);
+    assert.match(checked.output, /^Password for owner@example\.com: \n\nChecking that http:\/\/127\.0\.0\.1:\d+ signs owner@example\.com in/);
+    // The typed host isn't echoed here, as no terminal is attached.
+    assert.match(
+      checked.output,
+      /\nType 127\.0\.0\.1:\d+ to send them there: Production signed in with the password and a TOTP code, then signed out again\.\n$/,
+    );
+
+    const refused = await runScript("check-owner", { ...env, BETTER_AUTH_URL: otherSecret.baseUrl }, [
+      NEW_PASSWORD,
+      new URL(otherSecret.baseUrl).host,
+    ]);
+    assert.equal(refused.code, 1, refused.output);
+    assert.match(refused.output, /\nThe check failed\. Production couldn't check the code\./);
+    assert.equal(errors.mock.calls.filter((call) => call.arguments[0] === UNREADABLE_TOTP_SECRET).length, 1);
+
+    const unread = await runScript("check-owner", { ...env, BETTER_AUTH_SECRET: randomBytes(32).toString("hex") }, []);
+    assert.equal(unread.code, 1, unread.output);
+    assert.match(unread.output, /Error: This BETTER_AUTH_SECRET can't read the TOTP secret, so it isn't the secret used at setup\./);
+    assert.doesNotMatch(unread.output, /Password for/);
+  });
+
+  test("npm run owner:create and owner:reset exit 1 after the backup codes when production can't use the setup", async (t) => {
+    t.mock.method(console, "error", () => {});
+    const otherSecret = await startLiveSite(pool);
+    t.after(() => otherSecret.close());
+    const env = {
+      BETTER_AUTH_URL: otherSecret.baseUrl,
+      BETTER_AUTH_SECRET: harness.config.secret,
+      DATABASE_URL_UNPOOLED: databaseUrl,
+      AUTH_OWNER_EMAIL: OWNER_EMAIL,
+    };
+    const code = (output: string) => totpCode(output.match(/URI: (\S+)/)?.[1] ?? "");
+    const host = new URL(otherSecret.baseUrl).host;
+    const failed =
+      /\n {2}\w{5}-\w{5}\n\nChecking that [^\n]*\nType [^\n]*: \nThe check failed\. Production couldn't check the code\.[^\n]*\nSetup itself finished, so keep the backup codes above and the new authenticator entry\.\n$/;
+
+    // The scripts send no client IP, so Better Auth puts their sign-ins in one shared bucket: 3 per 10 s.
+    const freshLimits = () => pool?.query('delete from "rateLimit"');
+    await pool?.query('delete from "user"');
+    await freshLimits();
+    const created = await runScript("create-owner", env, ["a third long passphrase", "a third long passphrase", code, host]);
+    assert.equal(created.code, 1, created.output);
+    assert.match(created.output, /^Password for owner@example\.com: \nRepeat the password: \nAccount created\./);
+    assert.match(created.output, failed);
+
+    const fourth = "a fourth long passphrase";
+    await freshLimits();
+    const reset = await runScript("reset-owner", env, [OWNER_EMAIL, fourth, fourth, code, host]);
+    assert.equal(reset.code, 1, reset.output);
+    assert.match(reset.output, /\nDeleting the account\. If this stops before it prints the backup codes, run npm run owner:create to finish\./);
+    assert.match(reset.output, failed);
   });
 });

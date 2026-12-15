@@ -4,6 +4,7 @@ import { TWO_FACTOR_ERROR_CODES } from "better-auth/plugins/two-factor";
 import type { Request, Response } from "express";
 import { type Auth, type AuthAdapter, SECOND_FACTOR_PATHS } from "./betterAuth.js";
 import { HOUR, takeSlot } from "./signInBudget.js";
+import { decryptTotpSecret } from "./totpSecret.js";
 
 const RETENTION = 90 * 24 * HOUR;
 const ALERT_WAIT = 3_000;
@@ -18,6 +19,8 @@ const USES_A_TRY: ReadonlySet<string> = new Set(
 );
 /** A locked-out code uses up no try, so it's counted, but it still mails. */
 const WRONG_CODE: ReadonlySet<string> = new Set([...USES_A_TRY, TWO_FACTOR_ERROR_CODES.ACCOUNT_TEMPORARILY_LOCKED.code]);
+export const UNREADABLE_TOTP_SECRET =
+  "Sign-in: BETTER_AUTH_SECRET can't read the owner's TOTP secret; it isn't the secret used at setup. See Recovery in docs/owner-sign-in.md.";
 
 export type SendAlert = (subject: string, text: string) => Promise<void>;
 
@@ -102,6 +105,16 @@ function codeOf(body: string) {
   }
 }
 
+/** After a code check's 500: Better Auth logs only "invalid tag" when the secret is wrong, so say it plainly. */
+async function explainCodeCheckFault(auth: Auth) {
+  const context = await auth.$context;
+  // The one account's row, found without AUTH_OWNER_EMAIL, so a wrong one there doesn't hide the line.
+  const [totp] = await context.adapter.findMany<{ secret: string }>({ model: "twoFactor", limit: 1 });
+  if (totp && (await decryptTotpSecret(context, totp.secret)) === undefined) {
+    console.error(UNREADABLE_TOTP_SECRET);
+  }
+}
+
 /** One per app: it keeps the hour it last pruned in. */
 export function createSignInLog(sendAlert: SendAlert | undefined) {
   let prunedHour: number | undefined;
@@ -175,6 +188,10 @@ export function createSignInLog(sendAlert: SendAlert | undefined) {
     logged.handler = async (webRequest) => {
       const answer = await auth.handler(webRequest);
       response.end = end as Response["end"];
+      if (answer.status === 500 && SECOND_FACTOR_PATHS.has(path)) {
+        // The answer stays Better Auth's; a failed look-up only loses the line.
+        await explainCodeCheckFault(auth).catch(() => {});
+      }
       await log(answer.status, codeOf(await answer.clone().text()));
       return answer;
     };

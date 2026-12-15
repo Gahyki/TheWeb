@@ -14,6 +14,7 @@
     "db:migrate": "tsx scripts/db-migrate.ts",
     "owner:create": "tsx scripts/create-owner.ts",
     "owner:reset": "tsx scripts/reset-owner.ts",
+    "owner:check": "tsx scripts/check-owner.ts",
     "owner:sign-out": "tsx scripts/sign-out-owner.ts",
     "build:server": "tsc -p tsconfig.server.json --noEmit false --outDir build/server",
     "build": "npm run typecheck && npm run build:server && vite build",
@@ -50,6 +51,7 @@
   },
   "dependencies": {
     "@better-auth/core": "^1.7.30",
+    "@better-auth/utils": "0.5.2",
     "@react-three/fiber": "^9.8.2",
     "@react-three/postprocessing": "^3.2.2",
     "@tailwindcss/vite": "^4.3.5",

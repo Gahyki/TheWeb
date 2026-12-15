@@ -28,11 +28,16 @@ Gaps found in a review of the owner sign-in server ([#26](https://github.com/Gah
 
 - [ ] **A script to remove a member or sign one out.** Today it is SQL by hand (docs/owner-sign-in.md, Members). Needs an owner decision on what the script does and asks.
 - [ ] **Anyone with the link can register as that email.** Nothing checks that the person owns the email. The link is the credential: 7 days, once, and the owner sends it. Fix, if needed: an email with a code to that address before the account is made, which needs a mail step the site doesn't have yet.
-- [ ] **Registration needs WebGL.** `/void` shows the plain overview without it, so an invitee on such a browser can't register. Fix: show the dialogs in the plain overview too.
+- [ ] **Registration needs WebGL.** Without it, `app.gahyki.com/void` goes to the plain overview, so an invitee on such a browser can't register, and nobody can sign in. Fix: show the dialogs in the plain overview too.
 - [ ] **A flood can keep registration closed.** All clients share 10 registration requests a minute and 30 an hour, apart from sign-in's, counted before the per-IP limit and before the invite is read. So requests from one client with no invite, at that pace, keep every invitee at 429 for as long as they keep coming; clearing the count helps only once they stop. The Firewall rule can't be added on Hobby (one rule, used by sign-in). Low value: it blocks registration, not sign-in, and gains the sender nothing. Fix: take the budget inside the register steps, once the invite is found open, so only link holders spend it. The budget doesn't bound CPU anyway: a password is hashed only after a correct code, and each hash uses up an invite.
 - [ ] **Members' twoFactor rows are written by hand.** `/register/finish` writes the row in the two-factor plugin's storage format (the encrypted secret and backup codes, `verified`, `failedVerificationCount`). Only the tests pin that format, by signing in with a TOTP and a backup code afterwards, and CI runs them on each Better Auth update PR. Fix: create the row through the plugin, if it ever offers a way without a session.
 - [ ] **A lost "Create account" answer loses the backup codes.** If the account is made but the answer never arrives, the codes were never shown, and only removing the member and inviting again gives new ones. The dialog says to try signing in and ask for a new invite. Fix: let a signed-in member make new backup codes.
 - [ ] **owner:create asks for a password it then refuses.** If an owner already exists under another email, it asks for the new password twice before it says so. Fix: check for an owner before asking.
+
+### Sandbox
+
+- [ ] **A faster sandbox loop.** Today it is `npm run build:sandbox -- --watch`, the API and `vite preview` on `app.localhost` (README, Develop), and a reload after each save. Fix, if it gets in the way: a dev server for `sandbox/` with the API's gate in front, or hot reload.
+- [ ] **Check the host in Express too (optional).** Vercel's host rules decide what reaches the sandbox gate, and the gate checks the session whatever the host, so a host check adds no access control. A second layer would refuse sandbox pages unless the request's host is `BETTER_AUTH_URL`'s, which needs the tests' hosts to match it.
 
 ### Planned next
 

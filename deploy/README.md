@@ -18,7 +18,7 @@ The backend is packaged as a standalone Node.js 26 container. The frontend remai
    curl http://127.0.0.1:3001/api/health
    ```
 
-The container does not include the frontend. During local Vite development, the existing proxy sends `/api` requests to port `3001`. Set `VITE_API_BASE_URL` to the deployed API origin when running the frontend against a remote container. Sign-in doesn't follow it: `/api/auth/*` and `/api/me` always go to the page's own origin, so in development they still reach port `3001` through the proxy. The API sends no CORS headers yet, so the browser blocks calls to a separate API origin until the API sends them for the frontend origin. The Vercel deploy and `vite preview` also send the CSP in `vercel.json`, whose `connect-src` allows only `'self'`, so add the API origin there and in `tests/vercelConfig.test.ts` too.
+The container does not include the frontend, nor the sandbox build (`build/sandbox`), so its sandbox gate answers 503 "The sandbox isn't built." after sign-in. During local Vite development, the existing proxy sends `/api` requests to port `3001`. Set `VITE_API_BASE_URL` to the deployed API origin when running the frontend against a remote container. Sign-in doesn't follow it: `/api/auth/*` and `/api/me` always go to the page's own origin, so in development they still reach port `3001` through the proxy. The API sends no CORS headers yet, so the browser blocks calls to a separate API origin until the API sends them for the frontend origin. The Vercel deploy and `vite preview` also send the CSP in `vercel.json`, whose `connect-src` allows only `'self'`, so add the API origin there and in `tests/vercelConfig.test.ts` too.
 
 ## Production container
 

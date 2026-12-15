@@ -168,7 +168,7 @@ describe("owner sign-in", () => {
     assert.equal(second.status, 200);
     const response = await harness.me(cookieHeader(cookies));
     assert.equal(response.status, 200);
-    assert.deepEqual(await response.json(), { email: OWNER_EMAIL });
+    assert.deepEqual(await response.json(), { email: OWNER_EMAIL, role: "owner" });
   });
 
   test("password + backup code reaches /api/me, and each code works once", async () => {

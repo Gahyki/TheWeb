@@ -1,0 +1,157 @@
+import assert from "node:assert/strict";
+import { after, before, describe, test } from "node:test";
+import { inspect } from "node:util";
+import { listInvites, newInviteToken, type OpenInvite, readInvite } from "../server/inviteStore.js";
+import { setupKeyOf } from "../server/registrationContract.js";
+import { authEnv, totpCode } from "./authHarness.js";
+import { freshDatabase, skipPostgres } from "./postgresHarness.js";
+import { MEMBER_EMAIL, MEMBER_PASSWORD, type RegistrationApi, startRegistrationApi, wrongCode } from "./registrationHarness.js";
+
+const codeOf = async (response: Response) => (response.status === 200 ? "200" : (await response.json()).code);
+
+describe("registration on Postgres", { skip: skipPostgres }, () => {
+  let database: Awaited<ReturnType<typeof freshDatabase>> | undefined;
+  let harness: RegistrationApi | undefined;
+  const query = async (sql: string, values: unknown[] = []) => {
+    assert.ok(database);
+    return (await database.pool.query(sql, values)).rows;
+  };
+  const accounts = (email: string) =>
+    query(
+      `select u."role", u."twoFactorEnabled", t."verified", a."providerId"
+       from "user" u left join "twoFactor" t on t."userId" = u."id" left join "account" a on a."userId" = u."id"
+       where u."email" = $1`,
+      [email],
+    );
+
+  before(async () => {
+    database = await freshDatabase();
+    harness = await startRegistrationApi(database.pool, { env: { ...authEnv(), TRUST_PROXY_HOPS: "1" } });
+    await harness.setUpOwner();
+  });
+  after(async () => {
+    await harness?.api.close();
+    await database?.drop();
+  });
+
+  test("a member registers and signs in, and the stored rows meet the role rules", async () => {
+    assert.ok(harness);
+    const member = await harness.register();
+    assert.deepEqual(await accounts(MEMBER_EMAIL), [{ role: "member", twoFactorEnabled: true, verified: true, providerId: "credential" }]);
+    assert.deepEqual(await query('select "role" from "user" order by "role"'), [{ role: "member" }, { role: "owner" }]);
+    assert.deepEqual(await query(`select "id" from "verification" where "value" like '{"kind":"invite",%'`), []);
+    const signedIn = await harness.signIn(member.email, member.password, { path: "/two-factor/verify-totp", code: totpCode(member.totpURI) });
+    assert.deepEqual(await (await harness.me(signedIn.cookie)).json(), { email: MEMBER_EMAIL, role: "member" });
+    const backup = await harness.signIn(member.email, member.password, { path: "/two-factor/verify-backup-code", code: member.backupCodes[0] });
+    assert.equal((await harness.me(backup.cookie)).status, 200);
+    const events = await query(`select "path", "status", "account" from "authEvent" where "path" like '/register/%' order by "createdAt"`);
+    assert.deepEqual(
+      events.map((row) => [row.path, row.status, row.account]),
+      [
+        ["/register/start", 200, null],
+        ["/register/finish", 200, "member"],
+      ],
+    );
+  });
+
+  test("of 5 finishes sent at once, exactly one registers", async () => {
+    assert.ok(harness);
+    const email = "racing@example.com";
+    const { token } = await harness.invite(email);
+    const totpURI = await harness.startSetup(token);
+    const answers = await Promise.all(
+      Array.from({ length: 5 }, () => harness?.finish(token, MEMBER_PASSWORD, totpCode(totpURI)) as Promise<Response>),
+    );
+    const codes = await Promise.all(answers.map(codeOf));
+    assert.equal(codes.filter((code) => code === "200").length, 1, codes.join(" "));
+    assert.ok(codes.every((code) => ["200", "INVITE_BUSY", "INVALID_INVITE"].includes(code)), codes.join(" "));
+    assert.deepEqual(await accounts(email), [{ role: "member", twoFactorEnabled: true, verified: true, providerId: "credential" }]);
+    assert.equal(await readInvite(harness.context, token), null);
+  });
+
+  test("a failed write rolls back the account and keeps the invite; nothing secret is printed; a retry works", async (t) => {
+    assert.ok(harness);
+    const printed: string[] = [];
+    for (const method of ["log", "info", "warn", "error"] as const) {
+      t.mock.method(console, method, (...args: unknown[]) => {
+        printed.push(args.map((arg) => (typeof arg === "string" ? arg : inspect(arg, { depth: 6 }))).join(" "));
+      });
+    }
+    const email = "rollback@example.com";
+    const { token } = await harness.invite(email);
+    const totpURI = await harness.startSetup(token);
+    const before = await readInvite(harness.context, token);
+    // Postgres checks a NOT VALID constraint on new rows only: the next twoFactor insert fails.
+    await query('alter table "twoFactor" add constraint "test_fail_insert" check (false) not valid');
+    try {
+      const failed = await harness.finish(token, MEMBER_PASSWORD, totpCode(totpURI));
+      assert.equal(failed.status, 500);
+      assert.equal((await failed.json()).code, "REGISTRATION_FAILED");
+    } finally {
+      await query('alter table "twoFactor" drop constraint "test_fail_insert"');
+    }
+    assert.deepEqual(await accounts(email), []);
+    assert.deepEqual(await readInvite(harness.context, token), before);
+    assert.ok(printed.some((line) => line.includes('violates check constraint "test_fail_insert"')));
+    const secret = setupKeyOf(totpURI) ?? "missing key";
+    for (const value of [token, MEMBER_PASSWORD, secret, before?.record.setup?.secret ?? "missing"]) {
+      assert.ok(!printed.join("\n").includes(value), "printed a secret");
+    }
+    const retried = await harness.finish(token, MEMBER_PASSWORD, totpCode(totpURI));
+    assert.equal(retried.status, 200);
+    assert.equal((await accounts(email)).length, 1);
+  });
+
+  test("wrong codes sent at once never lose a count: 4 are wrong, the 5th ends the invite", async () => {
+    assert.ok(harness);
+    const email = "wrong-race@example.com";
+    const { token } = await harness.invite(email);
+    const totpURI = await harness.startSetup(token);
+    const codes: string[] = [];
+    for (let batch = 0; batch < 10 && !codes.includes("TOO_MANY_SETUP_CODES"); batch += 1) {
+      const answers = await Promise.all(
+        Array.from({ length: 3 }, () => harness?.finish(token, MEMBER_PASSWORD, wrongCode(totpURI)) as Promise<Response>),
+      );
+      codes.push(...(await Promise.all(answers.map(codeOf))));
+      const invites: OpenInvite[] = await listInvites(harness.context);
+      const stillOpen = invites.find((invite) => invite.email === email);
+      if (stillOpen) {
+        assert.equal(stillOpen.wrongCodes, codes.filter((code) => code === "INVALID_SETUP_CODE").length, codes.join(" "));
+      }
+    }
+    assert.equal(codes.filter((code) => code === "INVALID_SETUP_CODE").length, 4, codes.join(" "));
+    assert.equal(codes.filter((code) => code === "TOO_MANY_SETUP_CODES").length, 1, codes.join(" "));
+    assert.ok(codes.every((code) => ["INVALID_SETUP_CODE", "TOO_MANY_SETUP_CODES", "INVITE_BUSY", "INVALID_INVITE"].includes(code)));
+    assert.equal(await readInvite(harness.context, token), null);
+    assert.deepEqual(await accounts(email), []);
+  });
+});
+
+describe("the registration budget on Postgres", { skip: skipPostgres }, () => {
+  let database: Awaited<ReturnType<typeof freshDatabase>> | undefined;
+  after(() => database?.drop());
+
+  test("requests sent at once never get past the minute's budget", async (t) => {
+    database = await freshDatabase();
+    const { pool } = database;
+    t.mock.timers.enable({ apis: ["Date"], now: Date.UTC(2030, 0, 1, 12, 0, 30) });
+    const harness = await startRegistrationApi(pool, { registerBudget: { perMinute: 3, perHour: 100 } });
+    try {
+      const answers = await Promise.all(
+        Array.from({ length: 10 }, (_, index) => harness.check(newInviteToken(), { ip: `203.0.113.${index + 1}` })),
+      );
+      const statuses = answers.map((answer) => answer.status).sort();
+      assert.deepEqual(statuses, [401, 401, 401, ...Array.from({ length: 7 }, () => 429)]);
+      const rows = (await pool.query(`select "key", "count" from "rateLimit" where "key" like 'global|/register|%' order by "key"`)).rows;
+      assert.deepEqual(
+        rows.map((row) => [row.key.split("|")[2], row.count]),
+        [
+          ["hour", 3],
+          ["minute", 3],
+        ],
+      );
+    } finally {
+      await harness.api.close();
+    }
+  });
+});

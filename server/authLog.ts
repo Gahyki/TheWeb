@@ -1,8 +1,10 @@
 import { setTimeout as delay } from "node:timers/promises";
+import { BASE_ERROR_CODES } from "@better-auth/core/error";
 import { normalizeIP } from "@better-auth/core/utils/ip";
 import { TWO_FACTOR_ERROR_CODES } from "better-auth/plugins/two-factor";
 import type { Request, Response } from "express";
-import { type Auth, type AuthAdapter, SECOND_FACTOR_PATHS } from "./betterAuth.js";
+import { type Auth, type AuthAdapter, codeStepAccountOf, SECOND_FACTOR_PATHS } from "./betterAuth.js";
+import { type AccountRole, REGISTER_FINISH_PATH, REGISTER_PATHS, type RegisterErrorCode } from "./registrationContract.js";
 import { HOUR, takeSlot } from "./signInBudget.js";
 import { decryptTotpSecret } from "./totpSecret.js";
 
@@ -10,7 +12,7 @@ const RETENTION = 90 * 24 * HOUR;
 const ALERT_WAIT = 3_000;
 /** Past this many new counted rows in an hour, clients share one row per answer. */
 const COUNTED_ROWS_PER_HOUR = 50;
-const LOGGED_PATHS: ReadonlySet<string> = new Set(["/sign-in/email", ...SECOND_FACTOR_PATHS]);
+const LOGGED_PATHS: ReadonlySet<string> = new Set(["/sign-in/email", ...SECOND_FACTOR_PATHS, ...REGISTER_PATHS]);
 /** Wrong codes that use up a pending sign-in's tries: 5 of them, then the one that ends it. */
 const USES_A_TRY: ReadonlySet<string> = new Set(
   (["INVALID_CODE", "INVALID_BACKUP_CODE", "TOO_MANY_ATTEMPTS_REQUEST_NEW_CODE"] as const).map(
@@ -19,20 +21,42 @@ const USES_A_TRY: ReadonlySet<string> = new Set(
 );
 /** A locked-out code uses up no try, so it's counted, but it still mails. */
 const WRONG_CODE: ReadonlySet<string> = new Set([...USES_A_TRY, TWO_FACTOR_ERROR_CODES.ACCOUNT_TEMPORARILY_LOCKED.code]);
+/** Registration answers past a valid invite get their own row; the rest are counted. */
+const REGISTER_OWN_ROW: ReadonlySet<string> = new Set([
+  ...(["INVALID_SETUP_CODE", "TOO_MANY_SETUP_CODES", "SETUP_NOT_STARTED", "INVITE_BUSY", "ALREADY_REGISTERED"] satisfies RegisterErrorCode[]),
+  BASE_ERROR_CODES.PASSWORD_TOO_SHORT.code,
+  BASE_ERROR_CODES.PASSWORD_TOO_LONG.code,
+]);
 export const UNREADABLE_TOTP_SECRET =
   "Sign-in: BETTER_AUTH_SECRET can't read the owner's TOTP secret; it isn't the secret used at setup. See Recovery in docs/owner-sign-in.md.";
 
 export type SendAlert = (subject: string, text: string) => Promise<void>;
 
-type AuthEvent = { ipAddress: string | null; userAgent: string | null; path: string; status: number; code: string | null };
+type AuthEvent = {
+  ipAddress: string | null;
+  userAgent: string | null;
+  path: string;
+  status: number;
+  code: string | null;
+  account: AccountRole | null;
+};
+
+/** The answer's fields the log reads: never the rest of the body. */
+type Answer = { code: string | null; email: string | null };
 
 /** What to hand toNodeHandler. `logCode` is the log's code for an answer Express writes itself; those bodies carry none. */
 type LoggedAuth = { handler: Auth["handler"]; logCode?: string };
 
-/** Own row for each sign-in answer but a 429, and each correct code or code that used up a try; the rest are counted. */
+/**
+ * Own row for each sign-in answer but a 429, each correct code or code that used up a try, and each
+ * registration answer past a valid invite; the rest are counted.
+ */
 function ownRow(event: AuthEvent) {
   if (event.path === "/sign-in/email") {
     return event.status !== 429;
+  }
+  if (REGISTER_PATHS.has(event.path)) {
+    return event.status === 200 || REGISTER_OWN_ROW.has(event.code ?? "");
   }
   return event.status === 200 || USES_A_TRY.has(event.code ?? "");
 }
@@ -52,7 +76,7 @@ async function createCounted(adapter: AuthAdapter, bucket: string, row: AuthEven
 }
 
 async function countRefused(adapter: AuthAdapter, event: AuthEvent, now: number, hour: number) {
-  const answer = [event.path, event.status, event.code ?? "", hour].join("|");
+  const answer = [event.path, event.status, event.code ?? "", event.account ?? "", hour].join("|");
   // Better Auth limits an IPv6 client by its /64, so count it the same way.
   const own = `${normalizeIP(event.ipAddress ?? "", { ipv6Subnet: 64 })}|${answer}`;
   if (await addOne(adapter, own)) {
@@ -76,13 +100,22 @@ const writeFailed = logFailure("Sign-in log write failed.");
 const claimFailed = logFailure("Sign-in alert claim failed.");
 
 /** The fixed sentences come first; the values a client sends go last, on their own lines. */
-function alertFor(event: AuthEvent, now: number, firstWrongCode: boolean) {
+function alertFor(event: AuthEvent, answer: Answer, now: number, firstWrongCode: boolean) {
   const when = new Date(now).toISOString();
   const recovery = "If that wasn't you, follow Recovery in docs/owner-sign-in.md.";
   const client =
     `\n\nIP: ${event.ipAddress ?? "unknown"}\n` +
     `User agent (sent by the client): ${event.userAgent === null ? "none" : JSON.stringify(event.userAgent)}`;
-  if (SECOND_FACTOR_PATHS.has(event.path) && event.status === 200) {
+  if (event.path === REGISTER_FINISH_PATH && event.status === 200) {
+    return {
+      subject: "New member registered",
+      text:
+        `A member account was registered with an invite at ${when}. If you didn't send that invite, remove the account:` +
+        ` see Members in docs/owner-sign-in.md.\n\nEmail (from the invite): ${answer.email}${client}`,
+    };
+  }
+  // Members' sign-ins send no email.
+  if (SECOND_FACTOR_PATHS.has(event.path) && event.status === 200 && event.account !== "member") {
     const kind = event.path.endsWith("backup-code") ? "backup code" : "TOTP code";
     return { subject: "Owner sign-in", text: `A correct ${kind} was accepted at ${when}. ${recovery}${client}` };
   }
@@ -96,12 +129,15 @@ function alertFor(event: AuthEvent, now: number, firstWrongCode: boolean) {
   }
 }
 
-function codeOf(body: string) {
+const stringOrNull = (value: unknown) => (typeof value === "string" ? value : null);
+
+function answerOf(body: string, path: string, status: number): Answer {
   try {
-    const code = JSON.parse(body)?.code;
-    return typeof code === "string" ? code : null;
+    const parsed = JSON.parse(body);
+    const email = path === REGISTER_FINISH_PATH && status === 200 ? stringOrNull(parsed?.email) : null;
+    return { code: stringOrNull(parsed?.code), email };
   } catch {
-    return null;
+    return { code: null, email: null };
   }
 }
 
@@ -116,10 +152,23 @@ async function explainCodeCheckFault(auth: Auth) {
 }
 
 /** One per app: it keeps the hour it last pruned in. */
-export function createSignInLog(sendAlert: SendAlert | undefined) {
+export function createSignInLog(sendAlert: SendAlert | undefined, ownerEmail: string | undefined) {
   let prunedHour: number | undefined;
 
-  async function record(auth: Auth, event: AuthEvent) {
+  /** The account an answer is for, when it is known; never from a register body. */
+  function accountOf(request: Request, webRequest: globalThis.Request | undefined, path: string, status: number): AccountRole | null {
+    if (path === "/sign-in/email") {
+      const email: unknown = request.body?.email;
+      const owner = ownerEmail !== undefined && typeof email === "string" && email.trim().toLowerCase() === ownerEmail;
+      return owner ? "owner" : status === 200 ? "member" : null;
+    }
+    if (SECOND_FACTOR_PATHS.has(path)) {
+      return (webRequest && codeStepAccountOf(webRequest)) ?? null;
+    }
+    return path === REGISTER_FINISH_PATH && status === 200 ? "member" : null;
+  }
+
+  async function record(auth: Auth, event: AuthEvent, answer: Answer) {
     const { adapter } = await auth.$context;
     const now = Date.now();
     const hour = Math.floor(now / HOUR);
@@ -137,13 +186,15 @@ export function createSignInLog(sendAlert: SendAlert | undefined) {
     // One slot an hour, so wrong codes sent at once mail once; if taking it fails, an extra email beats none.
     const hourEnd = (hour + 1) * HOUR;
     const slot = `sign-in-log|wrong-code|${hourEnd}`;
+    // A member's wrong code takes no slot, so it can't quiet the owner's.
     const firstWrongCode =
       WRONG_CODE.has(event.code ?? "") &&
+      event.account !== "member" &&
       (await takeSlot(adapter, slot, 1, hourEnd).catch((error: unknown) => {
         claimFailed(error);
         return true;
       }));
-    const mail = alertFor(event, now, firstWrongCode);
+    const mail = alertFor(event, answer, now, firstWrongCode);
     if (mail && sendAlert) {
       const sent = sendAlert(mail.subject, mail.text).catch(async (error: unknown) => {
         console.error("Sign-in alert failed.", error instanceof Error ? error.message : error);
@@ -172,17 +223,22 @@ export function createSignInLog(sendAlert: SendAlert | undefined) {
     if (!LOGGED_PATHS.has(path)) {
       return logged;
     }
-    const log = (status: number, code: string | null) =>
-      record(auth, {
-        ipAddress: request.ip?.slice(0, 64) ?? null,
-        userAgent: request.get("user-agent")?.slice(0, 256) ?? null,
-        path,
-        status,
-        code,
-      }).catch(writeFailed);
+    const log = (status: number, answer: Answer, webRequest?: globalThis.Request) =>
+      record(
+        auth,
+        {
+          ipAddress: request.ip?.slice(0, 64) ?? null,
+          userAgent: request.get("user-agent")?.slice(0, 256) ?? null,
+          path,
+          status,
+          code: answer.code,
+          account: accountOf(request, webRequest, path, status),
+        },
+        answer,
+      ).catch(writeFailed);
     const end = response.end.bind(response) as (...args: unknown[]) => Response;
     response.end = ((...args: unknown[]) => {
-      log(response.statusCode, logged.logCode ?? null).finally(() => end(...args));
+      log(response.statusCode, { code: logged.logCode ?? null, email: null }).finally(() => end(...args));
       return response;
     }) as Response["end"];
     logged.handler = async (webRequest) => {
@@ -192,7 +248,7 @@ export function createSignInLog(sendAlert: SendAlert | undefined) {
         // The answer stays Better Auth's; a failed look-up only loses the line.
         await explainCodeCheckFault(auth).catch(() => {});
       }
-      await log(answer.status, codeOf(await answer.clone().text()));
+      await log(answer.status, answerOf(await answer.clone().text(), path, answer.status), webRequest);
       return answer;
     };
     return logged;

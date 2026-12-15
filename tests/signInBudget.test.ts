@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Auth } from "../server/betterAuth.js";
-import { takeSignInBudget } from "../server/signInBudget.js";
+import { REGISTER_BUDGET, SIGN_IN_BUDGET, takeBudget, takeSignInBudget } from "../server/signInBudget.js";
 
 type Row = { key: string; count: number; lastRequest: number };
 type Where = { field: string; value: unknown }[];
@@ -114,4 +114,28 @@ test("a create that fails twice in a row is an error", async () => {
   };
   await assert.rejects(takeSignInBudget(authWith(adapter), { perMinute: 20, perHour: 40 }, NOW), /permission denied/);
   assert.equal(creates, 2);
+});
+
+test("each budget counts in its own rows, so registration and sign-in never spend each other", async () => {
+  const { rows, auth } = racingAuth();
+  const minuteEnd = Date.UTC(2026, 11, 13, 0, 1);
+  const hourEnd = Date.UTC(2026, 11, 13, 1);
+  assert.equal(await takeBudget(auth, "/register", { perMinute: 1, perHour: 5 }, NOW), undefined);
+  assert.equal(await takeBudget(auth, "/register", { perMinute: 1, perHour: 5 }, NOW), 30);
+  assert.equal(await takeSignInBudget(auth, { perMinute: 1, perHour: 5 }, NOW), undefined);
+  assert.equal(await takeSignInBudget(auth, { perMinute: 1, perHour: 5 }, NOW), 30);
+  assert.deepEqual(
+    rows.map((row) => [row.key, row.count, row.lastRequest]),
+    [
+      [`global|/register|minute|${minuteEnd}`, 1, minuteEnd],
+      [`global|/register|hour|${hourEnd}`, 1, hourEnd],
+      [`global|/sign-in/email|minute|${minuteEnd}`, 1, minuteEnd],
+      [`global|/sign-in/email|hour|${hourEnd}`, 1, hourEnd],
+    ],
+  );
+});
+
+test("registration's budget is 10 a minute and 30 an hour; sign-in's stays 20 and 40", () => {
+  assert.deepEqual(REGISTER_BUDGET, { perMinute: 10, perHour: 30 });
+  assert.deepEqual(SIGN_IN_BUDGET, { perMinute: 20, perHour: 40 });
 });

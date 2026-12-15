@@ -6,15 +6,28 @@ import { Pool } from "pg";
 import type { AuthConfig } from "./authConfig.js";
 import { INVITE_IDENTIFIER_PREFIX } from "./inviteStore.js";
 import { registration } from "./registration.js";
-import { PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH } from "./registrationContract.js";
+import {
+  type AccountRole,
+  PASSWORD_MAX_LENGTH,
+  PASSWORD_MIN_LENGTH,
+  REGISTER_CHECK_PATH,
+  REGISTER_FINISH_PATH,
+  REGISTER_START_PATH,
+} from "./registrationContract.js";
 
-/** Endpoints the browser may call, with their method. Enrollment and account changes are script-only. */
+/**
+ * Endpoints the browser may call, with their method. Enrollment, account changes and invites
+ * are script-only; registration takes an invite, never a session.
+ */
 export const HTTP_AUTH_ROUTES: ReadonlyMap<string, "GET" | "POST"> = new Map([
   ["/sign-in/email", "POST"],
   ["/sign-out", "POST"],
   ["/get-session", "GET"],
   ["/two-factor/verify-totp", "POST"],
   ["/two-factor/verify-backup-code", "POST"],
+  [REGISTER_CHECK_PATH, "POST"],
+  [REGISTER_START_PATH, "POST"],
+  [REGISTER_FINISH_PATH, "POST"],
 ]);
 
 export const SECOND_FACTOR_PATHS: ReadonlySet<string> = new Set([
@@ -53,6 +66,40 @@ const authEventsPlugin = {
 } satisfies BetterAuthPlugin;
 
 export type AuthMode = "http" | "script";
+
+type HookContext = Parameters<Parameters<typeof createAuthMiddleware>[0]>[0];
+
+/** The account of each code check, worked out before Better Auth answers it; keyed by the request auth.handler got. */
+const codeStepAccounts = new WeakMap<Request, AccountRole | null>();
+
+/** The code check's account, for the sign-in log: undefined when Better Auth never saw the request. */
+export const codeStepAccountOf = (request: Request) => codeStepAccounts.get(request);
+
+const roleOf = (user: { email: string; role?: unknown } | null | undefined, ownerEmail: string): AccountRole | null =>
+  user?.role === "owner" ? "owner" : user?.role === "member" && user.email !== ownerEmail ? "member" : null;
+
+/**
+ * Whose code this is, the way the two-factor plugin picks: the live session's user, else the
+ * pending sign-in's. Read only, and an unsigned cookie stops before the database.
+ */
+async function codeStepAccount(context: HookContext, ownerEmail: string) {
+  try {
+    const { authCookies, createAuthCookie, internalAdapter, secret } = context.context;
+    const sessionToken = await context.getSignedCookie(authCookies.sessionToken.name, secret);
+    const live = sessionToken ? await internalAdapter.findSession(sessionToken) : null;
+    if (live && new Date(live.session.expiresAt).getTime() > Date.now()) {
+      return roleOf(live.user, ownerEmail);
+    }
+    const pending = await context.getSignedCookie(createAuthCookie("two_factor").name, secret);
+    const verification = pending ? await internalAdapter.findVerificationValue(pending) : null;
+    if (!verification || new Date(verification.expiresAt).getTime() <= Date.now()) {
+      return null;
+    }
+    return roleOf(await internalAdapter.findUserById(verification.value), ownerEmail);
+  } catch {
+    return null;
+  }
+}
 
 export function createPool(databaseUrl: string) {
   const pool = new Pool({
@@ -137,6 +184,9 @@ export function createAuthOptions(
         }
         if (SECOND_FACTOR_PATHS.has(context.path) && context.body?.trustDevice) {
           throw new APIError("BAD_REQUEST", { message: "Trusted devices are disabled." });
+        }
+        if (mode === "http" && SECOND_FACTOR_PATHS.has(context.path) && context.request) {
+          codeStepAccounts.set(context.request, await codeStepAccount(context, config.ownerEmail));
         }
       }),
     },

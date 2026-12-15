@@ -10,6 +10,7 @@ import { isAPIError } from "better-auth/api";
 import { SMTPClient } from "emailjs";
 import { parseAuthConfig } from "../server/authConfig.js";
 import { createApp } from "../server/app.js";
+import { UNREADABLE_TOTP_SECRET } from "../server/authLog.js";
 import { createAuth } from "../server/betterAuth.js";
 import { ask, askNewPassword } from "../scripts/ownerScript.js";
 import {
@@ -1711,5 +1712,102 @@ describe("the code lockout", () => {
     assert.equal(`${second.status} ${(await second.json()).code}`, "429 ACCOUNT_TEMPORARILY_LOCKED");
     assert.equal(second.headers.get("x-retry-after"), null);
     assert.ok(!cookies.has("better-auth.session_token"));
+  });
+});
+
+describe("a code check whose TOTP secret BETTER_AUTH_SECRET can't read", () => {
+  const db = emptyMemoryDb();
+  let emailLookups = 0;
+  /** What the database fails at, when a test says so. */
+  let failing: "email look-ups" | "new sessions" | undefined;
+  /** The database, counting look-ups of a user by email. */
+  const counted = () => {
+    const memory = memoryAdapter(db);
+    const adapter: typeof memory = (options) =>
+      new Proxy(memory(options), {
+        get(inner, key, receiver) {
+          const value = Reflect.get(inner, key, receiver);
+          if (!["findOne", "create"].includes(String(key)) || typeof value !== "function") {
+            return value;
+          }
+          return (input: { model: string; where?: { field: string }[] }) => {
+            const byEmail = key === "findOne" && input.model === "user" && input.where?.[0]?.field === "email";
+            emailLookups += byEmail ? 1 : 0;
+            if ((byEmail && failing === "email look-ups") || (key === "create" && input.model === "session" && failing === "new sessions")) {
+              throw new Error("Connection lost.");
+            }
+            return value.call(inner, input);
+          };
+        },
+      });
+    return adapter;
+  };
+  // Each gets its own random secret; the terminal's encrypts the TOTP secret.
+  let terminal: Awaited<ReturnType<typeof startAuthApi>>;
+  let production: Awaited<ReturnType<typeof startAuthApi>>;
+  let enrollment: Awaited<ReturnType<typeof terminal.setUpOwner>>;
+  before(async () => {
+    terminal = await startAuthApi(counted());
+    production = await startAuthApi(counted());
+    enrollment = await terminal.setUpOwner();
+  });
+  after(async () => {
+    await terminal.api.close();
+    await production.api.close();
+  });
+
+  const lines = (errors: { mock: { calls: { arguments: unknown[] }[] } }) =>
+    errors.mock.calls.filter((call) => call.arguments[0] === UNREADABLE_TOTP_SECRET).length;
+  /** The code step after a password step, counting only its own look-ups. */
+  const codeStep = async (site: typeof terminal, path: string, code: string) => {
+    const step = await site.post("/sign-in/email", { email: OWNER_EMAIL, password: OWNER_PASSWORD });
+    emailLookups = 0;
+    return site.post(path, { code }, { cookie: cookieHeader(cookiesOf(step)) });
+  };
+
+  test("logs one clear line per code check, and answers as Better Auth does", async (t) => {
+    const errors = t.mock.method(console, "error", () => {});
+    const checks = [
+      ["/two-factor/verify-totp", totpCode(enrollment.totpURI)],
+      ["/two-factor/verify-backup-code", enrollment.backupCodes[0] ?? ""],
+    ];
+    for (const [index, [path, code]] of checks.entries()) {
+      const answer = await codeStep(production, path, code);
+      assert.equal(answer.status, 500);
+      assert.equal(await answer.text(), "");
+      assert.equal(lines(errors), index + 1);
+    }
+  });
+
+  test("a failed look-up loses only the line, and other 500s add none", async (t) => {
+    const errors = t.mock.method(console, "error", () => {});
+    t.after(() => {
+      failing = undefined;
+    });
+    const step = await production.post("/sign-in/email", { email: OWNER_EMAIL, password: OWNER_PASSWORD });
+    failing = "email look-ups";
+    const code = { code: totpCode(enrollment.totpURI) };
+    const answer = await production.post("/two-factor/verify-totp", code, { cookie: cookieHeader(cookiesOf(step)) });
+    assert.equal(answer.status, 500);
+    assert.equal(await answer.text(), "");
+    failing = "new sessions";
+    assert.equal((await production.post("/sign-in/email", { email: OWNER_EMAIL, password: OWNER_PASSWORD })).status, 500);
+    // The setup secret reads the TOTP secret, so a code step that fails later isn't about it.
+    failing = undefined;
+    const readable = await terminal.post("/sign-in/email", { email: OWNER_EMAIL, password: OWNER_PASSWORD });
+    failing = "new sessions";
+    const late = await terminal.post("/two-factor/verify-totp", code, { cookie: cookieHeader(cookiesOf(readable)) });
+    assert.equal(late.status, 500);
+    assert.equal(lines(errors), 0);
+  });
+
+  test("a wrong or a right code logs nothing and looks nothing more up", async (t) => {
+    const errors = t.mock.method(console, "error", () => {});
+    const wrong = totpCode(enrollment.totpURI) === "000000" ? "111111" : "000000";
+    assert.equal((await codeStep(terminal, "/two-factor/verify-totp", wrong)).status, 401);
+    assert.equal(emailLookups, 0);
+    assert.equal((await codeStep(terminal, "/two-factor/verify-totp", totpCode(enrollment.totpURI))).status, 200);
+    assert.equal(emailLookups, 0);
+    assert.equal(lines(errors), 0);
   });
 });

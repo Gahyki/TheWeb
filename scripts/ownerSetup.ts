@@ -1,7 +1,7 @@
 import { isAPIError } from "better-auth/api";
-import { symmetricDecrypt } from "better-auth/crypto";
 import type { AuthConfig } from "../server/authConfig.js";
 import type { Auth } from "../server/betterAuth.js";
+import { readTotpSecret } from "../server/totpSecret.js";
 
 export type Enrollment = { userId: string; headers: Headers; totpURI: string; backupCodes: string[] };
 
@@ -192,20 +192,8 @@ async function isCurrentPassword(auth: Auth, email: string, password: string) {
 /** Whether this BETTER_AUTH_SECRET can read the owner's TOTP secret; true if there is none. */
 async function readsTotpSecret(auth: Auth, email: string) {
   const { context, user } = await requireOwner(auth, email);
-  const twoFactor = await context.adapter.findOne<{ secret: string }>({
-    model: "twoFactor",
-    where: [{ field: "userId", value: user.id }],
-  });
-  if (!twoFactor) {
-    return true;
-  }
-  try {
-    // How the two-factor plugin reads it at the code step.
-    await symmetricDecrypt({ key: context.secretConfig, data: twoFactor.secret });
-    return true;
-  } catch {
-    return false;
-  }
+  const totp = await readTotpSecret(context, user.id);
+  return totp === null || totp.secret !== undefined;
 }
 
 /**

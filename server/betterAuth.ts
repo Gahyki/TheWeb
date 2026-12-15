@@ -146,4 +146,5 @@ export function createAuth(config: AuthConfig, database: BetterAuthOptions["data
 }
 
 export type Auth = ReturnType<typeof createAuth>;
-export type AuthAdapter = Awaited<Auth["$context"]>["adapter"];
+export type AuthContext = Awaited<Auth["$context"]>;
+export type AuthAdapter = AuthContext["adapter"];

@@ -1,37 +1,156 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
 import { test } from "node:test";
+import { HOST_PAIRS } from "../src/hosts.js";
 import { ROUTE_PATHS } from "../src/router.js";
 
+type Condition = { type: string; value: { eq: string } };
+type Conditional = { has?: Condition[]; missing?: Condition[] };
 type VercelConfig = {
-  rewrites: { source: string; destination: string }[];
-  headers: { source: string; headers: { key: string; value: string }[] }[];
+  functions: Record<string, { includeFiles?: string }>;
+  routes: (Conditional & { src: string; dest: string })[];
+  redirects: (Conditional & { source: string; destination: string; permanent: boolean })[];
+  rewrites: (Conditional & { source: string; destination: string })[];
+  headers: (Conditional & { source: string; headers: { key: string; value: string }[] })[];
 };
 
-const vercel: VercelConfig = JSON.parse(
-  await readFile(new URL("../vercel.json", import.meta.url), "utf8"),
+const vercel: VercelConfig = JSON.parse(await readFile(new URL("../vercel.json", import.meta.url), "utf8"));
+const { site: SITE, app: APP } = HOST_PAIRS[0];
+const PREVIEW = "theweb-git-main-gahyki.vercel.app";
+
+/** What dist/ holds after a build: index.html, public/'s files, and hashed files under assets/. */
+const PUBLIC_FILES = (await readdir(new URL("../public/", import.meta.url))).map((name) => `/${name}`);
+const isStatic = (path: string) => path === "/index.html" || PUBLIC_FILES.includes(path) || /^\/assets\/[^/]+$/.test(path);
+/** One function per api/*.ts file, answering on every host. */
+const FUNCTIONS = (await readdir(new URL("../api/", import.meta.url))).map((name) =>
+  name === "index.ts" ? "/api" : `/api/${name.replace(/\.ts$/, "")}`,
 );
 
-/** These sources have no named params, so each reads as a whole-path regex. */
-const matcher = (source: string) => new RegExp(`^${source}$`);
+/** A path-to-regexp source as Vercel reads it (strict and case-sensitive); ours use only `:name(...)` params. */
+const pattern = (source: string) => new RegExp(`^${source.replace(/:(\w+)\(/g, "(?<$1>")}$`);
 
-const APP_PATHS = [...Object.values(ROUTE_PATHS), "/contact/", "/nope", "/apiary"];
+const hostIs = (condition: Condition, host: string) => {
+  assert.equal(condition.type, "host", "the model reads only host conditions");
+  return condition.value.eq === host;
+};
+const appliesTo = (rule: Conditional, host: string) =>
+  (rule.has ?? []).every((condition) => hostIs(condition, host)) &&
+  (rule.missing ?? []).every((condition) => !hostIs(condition, host));
 
-test("the SPA rewrite serves index.html for app paths and never for /api", () => {
-  // Vercel applies the first matching rewrite.
-  const rewriteOf = (path: string) =>
-    vercel.rewrites.find((rewrite) => matcher(rewrite.source).test(path))?.destination;
+type Outcome = { file: string } | { fn: string } | { redirect: number; location: string } | { status: 404 };
+const fileOrFunction = (path: string): Outcome | undefined =>
+  FUNCTIONS.includes(path) ? { fn: path } : isStatic(path) ? { file: path } : undefined;
 
-  for (const path of APP_PATHS) {
-    assert.equal(rewriteOf(path), "/index.html", path);
+/**
+ * vercel.json in Vercel's order (@vercel/routing-utils' getTransformedRoutes): routes, redirects,
+ * headers, then the filesystem (dist/ and api/*.ts, with index.html for "/"), then the first
+ * matching rewrite. A function sees the request's own path. `headers` are vercel.json's keys only.
+ */
+function serve(host: string, path: string): { outcome: Outcome; headers: string[] } {
+  for (const route of vercel.routes) {
+    if (new RegExp(route.src).test(path) && appliesTo(route, host)) {
+      return { outcome: fileOrFunction(route.dest) ?? { status: 404 }, headers: [] };
+    }
   }
-  for (const path of ["/api", "/api/", "/api/health", "/api/contact", "/api/me", "/api/authority"]) {
-    assert.equal(rewriteOf(path), undefined, path);
+  for (const redirect of vercel.redirects) {
+    const match = path.match(pattern(redirect.source));
+    if (match && appliesTo(redirect, host)) {
+      const location = redirect.destination.replace(/:(\w+)/g, (_, name: string) => match.groups?.[name] ?? "");
+      return { outcome: { redirect: redirect.permanent ? 308 : 307, location }, headers: [] };
+    }
   }
-  // Vercel maps one file per path, so nested Better Auth routes share api/index.ts.
-  for (const path of ["/api/auth/sign-in/email", "/api/auth/two-factor/verify-totp"]) {
-    assert.equal(rewriteOf(path), "/api", path);
+  const headers = vercel.headers
+    .filter((rule) => pattern(rule.source).test(path) && appliesTo(rule, host))
+    .flatMap((rule) => rule.headers.map((header) => header.key));
+  const found = fileOrFunction(path === "/" ? "/index.html" : path);
+  if (found) {
+    return { outcome: found, headers };
   }
+  const rewrite = vercel.rewrites.find((candidate) => pattern(candidate.source).test(path) && appliesTo(candidate, host));
+  return { outcome: (rewrite && fileOrFunction(rewrite.destination)) ?? { status: 404 }, headers };
+}
+
+const RESUME = { file: "/index.html" };
+const GATE = { fn: "/api" };
+const NOT_FOUND = { status: 404 };
+const RESUME_PATHS = ["/system", "/experience", "/thinking", "/github", "/contact", "/home"];
+const ANY_OTHER = ["/nope", "/contact/", "/void/", "/VOID", "/apiary", "/sandbox-assets/index-a1.js", "/assets/", "/index"];
+const API_FUNCTIONS = ["/api", "/api/contact", "/api/github", "/api/age", "/api/health"];
+const SIGN_IN_API = ["/api/auth/sign-in/email", "/api/auth/get-session", "/api/auth/register/check", "/api/me"];
+const STATIC_FILES = ["/assets/index-a1.js", "/favicon.svg", "/robots.txt"];
+
+test("the model's filesystem is the build's: public/ holds only what /void needs, and api/me.ts is gone", () => {
+  assert.deepEqual([...PUBLIC_FILES].sort(), ["/favicon.svg", "/robots.txt"]);
+  assert.deepEqual([...FUNCTIONS].sort(), [...API_FUNCTIONS].sort());
+});
+
+for (const host of [SITE, PREVIEW]) {
+  test(`${host} serves the resume, sends /void to the app host, and has no sign-in API`, () => {
+    for (const path of ["/", "/index.html", ...STATIC_FILES]) {
+      assert.deepEqual(serve(host, path).outcome, { file: path === "/" ? "/index.html" : path }, path);
+    }
+    for (const path of [...RESUME_PATHS, ...ANY_OTHER]) {
+      assert.deepEqual(serve(host, path).outcome, RESUME, path);
+    }
+    assert.deepEqual(serve(host, "/void").outcome, { redirect: 307, location: `https://${APP}/void` });
+    for (const path of API_FUNCTIONS) {
+      assert.deepEqual(serve(host, path).outcome, { fn: path }, path);
+    }
+    for (const path of [...SIGN_IN_API, "/api/x", "/api/sandbox-assets/x.js"]) {
+      assert.deepEqual(serve(host, path).outcome, NOT_FOUND, path);
+    }
+    for (const path of ["/", "/void", "/system", "/assets/index-a1.js", "/nope"]) {
+      assert.ok(!serve(host, path).headers.includes("X-Robots-Tag"), path);
+    }
+  });
+}
+
+test(`${APP} sends every path but /void, the files /void needs and the API to the sandbox gate`, () => {
+  for (const path of ["/", "/index.html", ...ANY_OTHER]) {
+    assert.deepEqual(serve(APP, path).outcome, GATE, path);
+  }
+  assert.deepEqual(serve(APP, "/void").outcome, RESUME);
+  for (const path of STATIC_FILES) {
+    assert.deepEqual(serve(APP, path).outcome, { file: path }, path);
+  }
+  for (const path of RESUME_PATHS) {
+    assert.deepEqual(serve(APP, path).outcome, { redirect: 308, location: `https://${SITE}${path}` }, path);
+  }
+  for (const path of [...SIGN_IN_API, "/api/auth/anything"]) {
+    assert.deepEqual(serve(APP, path).outcome, GATE, path);
+  }
+  for (const path of API_FUNCTIONS) {
+    assert.deepEqual(serve(APP, path).outcome, { fn: path }, path);
+  }
+  for (const path of ["/api/x", "/api/sandbox-assets/x.js"]) {
+    assert.deepEqual(serve(APP, path).outcome, NOT_FOUND, path);
+  }
+  for (const path of ["/void", "/assets/index-a1.js", "/nope", "/sandbox-assets/index-a1.js"]) {
+    assert.ok(serve(APP, path).headers.includes("X-Robots-Tag"), path);
+  }
+  // Answered before vercel.json's headers, so the gate sets its own.
+  assert.deepEqual(serve(APP, "/").headers, []);
+});
+
+test("the resume's paths on the app host are exactly the router's, plus the retired /home", () => {
+  const routerPaths = Object.values(ROUTE_PATHS).filter((path) => path !== "/" && path !== ROUTE_PATHS.blackHole);
+  assert.deepEqual([...RESUME_PATHS].sort(), [...routerPaths, "/home"].sort());
+});
+
+test("every host rule names src/hosts.ts's production pair, by exact match", () => {
+  const conditions = [...vercel.routes, ...vercel.redirects, ...vercel.rewrites, ...vercel.headers].flatMap((rule) => [
+    ...(rule.has ?? []),
+    ...(rule.missing ?? []),
+  ]);
+  assert.ok(conditions.length > 0);
+  for (const condition of conditions) {
+    // A string value would be a regex (and adds ?host= to a rewrite); eq is an exact match.
+    assert.deepEqual(condition, { type: "host", value: { eq: APP } });
+  }
+});
+
+test("the sandbox build ships inside the function that answers the gate", () => {
+  assert.deepEqual(vercel.functions, { "api/index.ts": { includeFiles: "build/sandbox/**" } });
 });
 
 test("every app path gets a CSP that keeps code same-origin and pins fetch origins", () => {
@@ -39,10 +158,13 @@ test("every app path gets a CSP that keeps code same-origin and pins fetch origi
   const cspHeaders = vercel.headers.flatMap((candidate) => candidate.headers).filter(isCsp);
   // The checks below read one CSP, so no rule may add another.
   assert.equal(cspHeaders.length, 1, "want exactly one CSP header");
-  const rule = vercel.headers.find((candidate) => candidate.headers.some(isCsp));
-  assert.ok(rule);
-  for (const path of APP_PATHS) {
-    assert.match(path, matcher(rule.source));
+  for (const host of [SITE, APP, PREVIEW]) {
+    for (const path of ["/system", "/void", "/nope", "/contact/", "/assets/index-a1.js"]) {
+      const { outcome, headers } = serve(host, path);
+      if ("file" in outcome) {
+        assert.ok(headers.includes("Content-Security-Policy"), `${host}${path}`);
+      }
+    }
   }
 
   const csp = cspHeaders[0].value;

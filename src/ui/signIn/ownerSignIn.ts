@@ -1,18 +1,20 @@
 /**
- * The owner's sign-in against the same-origin API: the password, then a TOTP
- * or backup code, then GET /api/me for the verdict. One instance per dialog.
+ * Sign-in against the same-origin API, for the owner or a member: the password,
+ * then a TOTP or backup code, then GET /api/me for the verdict. One instance per dialog.
  */
+
+import type { AccountRole } from "../../../server/registrationContract.js";
 
 export type SignInState =
   | { step: "password"; error?: string; invalid?: "email" | "password"; notice?: string }
   | { step: "code"; error?: string; invalid?: "code" }
-  | { step: "signedIn"; email: string; error?: string };
+  | { step: "signedIn"; email: string; role: AccountRole; error?: string };
 
 export type Send = (url: string, init?: RequestInit) => Promise<Response>;
 
 export type OwnerSignIn = {
   readonly state: SignInState;
-  /** Resolves to the signed-in state if a session already is the owner's, else null; dropped once a step starts. */
+  /** Resolves to the signed-in state if a session is already allowed in, else null; dropped once a step starts. */
   check(signal?: AbortSignal): Promise<SignInState | null>;
   signIn(email: string, password: string): Promise<SignInState>;
   verify(code: string): Promise<SignInState>;
@@ -49,7 +51,14 @@ const ME_REFUSALS: Readonly<Record<string, string>> = {
 };
 
 /** Only what the flow reads from a reply: never the session token or the user. */
-type Reply = { key: string; status: number; retryAfter: string | null; twoFactorRedirect: boolean; email: string | null };
+type Reply = {
+  key: string;
+  status: number;
+  retryAfter: string | null;
+  twoFactorRedirect: boolean;
+  email: string | null;
+  role: AccountRole | null;
+};
 
 async function read(response: Response): Promise<Reply> {
   const body: unknown = await response.json().catch(() => null);
@@ -60,10 +69,18 @@ async function read(response: Response): Promise<Reply> {
     retryAfter: response.headers.get("X-Retry-After"),
     twoFactorRedirect: fields.twoFactorRedirect === true,
     email: typeof fields.email === "string" ? fields.email : null,
+    role: fields.role === "owner" || fields.role === "member" ? fields.role : null,
   };
 }
 
-function tooMany(retryAfter: string | null) {
+/** /api/me's 200: who is signed in, or null without an email and a known role. */
+function signedIn(reply: Reply | null): SignInState | null {
+  return reply?.status === 200 && reply.email !== null && reply.role !== null
+    ? { step: "signedIn", email: reply.email, role: reply.role }
+    : null;
+}
+
+export function tooMany(retryAfter: string | null) {
   const seconds = Number(retryAfter);
   if (!Number.isInteger(seconds) || seconds < 1) {
     return "Too many tries. Try again later.";
@@ -113,8 +130,9 @@ export function createOwnerSignIn(send: Send = (url, init) => fetch(url, init)):
   const verdict = async (unconfirmed: string): Promise<SignInState> => {
     for (let tries = 0; tries < 2; tries++) {
       const reply = await call("/api/me", {});
-      if (reply?.status === 200 && reply.email !== null) {
-        return { step: "signedIn", email: reply.email };
+      const found = signedIn(reply);
+      if (found) {
+        return found;
       }
       const refusal = reply && ME_REFUSALS[reply.key];
       if (refusal) {
@@ -133,11 +151,11 @@ export function createOwnerSignIn(send: Send = (url, init) => fetch(url, init)):
       if (touched || state.step !== "password") {
         return null;
       }
-      const reply = await call("/api/me", { signal });
-      if (signal?.aborted || touched || reply?.status !== 200 || reply.email === null) {
+      const found = signedIn(await call("/api/me", { signal }));
+      if (signal?.aborted || touched || found === null) {
         return null;
       }
-      state = { step: "signedIn", email: reply.email };
+      state = found;
       return state;
     },
 
@@ -203,12 +221,12 @@ export function createOwnerSignIn(send: Send = (url, init) => fetch(url, init)):
       }),
 
     signOut: () =>
-      from("signedIn", async ({ email }) => {
+      from("signedIn", async ({ email, role }) => {
         touched = true;
         const reply = await post("/api/auth/sign-out", {});
         return reply?.status === 200
           ? { step: "password", notice: MESSAGES.SIGNED_OUT }
-          : { step: "signedIn", email, error: MESSAGES.SIGN_OUT_FAILED };
+          : { step: "signedIn", email, role, error: MESSAGES.SIGN_OUT_FAILED };
       }),
   };
 }

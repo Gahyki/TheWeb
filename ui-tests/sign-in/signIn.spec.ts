@@ -30,7 +30,7 @@ type Sent = { method: string; path: string; type: string | undefined; body: unkn
 /** Better Auth's error body. */
 const refused = (status: number, code: string): Reply => ({ status, json: { message: "Refused.", code } });
 
-const OWNER: Reply = { status: 200, json: { email: EMAIL } };
+const OWNER: Reply = { status: 200, json: { email: EMAIL, role: "owner" } };
 const RATE_LIMITED = { message: "Too many requests. Please try again later." };
 
 /** /api/me's refusals, what each says after a code, and how many times it is asked then. */
@@ -671,6 +671,24 @@ test("signed in, it shows Signed in, the email, and Sign out in the right-hand h
   await expect(page.getByRole("button", { name: "gahyki" })).toBeFocused();
 });
 
+test("a member's session shows the email and Member; the owner's shows no role", async ({ page }) => {
+  const member = "member@example.com";
+  const api = await stubAuth(page, { "/api/me": { status: 200, json: { email: member, role: "member" } } });
+  let dialog = await openVoid(page);
+  await expect(dialog.getByRole("button", { name: "Sign out" })).toBeFocused();
+  await expect(dialog.getByText(member, { exact: true })).toBeVisible();
+  await expect(dialog.getByText("Member", { exact: true })).toBeVisible();
+
+  api.replies["/api/me"] = OWNER;
+  dialog = await openVoid(page);
+  await expect(dialog.getByRole("button", { name: "Sign out" })).toBeFocused();
+  await expect(dialog.getByText("Member", { exact: true })).toHaveCount(0);
+
+  api.replies["/api/me"] = { status: 200, json: { email: EMAIL } };
+  dialog = await openVoid(page);
+  await expect(dialog.getByLabel("Email"), "a 200 without a role is not signed in").toBeFocused();
+});
+
 test("signed in, Sign out keeps a focus outline under forced colors", async ({ page }) => {
   await page.emulateMedia({ forcedColors: "active" });
   await stubAuth(page, { "/api/me": OWNER });
@@ -741,7 +759,7 @@ test.describe("phone on its side", () => {
     page,
   }) => {
     const long = "first.middle.lastname.owner@subdomain.example.com";
-    await stubAuth(page, { "/api/me": { status: 200, json: { email: long } } });
+    await stubAuth(page, { "/api/me": { status: 200, json: { email: long, role: "owner" } } });
     const dialog = await openVoid(page);
     const signOut = dialog.getByRole("button", { name: "Sign out" });
     await expect(signOut).toBeFocused();

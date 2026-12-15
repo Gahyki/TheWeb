@@ -135,7 +135,7 @@ describe("the QR code in the terminal", () => {
       "ask: Enter the 6-digit code from the app: ",
     ]);
     assert.deepEqual(log.slice(5, 7), [
-      "\nTwo-factor sign-in is on, and every session was signed out.",
+      "\nTwo-factor sign-in is on, and you were signed out of every session.",
       "Backup codes (each works once; store them offline now, they are not shown again):",
     ]);
     assert.equal(log.length, 7 + 10);

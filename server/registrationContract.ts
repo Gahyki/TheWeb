@@ -30,12 +30,15 @@ export type RegisterFinishResponse = { email: string; backupCodes: string[] };
 
 /** Registration's own refusals: the body is `{ code, message }` with this status. */
 export const REGISTER_ERRORS = {
-  INVALID_INVITE: { status: 401, message: "This invite isn't valid. It may have expired, been used or been cancelled." },
+  INVALID_INVITE: {
+    status: 401,
+    message: "This invite isn't valid. It may have expired, been used or been cancelled. If you haven't registered, ask for a new invite.",
+  },
   ALREADY_REGISTERED: { status: 409, message: "An account already exists for this email." },
   INVITE_BUSY: { status: 409, message: "This invite is busy in another tab. Try again." },
   SETUP_NOT_STARTED: { status: 400, message: "Start the setup again." },
   INVALID_SETUP_CODE: { status: 401, message: "Wrong code." },
-  TOO_MANY_SETUP_CODES: { status: 403, message: "Too many wrong codes. This invite has ended." },
+  TOO_MANY_SETUP_CODES: { status: 403, message: "Too many wrong codes. This invite has ended. Ask for a new invite." },
 } as const;
 
 export type RegisterErrorCode = keyof typeof REGISTER_ERRORS;

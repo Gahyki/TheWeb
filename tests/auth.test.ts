@@ -599,7 +599,7 @@ describe("resetting the owner", () => {
     const otherEmail = { ...harness.config, ownerEmail: "new@example.com" };
     await assert.rejects(
       resetOwner(harness.scriptAuth, otherEmail, resetPrompts(async () => NEW_PASSWORD)),
-      /The account here is for owner@example\.com; set AUTH_OWNER_EMAIL to it, or change the account's email\./,
+      /The owner account is for owner@example\.com; set AUTH_OWNER_EMAIL to it, or change the owner's email\./,
     );
     users().push({ ...users()[0], id: "second-user", email: "second@example.com" });
     const withSecond = rows();

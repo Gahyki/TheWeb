@@ -2,12 +2,18 @@ import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
 import { inspect } from "node:util";
 import { listInvites, newInviteToken, type OpenInvite, readInvite } from "../server/inviteStore.js";
-import { setupKeyOf } from "../server/registrationContract.js";
+import { REGISTER_FINISH_PATH, REGISTER_START_PATH, setupKeyOf } from "../server/registrationContract.js";
 import { authEnv, totpCode } from "./authHarness.js";
 import { freshDatabase, skipPostgres } from "./postgresHarness.js";
-import { MEMBER_EMAIL, MEMBER_PASSWORD, type RegistrationApi, startRegistrationApi, wrongCode } from "./registrationHarness.js";
-
-const codeOf = async (response: Response) => (response.status === 200 ? "200" : (await response.json()).code);
+import {
+  checkCancelWhileInUse,
+  codeOf,
+  MEMBER_EMAIL,
+  MEMBER_PASSWORD,
+  type RegistrationApi,
+  startRegistrationApi,
+  wrongCode,
+} from "./registrationHarness.js";
 
 describe("registration on Postgres", { skip: skipPostgres }, () => {
   let database: Awaited<ReturnType<typeof freshDatabase>> | undefined;
@@ -52,6 +58,30 @@ describe("registration on Postgres", { skip: skipPostgres }, () => {
         ["/register/finish", 200, "member"],
       ],
     );
+  });
+
+  test("extra body fields set nothing: the account is the invited email, a member, with two-factor on", async () => {
+    assert.ok(harness);
+    const email = "extra-fields@example.com";
+    const { token } = await harness.invite(email);
+    const extra = { role: "owner", email: "other@example.com", twoFactorEnabled: false, emailVerified: true, name: "x", id: "fixed-id" };
+    const started = await harness.post(REGISTER_START_PATH, { ...extra, token });
+    assert.equal(started.status, 200);
+    const { totpURI } = await started.json();
+    const finished = await harness.post(REGISTER_FINISH_PATH, { ...extra, token, password: MEMBER_PASSWORD, code: totpCode(totpURI) });
+    assert.equal(finished.status, 200);
+    assert.equal((await finished.json()).email, email);
+    assert.deepEqual(await query('select "name", "role", "emailVerified", "twoFactorEnabled" from "user" where "email" = $1', [email]), [
+      { name: "Member", role: "member", emailVerified: false, twoFactorEnabled: true },
+    ]);
+    assert.deepEqual(await accounts(email), [{ role: "member", twoFactorEnabled: true, verified: true, providerId: "credential" }]);
+    assert.deepEqual(await query(`select "email" from "user" where "email" = 'other@example.com' or "id" = 'fixed-id'`), []);
+    assert.deepEqual(await query(`select count(*)::int as owners from "user" where "role" = 'owner'`), [{ owners: 1 }]);
+  });
+
+  test("cancel and replace end a link that is in use, and say so only when they did", async () => {
+    assert.ok(harness);
+    await checkCancelWhileInUse(harness);
   });
 
   test("of 5 finishes sent at once, exactly one registers", async () => {

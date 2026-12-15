@@ -1,7 +1,7 @@
 import { isAPIError } from "better-auth/api";
 import type { AuthConfig } from "../server/authConfig.js";
 import type { Auth } from "../server/betterAuth.js";
-import { totpIssuer } from "../server/registrationContract.js";
+import { setupKeyOf, totpIssuer } from "../server/registrationContract.js";
 import { decryptTotpSecret } from "../server/totpSecret.js";
 import { type LiveCheckOptions, reportLiveCheck, type SiteConfig } from "./liveCheck.js";
 
@@ -141,16 +141,15 @@ export async function finishTotpEnrollment(
 /** Sets up TOTP for the owner, then prints the backup codes once. */
 export async function enrollTotp(auth: Auth, email: string, password: string, { say, ask, showQr }: Prompts) {
   const enrollment = await beginTotpEnrollment(auth, email, password);
-  const secret = new URL(enrollment.totpURI).searchParams.get("secret");
   say("\nAdd this to your authenticator app (setup key, time-based):");
   showQr?.(enrollment.totpURI);
-  say(`  Key: ${secret}`);
+  say(`  Key: ${setupKeyOf(enrollment.totpURI)}`);
   say(`  URI: ${enrollment.totpURI}\n`);
   await finishTotpEnrollment(auth, enrollment, (retry) =>
     ask(retry ? "That code is wrong; try again: " : "Enter the 6-digit code from the app: "),
   );
 
-  say("\nTwo-factor sign-in is on, and every session was signed out.");
+  say("\nTwo-factor sign-in is on, and you were signed out of every session.");
   say("Backup codes (each works once; store them offline now, they are not shown again):");
   for (const code of enrollment.backupCodes) {
     say(`  ${code}`);
@@ -179,9 +178,7 @@ export async function requireOwner(auth: Auth, email: string) {
   }
   const [only, another] = await listOwners(context, 2);
   if (only && !another) {
-    throw new Error(
-      `The account here is for ${only.email}; set AUTH_OWNER_EMAIL to it, or change the account's email.`,
-    );
+    throw new Error(`The owner account is for ${only.email}; set AUTH_OWNER_EMAIL to it, or change the owner's email.`);
   }
   throw new Error(`No account for ${email}.${only ? "" : " Run npm run owner:create."}`);
 }

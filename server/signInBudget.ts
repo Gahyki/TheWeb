@@ -61,6 +61,3 @@ export async function takeBudget(auth: Auth, name: string, budget: SignInBudget,
   }
   return undefined;
 }
-
-export const takeSignInBudget = (auth: Auth, budget: SignInBudget, now = Date.now()) =>
-  takeBudget(auth, "/sign-in/email", budget, now);

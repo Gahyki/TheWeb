@@ -21,7 +21,9 @@ import { authEnv, emptyMemoryDb, ORIGIN, OWNER_EMAIL, OWNER_PASSWORD } from "./a
 import { freshDatabase, skipPostgres } from "./postgresHarness.js";
 
 const MEMBER = "member@example.com";
-const NOW = Date.UTC(2030, 0, 1);
+const DAY = 24 * 60 * 60 * 1000;
+// The next midnight (UTC): Better Auth checks expiry against the real clock, so these invites must still be open by it.
+const NOW = Math.ceil(Date.now() / DAY) * DAY;
 
 function scriptAuth(database: BetterAuthOptions["database"]) {
   const settings = parseAuthConfig(authEnv(), [ORIGIN]);

@@ -20,10 +20,31 @@ export type InviteDeps = {
 
 const utc = (date: Date) => date.toISOString().replace(/\.\d{3}Z$/, "Z");
 
+export type InviteArgs = { action: "invite"; email: string } | { action: "list" } | { action: "cancel"; email: string };
+
+/** owner:invite's arguments, or null when they don't fit INVITE_USAGE. Needs no settings or database. */
+export function parseInviteArgs(args: string[]): InviteArgs | null {
+  const [first, second, ...rest] = args;
+  if (first === undefined || rest.length > 0) {
+    return null;
+  }
+  if (first === "list") {
+    return second === undefined ? { action: "list" } : null;
+  }
+  if (first === "cancel") {
+    return second === undefined ? null : { action: "cancel", email: second.trim().toLowerCase() };
+  }
+  return second === undefined ? { action: "invite", email: first } : null;
+}
+
 /** Runs owner:invite's arguments; returns the exit code. */
 export async function runInviteCommand(args: string[], { context, config, say, now = Date.now() }: InviteDeps) {
-  const [first, second, ...rest] = args;
-  if (first === "list" && second === undefined) {
+  const command = parseInviteArgs(args);
+  if (command === null) {
+    say(INVITE_USAGE);
+    return 1;
+  }
+  if (command.action === "list") {
     const invites = await listInvites(context, now);
     for (const invite of invites) {
       say(
@@ -36,20 +57,15 @@ export async function runInviteCommand(args: string[], { context, config, say, n
     }
     return 0;
   }
-  if (first === "cancel" && second !== undefined && rest.length === 0) {
-    const email = second.trim().toLowerCase();
-    if ((await cancelInvite(context, email, now)) === 0) {
-      say(`No open invite for ${email}.`);
+  if (command.action === "cancel") {
+    if ((await cancelInvite(context, command.email, now)) === 0) {
+      say(`No open invite for ${command.email}.`);
       return 1;
     }
-    say(`Cancelled the invite for ${email}.`);
+    say(`Cancelled the invite for ${command.email}.`);
     return 0;
   }
-  if (first === undefined || first === "list" || first === "cancel" || second !== undefined) {
-    say(INVITE_USAGE);
-    return 1;
-  }
-  const invite = await createInvite(context, config.ownerEmail, first, now);
+  const invite = await createInvite(context, config.ownerEmail, command.email, now);
   say(`Invite for ${invite.email}: works until ${utc(invite.expiresAt)} (${INVITE_DAYS} days), once.`);
   say(`  ${inviteLink(config.baseURL, invite.token)}`);
   say(`Send it yourself; anyone with the link can register as ${invite.email}.`);

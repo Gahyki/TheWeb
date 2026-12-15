@@ -17,7 +17,8 @@ import {
 import { type Send, tooMany } from "./ownerSignIn.js";
 
 export type RegistrationState =
-  | { step: "checking"; error?: string }
+  // `failed`: the dialog's mark for a check sent again after one failed.
+  | { step: "checking"; error?: string; failed?: true }
   | { step: "ended"; error: string }
   | { step: "password"; email: string; error?: string; invalid?: "password" | "repeat" }
   | { step: "code"; email: string; totpURI: string; setupKey: string; error?: string; invalid?: "code" }

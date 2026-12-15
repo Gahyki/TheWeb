@@ -29,14 +29,19 @@ Run these with the Set up values and `DATABASE_URL_UNPOOLED` in your shell. The 
 
 - **Invite someone:** `npm run owner:invite someone@example.com`. It prints a link to `/void` that works for 7 days, once. Send it yourself, over a channel you trust: anyone with the link can register as that email, and nothing checks that they own it. The invite sits in the part of the link after `#`, which the browser never sends to the server. A new invite for the same email replaces the old one, which stops working. The script refuses the owner's email and an email that already has an account.
 - **See open invites:** `npm run owner:invite list`. Each line shows the email, when the invite was made and when it ends, whether setup has started, and the wrong codes so far (of 5).
-- **Cancel an invite:** `npm run owner:invite cancel someone@example.com`. The link stops working at once.
+- **Cancel an invite:** `npm run owner:invite cancel someone@example.com`. The link stops working at once. If the invitee is using the link at that moment, the script may stop and ask you to run it again. Until it says it cancelled the invite, the link may still work.
 
-**What the invitee sees.** The link opens a "Create account" dialog at `/void`, and the invite leaves the address bar. The dialog shows the invited email, which they can't change, and asks for a password twice (12 to 128 characters). Continue shows a QR code and the setup key for an authenticator app, and asks for a code from it. "Create account" makes the account and shows 10 backup codes once. Its "Sign in" button then opens the sign-in form with the email filled in. Like sign-in, the dialog needs WebGL: without it, `/void` shows the plain overview and no form.
+**What the invitee sees.** The link opens a "Create account" dialog at `/void`, and the invite leaves the address bar. The dialog shows the invited email, which they can't change, and asks for a password twice (12 to 128 characters). Continue shows a QR code and the setup key for an authenticator app, with a "Copy key" button for a phone that can't scan its own screen, and asks for a code from it. "Create account" makes the account and shows 10 backup codes once. Its "Sign in" button then opens the sign-in form with the email filled in. If they close `/void` before that Sign in, opening `/void` again shows the codes again, until a reload. Like sign-in, the dialog needs WebGL: without it, `/void` shows the plain overview and no form.
 
 - Nothing they can use exists until the code is accepted. If they stop before that, the link keeps working until it ends. Each Continue makes a new key, so an app entry from an earlier try stops working; the dialog says to delete it.
 - 5 wrong codes end the invite. Send a new one.
 - A reload drops the invite and shows the sign-in form. Opening the link again starts over.
-- An invite that expired, was used, cancelled or replaced, or ended after wrong codes shows a short message and a Sign in button.
+- An invite that expired, was used, cancelled or replaced, or ended after wrong codes shows a short message that says to ask for a new invite, and a Sign in button.
+
+**When an invitee reports a problem:**
+
+- "Registration is unavailable.": check Vercel's runtime logs. "Registration failed." means the last step's database write failed, and they can try again; with `invalid tag`, the secret changed after they started, and they open the link again. An `ERROR [Better Auth]` line, "Unhandled API error." or "Sign-in failed to start." means a database or start-up problem. `Invalid origin:` means the link's origin isn't production's: make the invite again with production's `BETTER_AUTH_URL` in your shell. "Sign-in is not configured." means production is missing a setting (Set up, step 6).
+- "Too many tries.": the registration limits (**Limits to know**). Past the hour's count, you can clear it.
 
 **Remove a member.** No script does this yet. Run `delete from "user" where "email" = 'someone@example.com' and "role" = 'member';`. Postgres deletes their sessions, password and two-factor row with it, so they are signed out at once. The sign-in log keeps their rows. To sign a member out but keep the account, run `delete from "session" where "userId" in (select "id" from "user" where "email" = 'someone@example.com' and "role" = 'member');`.
 

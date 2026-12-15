@@ -5,7 +5,7 @@ import { after, before, describe, test } from "node:test";
 import { UNREADABLE_TOTP_SECRET } from "../server/authLog.js";
 import { createPool } from "../server/betterAuth.js";
 import { resetOwner } from "../scripts/ownerSetup.js";
-import { takeSignInBudget } from "../server/signInBudget.js";
+import { takeBudget } from "../server/signInBudget.js";
 import {
   authEnv,
   cookieHeader,
@@ -157,7 +157,7 @@ describe("owner sign-in on Postgres", { skip: !databaseUrl && !process.env.GITHU
   test("the sign-in budget lets exactly its cap through when requests race", async () => {
     const now = Date.UTC(2030, 0, 1);
     const answers = await Promise.all(
-      Array.from({ length: 30 }, () => takeSignInBudget(harness.scriptAuth, { perMinute: 20, perHour: 40 }, now)),
+      Array.from({ length: 30 }, () => takeBudget(harness.scriptAuth, "/sign-in/email", { perMinute: 20, perHour: 40 }, now)),
     );
     assert.equal(answers.filter((answer) => answer === undefined).length, 20);
   });

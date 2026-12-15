@@ -22,6 +22,8 @@ const CHECK = "/api/auth/register/check";
 const START = "/api/auth/register/start";
 const FINISH = "/api/auth/register/finish";
 const LENGTH = "Use 12 to 128 characters.";
+const KEEP_CODES = "Each works once. Save them now; they aren't shown again.";
+const REGISTER_TITLE = "Create account — Jason Kim";
 
 type Reply = { status: number; json?: unknown; headers?: Record<string, string> };
 type Sent = { method: string; path: string; type: string | undefined; body: unknown };
@@ -128,6 +130,9 @@ test("an invite link leaves the address bar, and the token goes only in register
     { name: "repeat", type: "password", autocomplete: "new-password" },
   ]);
   await expect(page).toHaveURL("/void");
+  await expect(page, "the tab names the registration").toHaveTitle(REGISTER_TITLE);
+  await expect(dialog.getByText(LENGTH), "the length rule shows before any error").toBeVisible();
+  await expect(dialog.getByLabel("Password", { exact: true })).toHaveAccessibleDescription(LENGTH);
   expect(await page.evaluate(() => [location.hash, history.length])).toEqual(["", 2]);
   expect(await pageHolds(page, TOKEN), "the token is kept in memory only").toBe(false);
 
@@ -211,6 +216,11 @@ test("the code step shows the QR of the setup URI, the key in groups of 4, the n
     dialog.getByText("If you scanned a code for this invite before, delete that entry; only this one works."),
   ).toBeVisible();
   const code = dialog.getByLabel("Code", { exact: true });
+  await expect(code, "focus on Code reads the steps before it").toHaveAccessibleDescription(
+    "Scan this with your authenticator app, or type the setup key into it. " +
+      "If you scanned a code for this invite before, delete that entry; only this one works. " +
+      "Enter the 6-digit code from the app.",
+  );
   await expect(code).toHaveAttribute("autocomplete", "one-time-code");
   await expect(code).toHaveAttribute("inputmode", "numeric");
   await expect(code).toHaveValue("");
@@ -277,7 +287,7 @@ test("too many wrong codes ends the invite and drops the link: closed and reopen
   const dialog = await openLink(page);
   await toCodeStep(dialog);
   await submitCode(dialog, "123456");
-  await expect(dialog.getByRole("alert")).toHaveText("Too many wrong codes. This invite has ended.");
+  await expect(dialog.getByRole("alert")).toHaveText("Too many wrong codes. This invite has ended. Ask for a new invite.");
   await expect(dialog.locator("input")).toHaveCount(0);
   await expect(dialog.getByRole("button")).toHaveText(["Sign in"]);
   await expect(dialog.getByRole("button", { name: "Sign in" })).toBeFocused();
@@ -317,16 +327,20 @@ test("success shows the 10 backup codes once; Sign in then opens the sign-in wit
   const codes = dialog.getByRole("list", { name: "Backup codes" });
   await expect(codes, "focus starts on the codes, not on Sign in").toBeFocused();
   await expect(codes.getByRole("listitem")).toHaveText(BACKUP_CODES);
-  await expect(dialog.getByText("Each works once. Save them now; they aren't shown again.")).toBeVisible();
+  await expect(dialog.getByText(KEEP_CODES)).toBeVisible();
+  await expect(codes, "the codes and Sign in both say to save them").toHaveAccessibleDescription(KEEP_CODES);
+  await expect(dialog.getByRole("button", { name: "Sign in" })).toHaveAccessibleDescription(KEEP_CODES);
   await expect(dialog.locator("input")).toHaveCount(0);
   await page.keyboard.press("Enter");
   await expect(codes, "Enter on the codes does nothing").toBeVisible();
 
+  await expect(page).toHaveTitle(REGISTER_TITLE);
   await dialog.getByRole("button", { name: "Sign in" }).click();
   const form = page.getByRole("dialog", { name: "Sign in" });
   await expect(form.getByLabel("Email")).toHaveValue(EMAIL);
   await expect(form.getByLabel("Password")).toBeFocused();
   await expect(page.getByText(BACKUP_CODES[0])).toHaveCount(0);
+  await expect(page, "the sign-in's title again").toHaveTitle("Sign in — Jason Kim");
 
   await form.getByLabel("Password").fill(PASSWORD);
   await form.getByRole("button", { name: "Sign in" }).click();
@@ -339,8 +353,60 @@ test("success shows the 10 backup codes once; Sign in then opens the sign-in wit
   expect(paths(api.sent).slice(3)).toEqual(["POST /api/auth/sign-in/email", "POST /api/auth/two-factor/verify-totp"]);
 });
 
+test("closed at the backup codes, /void shows them again until their Sign in; then it is the sign-in", async ({ page }) => {
+  const api = await stubApi(page);
+  const dialog = await openLink(page);
+  await toCodeStep(dialog);
+  await submitCode(dialog, "123456");
+  const codes = dialog.getByRole("list", { name: "Backup codes" });
+  await expect(codes).toBeFocused();
+
+  await page.keyboard.press("Escape");
+  await expect(page).toHaveURL("/system");
+  await expect(page).toHaveTitle("Solar System — Jason Kim");
+  await page.goBack();
+  await waitForSunPhase(page, "formed");
+  await expect(codes, "the same codes, focused").toBeFocused();
+  await expect(codes.getByRole("listitem")).toHaveText(BACKUP_CODES);
+  await expect(page).toHaveTitle(REGISTER_TITLE);
+  expect(await pageHolds(page, TOKEN)).toBe(false);
+
+  await dialog.getByRole("button", { name: "Sign in" }).click();
+  await expect(page.getByRole("dialog", { name: "Sign in" }).getByLabel("Email")).toHaveValue(EMAIL);
+  await page.keyboard.press("Escape");
+  await page.goBack();
+  await waitForSunPhase(page, "formed");
+  await expect(page.getByRole("dialog", { name: "Sign in" }).getByLabel("Email")).toBeVisible();
+  await expect(page.getByRole("dialog", { name: "Create account" })).toHaveCount(0);
+  await expect(page.getByText(BACKUP_CODES[0])).toHaveCount(0);
+  expect(paths(api.sent), "reopening sends nothing").toEqual([`POST ${CHECK}`, `POST ${START}`, `POST ${FINISH}`]);
+});
+
+test("Copy key copies the setup key without its spaces and says so, or says to type it", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await stubApi(page);
+  const dialog = await openLink(page);
+  await toCodeStep(dialog);
+  const copy = dialog.getByRole("button", { name: "Copy key" });
+  await copy.click();
+  await expect(dialog.getByRole("status")).toHaveText("Setup key copied.");
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(SECRET);
+  await page.evaluate(() => {
+    navigator.clipboard.writeText = () => Promise.reject(new DOMException("Denied", "NotAllowedError"));
+  });
+  await copy.click();
+  await expect(dialog.getByRole("status")).toHaveText("Couldn't copy the key. Type it instead.");
+  await submitCode(dialog, "123456");
+  await expect(dialog.getByText("Your account is ready.")).toBeVisible();
+  await expect(dialog.getByRole("status")).toHaveText("");
+});
+
 for (const [code, status, message] of [
-  ["INVALID_INVITE", 401, "This invite isn't valid. It may have expired, been used or been cancelled."],
+  [
+    "INVALID_INVITE",
+    401,
+    "This invite isn't valid. It may have expired, been used or been cancelled. If you haven't registered, ask for a new invite.",
+  ],
   ["ALREADY_REGISTERED", 409, "An account already exists for this email."],
 ] as const) {
   test(`a check answered ${code} says so, shows no fields, and offers Sign in`, async ({ page }) => {
@@ -356,16 +422,27 @@ for (const [code, status, message] of [
   });
 }
 
-test("a check that fails says registration is unavailable and offers Try again, which can still work", async ({ page }) => {
+test("a check that fails says registration is unavailable and offers Try again, which keeps focus and can still work", async ({
+  page,
+}) => {
   const api = await stubApi(page, { [CHECK]: { status: 503, json: { error: "Sign-in is not configured." } } });
   const dialog = await openLink(page);
   await expect(dialog.getByRole("alert")).toHaveText("Registration is unavailable.");
   const again = dialog.getByRole("button", { name: "Try again" });
   await expect(again).toBeFocused();
+  const retry = await hold(page, `**${CHECK}`, { status: 503, json: { error: "Sign-in is not configured." } });
+  await page.keyboard.press("Enter");
+  await expect(dialog.getByRole("status")).toHaveText("Checking the invite…");
+  await expect(again, "drawn while the retry is out").toBeFocused();
+  await expect(again).toHaveAttribute("aria-disabled", "true");
+  retry.release();
+  await expect(dialog.getByRole("alert")).toHaveText("Registration is unavailable.");
+  await expect(again, "a second failure leaves focus on Try again").toBeFocused();
+  await page.unroute(`**${CHECK}`);
   api.replies[CHECK] = { status: 200, json: { email: EMAIL, expiresAt: "2026-12-22T05:00:00.000Z" } };
-  await again.click();
+  await page.keyboard.press("Enter");
   await expect(dialog.getByLabel("Password", { exact: true })).toBeFocused();
-  expect(paths(api.sent)).toEqual([`POST ${CHECK}`, `POST ${CHECK}`]);
+  expect(api.requests.filter((request) => request.url.endsWith(CHECK))).toHaveLength(3);
 });
 
 test("a reload drops the token and shows the sign-in form; opening the link again works", async ({ page }) => {

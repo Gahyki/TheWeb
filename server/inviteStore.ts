@@ -7,6 +7,7 @@ import { INVITE_TTL_MS } from "./registrationContract.js";
 export const INVITE_IDENTIFIER_PREFIX = "invite:";
 // serializeInvite writes "kind" first, so open invites can be found without the token.
 const VALUE_PREFIX = '{"kind":"invite",';
+const CANCEL_ROUNDS = 5;
 
 /** The pending TOTP setup, encrypted with the auth secret the way the twoFactor row stores it. */
 export type InviteSetup = { secret: string; backupCodes: string };
@@ -61,7 +62,7 @@ export function parseInvite(value: string): InviteRecord | null {
 
 const expiry = (row: Row) => new Date(row.expiresAt);
 
-/** Unexpired invite rows, oldest first. */
+/** Unexpired invite rows, oldest invite first. */
 async function openInviteRows(context: InviteContext, now: number) {
   const where = [{ field: "value", operator: "starts_with" as const, value: VALUE_PREFIX }];
   const rows = await context.adapter.findMany<Row>({
@@ -69,12 +70,14 @@ async function openInviteRows(context: InviteContext, now: number) {
     where,
     // findMany stops at 100 rows unless told otherwise.
     limit: Math.max(await context.adapter.count({ model: "verification", where }), 1),
-    sortBy: { field: "createdAt", direction: "asc" },
   });
-  return rows.flatMap((row) => {
-    const record = parseInvite(row.value);
-    return record && expiry(row).getTime() > now ? [{ row, record }] : [];
-  });
+  // By the invite's own time: a start or a wrong code writes its row again.
+  return rows
+    .flatMap((row) => {
+      const record = parseInvite(row.value);
+      return record && expiry(row).getTime() > now ? [{ row, record }] : [];
+    })
+    .sort((a, b) => a.record.createdAt - b.record.createdAt);
 }
 
 /** The invite for `token` if it is open, else null. Reads only. */
@@ -126,12 +129,23 @@ export async function listInvites(context: InviteContext, now = Date.now()): Pro
   }));
 }
 
-/** Deletes the open invites for `email`; returns how many there were. */
+/**
+ * Deletes the open invites for `email` until none is left; returns how many it deleted.
+ * A start or a wrong code writes the invite again under a new id, so a delete can miss it.
+ */
 export async function cancelInvite(context: InviteContext, email: string, now = Date.now()) {
   const address = email.trim().toLowerCase();
-  const rows = (await openInviteRows(context, now)).filter(({ record }) => record.email === address);
-  for (const { row } of rows) {
-    await context.adapter.deleteMany({ model: "verification", where: [{ field: "id", value: row.id }] });
+  let deleted = 0;
+  for (let round = 0; ; round += 1) {
+    const rows = (await openInviteRows(context, now)).filter(({ record }) => record.email === address);
+    if (rows.length === 0) {
+      return deleted;
+    }
+    if (round === CANCEL_ROUNDS) {
+      throw new Error(`The invite for ${address} is in use right now; run the command again.`);
+    }
+    for (const { row } of rows) {
+      deleted += await context.adapter.deleteMany({ model: "verification", where: [{ field: "id", value: row.id }] });
+    }
   }
-  return rows.length;
 }

@@ -5,7 +5,7 @@ import { memoryAdapter } from "better-auth/adapters/memory";
 import { parseAuthConfig } from "../server/authConfig.js";
 import { createApp } from "../server/app.js";
 import { createAuth, HTTP_AUTH_ROUTES } from "../server/betterAuth.js";
-import { cancelInvite, listInvites, newInviteToken, parseInvite, readInvite } from "../server/inviteStore.js";
+import { cancelInvite, createInvite, listInvites, newInviteToken, parseInvite, readInvite } from "../server/inviteStore.js";
 import {
   REGISTER_CHECK_PATH,
   REGISTER_ERRORS,
@@ -17,6 +17,7 @@ import {
 import { startApiServer } from "./apiServer.js";
 import { authEnv, emptyMemoryDb, ORIGIN, OWNER_EMAIL, OWNER_PASSWORD, totpCode } from "./authHarness.js";
 import {
+  checkCancelWhileInUse,
   interceptedMemory,
   MEMBER_EMAIL,
   MEMBER_PASSWORD,
@@ -130,6 +131,30 @@ describe("the registration routes", () => {
     for (const path of ["/two-factor/enable", "/reset-password", "/sign-up/email", "/request-password-reset"]) {
       assert.equal((await send(path)).status, 404, path);
     }
+  });
+
+  test("the password is hashed only after a correct code", async (t) => {
+    const settings = parseAuthConfig(authEnv(), [ORIGIN]);
+    assert.ok("config" in settings);
+    const httpAuth = createAuth(settings.config, memoryAdapter(emptyMemoryDb()));
+    const context = await httpAuth.$context;
+    const hash = t.mock.method(context.password, "hash");
+    const { token } = await createInvite(context, settings.config.ownerEmail, "hashed@example.com");
+    const send = (path: string, body: object) =>
+      httpAuth.handler(
+        new Request(`${ORIGIN}/api/auth${path}`, {
+          method: "POST",
+          headers: { "content-type": "application/json", origin: ORIGIN, "x-forwarded-for": "192.0.2.11" },
+          body: JSON.stringify({ token, ...body }),
+        }),
+      );
+    const started = await send(REGISTER_START_PATH, {});
+    assert.equal(started.status, 200);
+    const { totpURI } = await started.json();
+    assert.equal((await send(REGISTER_FINISH_PATH, { password: MEMBER_PASSWORD, code: wrongCode(totpURI) })).status, 401);
+    assert.equal(hash.mock.callCount(), 0, "a start or a wrong code hashed the password");
+    assert.equal((await send(REGISTER_FINISH_PATH, { password: MEMBER_PASSWORD, code: totpCode(totpURI) })).status, 200);
+    assert.equal(hash.mock.callCount(), 1);
   });
 
   test("a missing or malformed token, password or code is 400 on every step, naming the field but not the value", async () => {
@@ -284,6 +309,32 @@ describe("the registration routes", () => {
     const passwordOnly = await harness.post("/sign-in/email", { email: MEMBER_EMAIL, password: MEMBER_PASSWORD });
     assert.equal((await passwordOnly.json()).twoFactorRedirect, true);
   });
+
+  test("extra body fields set nothing: the account is the invited email, a member, with two-factor on", async () => {
+    const email = "extra-fields@example.com";
+    const { token } = await harness.invite(email);
+    const extra = { role: "owner", email: "other@example.com", twoFactorEnabled: false, emailVerified: true, name: "x", id: "fixed-id" };
+    const started = await harness.post(REGISTER_START_PATH, { ...extra, token });
+    assert.equal(started.status, 200);
+    const { totpURI } = await started.json();
+    const finished = await harness.post(REGISTER_FINISH_PATH, { ...extra, token, password: MEMBER_PASSWORD, code: totpCode(totpURI) });
+    assert.equal(finished.status, 200);
+    assert.equal((await finished.json()).email, email);
+    const users = rows(db, "user").filter((user) => user.email === email);
+    assert.deepEqual(
+      users.map((user) => [user.name, user.role, user.emailVerified, user.twoFactorEnabled, user.id === "fixed-id"]),
+      [["Member", "member", false, true, false]],
+    );
+    const [twoFactor] = rows(db, "twoFactor").filter((row) => row.userId === users[0]?.id);
+    assert.equal(twoFactor?.verified, true);
+    assert.deepEqual(
+      rows(db, "user").filter((user) => user.email === "other@example.com" || user.id === "fixed-id"),
+      [],
+    );
+    assert.equal(rows(db, "user").filter((user) => user.role === "owner").length, 1);
+  });
+
+  test("cancel and replace end a link that is in use, and say so only when they did", () => checkCancelWhileInUse(harness));
 
   test("an abandoned setup leaves nothing that signs in; the link still works, and a new start makes the old key's codes wrong", async () => {
     const email = "abandoned@example.com";

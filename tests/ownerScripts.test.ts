@@ -139,7 +139,7 @@ function ownerScopingTests(open: () => Promise<BetterAuthOptions["database"]>) {
     test("an email with no account is told about the owner alone, not the members", async () => {
       assert.equal((await requireOwner(auth, OWNER_EMAIL)).user.id, ownerId);
       await assert.rejects(requireOwner(auth, "nobody@example.com"), {
-        message: `The account here is for ${OWNER_EMAIL}; set AUTH_OWNER_EMAIL to it, or change the account's email.`,
+        message: `The owner account is for ${OWNER_EMAIL}; set AUTH_OWNER_EMAIL to it, or change the owner's email.`,
       });
     });
 

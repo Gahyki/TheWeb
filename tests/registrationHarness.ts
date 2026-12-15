@@ -6,7 +6,16 @@ import { parseAuthConfig } from "../server/authConfig.js";
 import { createApp } from "../server/app.js";
 import type { SendAlert } from "../server/authLog.js";
 import { createAuth } from "../server/betterAuth.js";
-import { createInvite, inviteIdentifier, newInviteToken, serializeInvite } from "../server/inviteStore.js";
+import {
+  cancelInvite,
+  createInvite,
+  type InviteContext,
+  inviteIdentifier,
+  listInvites,
+  newInviteToken,
+  readInvite,
+  serializeInvite,
+} from "../server/inviteStore.js";
 import {
   INVITE_TTL_MS,
   REGISTER_CHECK_PATH,
@@ -16,6 +25,7 @@ import {
   type RegisterStartResponse,
 } from "../server/registrationContract.js";
 import type { SignInBudget } from "../server/signInBudget.js";
+import { runInviteCommand } from "../scripts/inviteCommand.js";
 import { beginTotpEnrollment, createOwner, finishTotpEnrollment } from "../scripts/ownerSetup.js";
 import { startApiServer } from "./apiServer.js";
 import { authEnv, cookieHeader, cookiesOf, ORIGIN, OWNER_EMAIL, OWNER_PASSWORD, totpCode } from "./authHarness.js";
@@ -168,4 +178,68 @@ export function rawPost(baseUrl: string, path: string, headers: Record<string, s
     sent.on("error", reject);
     sent.end(body);
   });
+}
+
+/** `context`, but `request` runs right after its list of open invites, as if it landed in the middle of a cancel; once, or `every` time. */
+export function listThen(context: InviteContext, request: () => Promise<unknown>, every = false): InviteContext {
+  let pending = true;
+  const findMany: InviteContext["adapter"]["findMany"] = async (input) => {
+    const found = await context.adapter.findMany<never>(input);
+    if (pending) {
+      pending = every;
+      await request();
+    }
+    return found;
+  };
+  return { internalAdapter: context.internalAdapter, adapter: { ...context.adapter, findMany } };
+}
+
+/** "200", or the refusal's code. */
+export const codeOf = async (response: Response) => (response.status === 200 ? "200" : (await response.json()).code);
+
+/** Cancel and replace end the link, and say so only when they did, while a start or a finish lands mid-cancel. */
+export async function checkCancelWhileInUse(harness: RegistrationApi) {
+  const { context, config } = harness;
+  const open = async (email: string) => (await listInvites(context)).filter((invite) => invite.email === email).length;
+
+  const started = await harness.invite("start-mid-cancel@example.com");
+  const startMidCancel = listThen(context, async () => assert.equal(await codeOf(await harness.start(started.token)), "200"));
+  assert.equal(await cancelInvite(startMidCancel, started.email), 1);
+  assert.equal(await readInvite(context, started.token), null);
+  assert.equal(await codeOf(await harness.check(started.token)), "INVALID_INVITE");
+
+  const wrong = await harness.invite("wrong-mid-cancel@example.com");
+  const wrongURI = await harness.startSetup(wrong.token);
+  const wrongMidCancel = listThen(context, async () =>
+    assert.equal(await codeOf(await harness.finish(wrong.token, MEMBER_PASSWORD, wrongCode(wrongURI))), "INVALID_SETUP_CODE"),
+  );
+  assert.equal(await cancelInvite(wrongMidCancel, wrong.email), 1);
+  assert.equal(await codeOf(await harness.finish(wrong.token, MEMBER_PASSWORD, totpCode(wrongURI))), "INVALID_INVITE");
+
+  const replaced = await harness.invite("start-mid-replace@example.com");
+  const startMidReplace = listThen(context, async () => assert.equal(await codeOf(await harness.start(replaced.token)), "200"));
+  const replacement = await createInvite(startMidReplace, config.ownerEmail, replaced.email);
+  assert.equal(replacement.replaced, true);
+  assert.equal(await readInvite(context, replaced.token), null);
+  assert.ok(await readInvite(context, replacement.token));
+  assert.equal(await open(replaced.email), 1);
+
+  // A finish that wins leaves nothing to cancel, and the command says so.
+  const finished = await harness.invite("finish-mid-cancel@example.com");
+  const finishedURI = await harness.startSetup(finished.token);
+  const finishMidCancel = listThen(context, async () =>
+    assert.equal(await codeOf(await harness.finish(finished.token, MEMBER_PASSWORD, totpCode(finishedURI))), "200"),
+  );
+  const said: string[] = [];
+  const code = await runInviteCommand(["cancel", finished.email], { context: finishMidCancel, config, say: (text) => said.push(text) });
+  assert.deepEqual([code, said], [1, [`No open invite for ${finished.email}.`]]);
+
+  // A link in use through every round makes cancel fail and say so, not claim it worked.
+  const busy = await harness.invite("busy-mid-cancel@example.com");
+  const startEveryList = listThen(context, () => harness.start(busy.token), true);
+  await assert.rejects(cancelInvite(startEveryList, busy.email), {
+    message: `The invite for ${busy.email} is in use right now; run the command again.`,
+  });
+  assert.equal(await open(busy.email), 1);
+  assert.equal(await cancelInvite(context, busy.email), 1);
 }

@@ -1,18 +1,23 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { after, before, describe, test } from "node:test";
 import { memoryAdapter } from "better-auth/adapters/memory";
 import { parseAuthConfig } from "../server/authConfig.js";
 import { type Auth, createAuth } from "../server/betterAuth.js";
 import { type InviteContext, inviteIdentifier, readInvite, serializeInvite } from "../server/inviteStore.js";
 import { INVITE_TTL_MS, readInviteFragment } from "../server/registrationContract.js";
-import { INVITE_USAGE, runInviteCommand, runInviteScript } from "../scripts/inviteCommand.js";
+import { INVITE_USAGE, parseInviteArgs, runInviteCommand, runInviteScript } from "../scripts/inviteCommand.js";
 import { createOwner } from "../scripts/ownerSetup.js";
 import { authEnv, emptyMemoryDb, ORIGIN, OWNER_EMAIL, OWNER_PASSWORD } from "./authHarness.js";
 import { freshDatabase, skipPostgres } from "./postgresHarness.js";
 
 const MEMBER = "member@example.com";
-const NOW = Date.UTC(2030, 0, 1);
+const DAY = 24 * 60 * 60 * 1000;
+// The next midnight (UTC): Better Auth checks expiry against the real clock, so these invites must still be open by it.
+const NOW = Math.ceil(Date.now() / DAY) * DAY;
 const LATER = NOW + 60 * 60 * 1000;
+/** How the command prints a time within a second of a midnight. */
+const printed = (time: number) => `${new Date(time).toISOString().slice(0, 10)}T00:00:00Z`;
 
 function openAuth() {
   const db = emptyMemoryDb();
@@ -60,7 +65,7 @@ describe("npm run owner:invite", () => {
     assert.equal(code, 0);
     const token = tokenOf(said);
     assert.deepEqual(said, [
-      `Invite for ${MEMBER}: works until 2030-01-08T00:00:00Z (7 days), once.`,
+      `Invite for ${MEMBER}: works until ${printed(NOW + INVITE_TTL_MS)} (7 days), once.`,
       `  ${ORIGIN}/void#invite=${token}`,
       `Send it yourself; anyone with the link can register as ${MEMBER}.`,
     ]);
@@ -85,8 +90,9 @@ describe("npm run owner:invite", () => {
   });
 
   test("list shows each open invite, oldest first, and no token", async () => {
-    // The member started the setup and typed two wrong codes.
     const { said: started } = await run(context, config, ["started@example.com"], NOW + 2);
+    await run(context, config, ["newer@example.com"], NOW + 3);
+    // Then the member of the older invite started the setup and typed two wrong codes, which writes its row again.
     const identifier = inviteIdentifier(tokenOf(started));
     const { internalAdapter } = await auth.$context;
     const consumed = await internalAdapter.consumeVerificationValue(identifier);
@@ -105,14 +111,16 @@ describe("npm run owner:invite", () => {
     const unchanged = stored();
     const { code, said } = await run(context, config, ["list"], LATER);
     assert.equal(code, 0);
+    const times = `created ${printed(NOW)}, expires ${printed(NOW + INVITE_TTL_MS)}`;
     assert.deepEqual(said, [
-      `${MEMBER}: created 2030-01-01T00:00:00Z, expires 2030-01-08T00:00:00Z, setup started no, wrong codes 0/5`,
-      "other@example.com: created 2030-01-01T00:00:00Z, expires 2030-01-08T00:00:00Z, setup started no, wrong codes 0/5",
-      "started@example.com: created 2030-01-01T00:00:00Z, expires 2030-01-08T00:00:00Z, setup started yes, wrong codes 2/5",
+      `${MEMBER}: ${times}, setup started no, wrong codes 0/5`,
+      `other@example.com: ${times}, setup started no, wrong codes 0/5`,
+      `started@example.com: ${times}, setup started yes, wrong codes 2/5`,
+      `newer@example.com: ${times}, setup started no, wrong codes 0/5`,
     ]);
     assert.doesNotMatch(said.join("\n"), /[A-Za-z0-9]{32}/);
     assert.equal(stored(), unchanged);
-    assert.deepEqual(await run(context, config, ["list"], NOW + 2 + INVITE_TTL_MS), {
+    assert.deepEqual(await run(context, config, ["list"], NOW + 3 + INVITE_TTL_MS), {
       code: 0,
       said: ["No open invites."],
     });
@@ -130,7 +138,7 @@ describe("npm run owner:invite", () => {
       said: ["No open invite for cancel.me@example.com."],
     });
     // Other invites stay open.
-    assert.equal((await run(context, config, ["list"], LATER)).said.length, 3);
+    assert.equal((await run(context, config, ["list"], LATER)).said.length, 4);
   });
 
   test("the owner's email, a taken email and a non-email are refused, and nothing is written", async () => {
@@ -141,6 +149,31 @@ describe("npm run owner:invite", () => {
     });
     await assert.rejects(run(context, config, ["not-an-email"]), { message: "That is not an email address." });
     assert.equal(stored(), unchanged);
+  });
+});
+
+describe("npm run owner:invite's arguments", () => {
+  test("are read as <email>, list or cancel <email>, and nothing else", () => {
+    assert.deepEqual(parseInviteArgs([MEMBER]), { action: "invite", email: MEMBER });
+    assert.deepEqual(parseInviteArgs(["list"]), { action: "list" });
+    assert.deepEqual(parseInviteArgs(["cancel", " Member@Example.com "]), { action: "cancel", email: MEMBER });
+    for (const args of [[], ["list", "extra"], ["cancel"], ["cancel", MEMBER, "extra"], [MEMBER, "extra"]]) {
+      assert.equal(parseInviteArgs(args), null, args.join(" "));
+    }
+  });
+
+  test("a wrong shape prints the usage before any setting is read", () => {
+    const script = (args: string[]) =>
+      spawnSync(process.execPath, ["--import", "tsx", "scripts/invite.ts", ...args], {
+        cwd: new URL("..", import.meta.url),
+        env: { PATH: process.env.PATH ?? "" },
+        encoding: "utf8",
+      });
+    const usage = script([]);
+    assert.deepEqual([usage.status, usage.stdout, usage.stderr], [1, `${INVITE_USAGE}\n`, ""]);
+    const list = script(["list"]);
+    assert.equal(list.status, 1);
+    assert.match(list.stderr, /Set BETTER_AUTH_URL, BETTER_AUTH_SECRET, DATABASE_URL and AUTH_OWNER_EMAIL\./);
   });
 });
 

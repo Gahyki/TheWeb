@@ -1,8 +1,9 @@
 import { type FormEvent, useEffect, useId, useRef, useState } from "react";
+import { REGISTER_TITLE, ROUTE_TITLES, routeOf } from "../../router";
 import { signInBeside, useSiteStore } from "../../state/store";
 import { fieldClasses, labelClasses, submitClasses } from "../fields";
 import { Reveal } from "../Reveal";
-import { dropInviteToken, heldInviteToken } from "./inviteToken";
+import { dropInviteToken, heldFinishedRegistration, heldInviteToken, holdFinishedRegistration } from "./inviteToken";
 import { createMemberRegistration, REGISTER_MESSAGES, type RegistrationState } from "./memberRegistration";
 import { QrCode } from "./QrCode";
 import { DialogColumn, StatusLines, useStepFocus, useStepRunner } from "./SignInDialog";
@@ -13,7 +14,8 @@ const CHECKING = "Checking the invite…";
 function withoutMessages(state: RegistrationState): RegistrationState {
   switch (state.step) {
     case "checking":
-      return { step: "checking" };
+      // Try again stays drawn while it runs, so focus stays on it.
+      return state.error || state.failed ? { step: "checking", failed: true } : { step: "checking" };
     case "password":
       return { step: "password", email: state.email };
     case "code":
@@ -48,32 +50,50 @@ export default function RegisterDialog({
   const beside = useSiteStore(signInBeside);
   const errorId = useId();
   const hintId = useId();
+  const scanId = useId();
+  const entryId = useId();
   const codesId = useId();
+  const keepId = useId();
   const rootRef = useRef<HTMLDivElement>(null);
   const errorRef = useRef<HTMLParagraphElement>(null);
+  // Reopened after a close at the backup codes, it shows them again.
+  const [finished] = useState(heldFinishedRegistration);
   const [flow] = useState(() => createMemberRegistration(heldInviteToken() ?? ""));
-  const { state, progress, busy, run, activitySinceRun, noteActivity } = useStepRunner(
-    () => flow.state,
+  const { state, progress, busy, run, activitySinceRun, noteActivity } = useStepRunner<RegistrationState>(
+    () => (finished ? { step: "done", ...finished } : flow.state),
     withoutMessages,
   );
+  const [copied, setCopied] = useState<{ key: string; says: string }>();
   const error = state.step === "done" ? undefined : state.error;
   const invalid = state.step === "password" || state.step === "code" ? state.invalid : undefined;
 
+  useEffect(() => {
+    document.title = REGISTER_TITLE;
+    return () => {
+      document.title = ROUTE_TITLES[routeOf(useSiteStore.getState())];
+    };
+  }, []);
+
   // Deferred, so StrictMode's second mount sends the only check.
   useEffect(() => {
+    if (finished) {
+      return;
+    }
     const controller = new AbortController();
     const timer = setTimeout(() => void run(() => flow.check(controller.signal), CHECKING));
     return () => {
       clearTimeout(timer);
       controller.abort();
     };
-  }, [flow, run]);
+  }, [finished, flow, run]);
 
   useEffect(() => {
-    if (state.step === "done" || state.step === "ended") {
+    if (state.step === "done") {
+      holdFinishedRegistration({ email: state.email, backupCodes: state.backupCodes });
+    } else if (state.step === "ended") {
       dropInviteToken();
     }
-  }, [state.step]);
+  }, [state]);
 
   const unfollowed = useStepFocus({
     rootRef,
@@ -97,6 +117,7 @@ export default function RegisterDialog({
             ? "Your account is ready."
             : undefined;
   const notice = unfollowedSays && <span className="sr-only">{unfollowedSays}</span>;
+  const copiedSays = state.step === "code" && copied?.key === state.setupKey ? copied.says : undefined;
 
   const submitPassword = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -112,6 +133,7 @@ export default function RegisterDialog({
 
   const submitCode = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    setCopied(undefined);
     const code = new FormData(event.currentTarget).get("code");
     void run(() => flow.confirm(typeof code === "string" ? code : ""), "Creating your account…");
   };
@@ -123,15 +145,24 @@ export default function RegisterDialog({
   const value = `font-light normal-case tracking-normal text-white wrap-anywhere ${large ? "text-base" : "text-sm"}`;
   const column = `flex flex-col ${large ? "gap-4" : "gap-3"}`;
   const described = error ? errorId : undefined;
-  // A field reads its hint, once even when the error is the hint.
-  const withHint = (hint: string) => (error === hint ? errorId : described ? `${described} ${hintId}` : hintId);
+  // A field reads the error, its notes, then its hint, once even when the error is the hint.
+  const describe = (hint: string, ...notes: string[]) =>
+    [described, ...notes, error === hint ? undefined : hintId].filter(Boolean).join(" ");
+
+  const copyKey = (key: string) => {
+    // Without the spaces, which some apps refuse.
+    navigator.clipboard.writeText(key).then(
+      () => setCopied({ key, says: "Setup key copied." }),
+      () => setCopied({ key, says: "Couldn't copy the key. Type it instead." }),
+    );
+  };
 
   return (
     <DialogColumn label="Create account" shown={shown} rootRef={rootRef} onActivity={noteActivity}>
       <Reveal show={shown} i={0}>
         {state.step === "checking" ? (
           <div key="checking" className={column}>
-            {state.error && (
+            {(state.error || state.failed) && (
               <button
                 type="button"
                 data-first
@@ -167,11 +198,11 @@ export default function RegisterDialog({
                 type="password"
                 required
                 aria-invalid={invalid === "password" || undefined}
-                aria-describedby={withHint(REGISTER_MESSAGES.PASSWORD_LENGTH)}
+                aria-describedby={describe(REGISTER_MESSAGES.PASSWORD_LENGTH)}
                 className={field}
               />
             </label>
-            <p id={hintId} hidden>
+            <p id={hintId} className={text}>
               {REGISTER_MESSAGES.PASSWORD_LENGTH}
             </p>
             <label className={labelClasses(large)}>
@@ -192,13 +223,22 @@ export default function RegisterDialog({
           </form>
         ) : state.step === "code" ? (
           <form key="code" method="post" className={column} onSubmit={submitCode}>
-            <p className={text}>Scan this with your authenticator app, or type the setup key into it.</p>
+            <p id={scanId} className={text}>
+              Scan this with your authenticator app, or type the setup key into it.
+            </p>
             <QrCode text={state.totpURI} label="QR code for your authenticator app" />
             <div className={labelClasses(large)}>
               <p>Setup key</p>
               <p className={`${value} font-mono`}>{grouped(state.setupKey)}</p>
             </div>
-            <p className={text}>If you scanned a code for this invite before, delete that entry; only this one works.</p>
+            {navigator.clipboard && (
+              <button type="button" className={submitClasses(large)} onClick={() => copyKey(state.setupKey)}>
+                Copy key
+              </button>
+            )}
+            <p id={entryId} className={text}>
+              If you scanned a code for this invite before, delete that entry; only this one works.
+            </p>
             <label className={labelClasses(large)}>
               Code
               <input
@@ -211,7 +251,7 @@ export default function RegisterDialog({
                 spellCheck={false}
                 required
                 aria-invalid={invalid === "code" || undefined}
-                aria-describedby={withHint(REGISTER_MESSAGES.CODE_SHAPE)}
+                aria-describedby={describe(REGISTER_MESSAGES.CODE_SHAPE, scanId, entryId)}
                 className={field}
               />
             </label>
@@ -228,14 +268,22 @@ export default function RegisterDialog({
             <div className={labelClasses(large)}>
               <p id={codesId}>Backup codes</p>
               {/* Focus starts here, not on Sign in, so a second Enter can't skip past the codes. */}
-              <ul data-first tabIndex={-1} aria-labelledby={codesId} className={`${value} grid w-fit grid-cols-2 gap-x-8 font-mono`}>
+              <ul
+                data-first
+                tabIndex={-1}
+                aria-labelledby={codesId}
+                aria-describedby={keepId}
+                className={`${value} grid w-fit grid-cols-2 gap-x-8 font-mono`}
+              >
                 {state.backupCodes.map((backupCode) => (
                   <li key={backupCode}>{backupCode}</li>
                 ))}
               </ul>
             </div>
-            <p className={text}>Each works once. Save them now; they aren't shown again.</p>
-            <button type="button" className={submitClasses(large)} onClick={() => onSignIn(state.email)}>
+            <p id={keepId} className={text}>
+              Each works once. Save them now; they aren't shown again.
+            </p>
+            <button type="button" aria-describedby={keepId} className={submitClasses(large)} onClick={() => onSignIn(state.email)}>
               Sign in
             </button>
           </div>
@@ -253,7 +301,7 @@ export default function RegisterDialog({
           </div>
         )}
       </Reveal>
-      <StatusLines shown={shown} status={progress ?? notice} error={error} errorId={errorId} errorRef={errorRef} />
+      <StatusLines shown={shown} status={progress ?? copiedSays ?? notice} error={error} errorId={errorId} errorRef={errorRef} />
     </DialogColumn>
   );
 }

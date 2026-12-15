@@ -129,11 +129,12 @@ describe("the QR code in the terminal", () => {
     const uri = shown[0] ?? "";
     const key = new URL(uri).searchParams.get("secret");
     assert.deepEqual(log.slice(0, 6), [
-      "\nAdd this to your authenticator app (setup key, time-based):",
+      "\nIf you scanned a code from an earlier owner:create or owner:reset on this database, delete that entry first:" +
+        " it has the same name, and only this one works.",
+      "Add this to your authenticator app (setup key, time-based):",
       "QR",
       `  Key: ${key}`,
       `  URI: ${uri}\n`,
-      "If you scanned a code for this account before, delete that entry first: it has the same name, and only this one works.",
       "ask: Enter the 6-digit code from the app: ",
     ]);
     assert.deepEqual(log.slice(6, 8), [

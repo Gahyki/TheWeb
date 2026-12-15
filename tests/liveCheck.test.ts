@@ -673,7 +673,7 @@ describe("owner:create, owner:reset and owner:check, against production", () => 
     // Once, right after the "Add this" line, for the key it enrolls.
     const drawn = prompts.log.flatMap((line, index) => (line.startsWith("QR: ") ? [index] : []));
     assert.equal(drawn.length, 1);
-    assert.match(prompts.log[(drawn[0] ?? 0) - 1] ?? "", /^\nAdd this to your authenticator app/);
+    assert.match(prompts.log[(drawn[0] ?? 0) - 1] ?? "", /^Add this to your authenticator app/);
     assert.equal(prompts.log[drawn[0] ?? 0]?.slice(4), prompts.log.join("\n").match(/URI: (\S+)/)?.[1]);
     const checking = backupCodesEnd(prompts.log) + 1;
     assert.deepEqual(prompts.log.slice(checking), [

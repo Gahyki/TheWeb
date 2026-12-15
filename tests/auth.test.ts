@@ -807,7 +807,7 @@ describe("owner:create and the end of owner:reset", () => {
     assert.deepEqual(untilCode.slice(0, 2), ["new: Password for owner@example.com", "Account created."]);
     assert.match(
       untilCode.slice(2).join("\n"),
-      /^\nAdd this to your authenticator app[^\n]*\n {2}Key: \w+\n {2}URI: otpauth:\S+\n\nIf you scanned a code for this account before, delete that entry first[^\n]*$/,
+      /^\nIf you scanned a code from an earlier owner:create or owner:reset on this database, delete that entry first[^\n]*\nAdd this to your authenticator app[^\n]*\n {2}Key: \w+\n {2}URI: otpauth:\S+\n$/,
     );
     const uri = untilCode.join("\n").match(/URI: (\S+)/)?.[1] ?? "";
     assert.deepEqual(entryOf(uri), { label: `Gahyki:${OWNER_EMAIL}`, issuer: "Gahyki" });

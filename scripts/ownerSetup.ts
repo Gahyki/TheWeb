@@ -155,11 +155,14 @@ export async function finishTotpEnrollment(
 /** Sets up TOTP for the owner, then prints the backup codes once. */
 export async function enrollTotp(auth: Auth, email: string, password: string, { say, ask, showQr }: Prompts) {
   const enrollment = await beginTotpEnrollment(auth, email, password);
-  say("\nAdd this to your authenticator app (setup key, time-based):");
+  say(
+    "\nIf you scanned a code from an earlier owner:create or owner:reset on this database, delete that entry first:" +
+      " it has the same name, and only this one works.",
+  );
+  say("Add this to your authenticator app (setup key, time-based):");
   showQr?.(enrollment.totpURI);
   say(`  Key: ${setupKeyOf(enrollment.totpURI)}`);
   say(`  URI: ${enrollment.totpURI}\n`);
-  say("If you scanned a code for this account before, delete that entry first: it has the same name, and only this one works.");
   await finishTotpEnrollment(auth, enrollment, (retry) =>
     ask(retry ? "That code is wrong; try again: " : "Enter the 6-digit code from the app: "),
   );

@@ -31,7 +31,8 @@ export function createSandbox(getAuth: () => Auth | undefined, ownerEmail: strin
     response.setHeader("X-Robots-Tag", "noindex");
     response.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
     response.setHeader("Cache-Control", "no-store");
-    if (request.method !== "GET" && request.method !== "HEAD") {
+    // /void is the resume's page; one that reaches the gate is misrouted, and must not redirect to itself.
+    if ((request.method !== "GET" && request.method !== "HEAD") || request.path === "/void") {
       sendText(response, 404, "Not found.");
       return;
     }

@@ -235,6 +235,16 @@ describe("the sandbox", () => {
     }
   });
 
+  test("never redirects /void to itself, signed in or not", async () => {
+    const cookie = signedIn({ role: "owner", email: OWNER_EMAIL });
+    for (const headers of [{}, { cookie }] as Record<string, string>[]) {
+      const reply = await raw(api.baseUrl, "/void", { headers });
+      assert.equal(reply.status, 404);
+      assert.equal(reply.headers.location, undefined);
+      assert.equal(reply.body, "Not found.");
+    }
+  });
+
   test("answers only GET and HEAD, signed in or not", async () => {
     const cookie = signedIn({ role: "owner", email: OWNER_EMAIL });
     for (const method of ["POST", "PUT", "PATCH", "DELETE", "OPTIONS"]) {

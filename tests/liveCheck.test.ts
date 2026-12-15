@@ -336,6 +336,31 @@ describe("the live check", () => {
     assert.equal(twoFactor().failedVerificationCount, 0);
   });
 
+  test("clocks more than 2 minutes apart: sends no code, and says so", async (t) => {
+    const url = await site(t);
+    const { sent, fetch } = client();
+    assert.match(
+      (await check(url, { fetch, now: () => Date.now() + 150_000 })) ?? "",
+      /^Production's clock and this computer's differ by \d+ s, so no TOTP code was sent\. Set this computer's clock to the real time, then run npm run owner:check\. If it is right, check that BETTER_AUTH_URL here is the site\.$/,
+    );
+    assert.deepEqual(sent, [signedIn[0]]);
+    // A host that answers 6 hours ahead gets the password, but no code that works then.
+    const at = Math.floor(Date.now() / 1000) * 1000;
+    const ahead = client({
+      answer: (path) =>
+        path.endsWith("/sign-in/email")
+          ? Response.json({ twoFactorRedirect: true }, { headers: { date: new Date(at + 6 * 3_600_000).toUTCString() } })
+          : undefined,
+    });
+    assert.equal(
+      await check(url, { fetch: ahead.fetch, now: () => at }),
+      "Production's clock and this computer's differ by 21600 s, so no TOTP code was sent. Set this computer's clock to" +
+        " the real time, then run npm run owner:check. If it is right, check that BETTER_AUTH_URL here is the site.",
+    );
+    assert.deepEqual(ahead.sent, [signedIn[0]]);
+    assert.equal(twoFactor().failedVerificationCount, 0);
+  });
+
   test("without a Date header the code is for this computer's clock, and a refusal says to check it", async (t) => {
     const url = await site(t);
     midStep(t);
@@ -424,10 +449,29 @@ describe("the live check", () => {
     assert.equal(await check(url, refused), problem);
     assert.deepEqual(refused.sent.slice(3), ["POST /api/auth/sign-out 503"]);
     assert.equal(db.session.length, 1);
-    // Better Auth's answer when deleting the session fails.
-    const kept = client({ answer: (path) => (path.endsWith("/sign-out") ? Response.json({ success: true }) : undefined) });
-    assert.equal(await check(url, kept), problem);
+    // A database that drops the delete: Better Auth still answers 200 and clears the cookie.
+    let failing = false;
+    const dropsDelete: ReturnType<typeof memoryAdapter> = (options) => {
+      const adapter = memoryAdapter(db)(options);
+      return {
+        ...adapter,
+        delete: (args) => (failing && args.model === "session" ? Promise.reject(new Error("Connection lost.")) : adapter.delete(args)),
+      };
+    };
+    const flaky = await startLiveSite(dropsDelete, { BETTER_AUTH_SECRET: terminal.config.secret });
+    t.after(() => flaky.close());
+    const errors = t.mock.method(console, "error", () => {});
+    const kept = client({
+      answer: (path) => {
+        failing = path.endsWith("/sign-out");
+      },
+    });
+    assert.equal(await check(flaky.baseUrl, kept), problem);
     assert.deepEqual(kept.sent.slice(3), ["POST /api/auth/sign-out 200", "GET /api/me 200"]);
+    assert.deepEqual(
+      errors.mock.calls.map((call) => String(call.arguments[0]).includes("Failed to delete session from database")),
+      [true],
+    );
     assert.equal(db.session.length, 2);
   });
 
@@ -455,7 +499,8 @@ describe("the live check", () => {
         process.env.NODE_TLS_REJECT_UNAUTHORIZED = previous;
       }
     });
-    const { sent, fetch } = client();
+    // Answered here, so a broken guard fails the test without reaching example.com.
+    const { sent, fetch } = client({ answer: () => new Response(null, { status: 500 }) });
     assert.equal(
       await check("https://www.example.com", { fetch }),
       "NODE_TLS_REJECT_UNAUTHORIZED=0 turns off certificate checks, so nothing was sent. Unset it, then run npm run owner:check.",

@@ -8,6 +8,8 @@ import type { Prompts } from "./ownerSetup.js";
 
 /** The two-factor plugin's default code step, which server/betterAuth.ts keeps. */
 const STEP = 30_000;
+/** So the host that answers can't pick a code that works much later than now. */
+const MAX_OFFSET = 2 * 60_000;
 const ANSWER_WAIT = 30_000;
 /** Tells the check's own rows in the sign-in log and its emails from others'. The client sets it, so it proves nothing. */
 export const LIVE_CHECK_USER_AGENT = "TheWeb owner live check";
@@ -252,8 +254,15 @@ export async function checkLiveSignIn(
     throw new LiveCheckError((await signOut([alone])).join("\n"));
   }
 
-  // The code for production's clock, so this computer's doesn't matter.
-  const code = await createOTP(totpSecret).hotp(Math.floor((now() + (signIn.offset ?? 0)) / STEP));
+  // The code for production's clock, so this computer's doesn't matter, within MAX_OFFSET.
+  const offset = signIn.offset ?? 0;
+  if (Math.abs(offset) > MAX_OFFSET) {
+    throw new LiveCheckError(
+      `Production's clock and this computer's differ by ${Math.round(Math.abs(offset) / 1000)} s, so no TOTP code was sent.` +
+        ` Set this computer's clock to the real time, ${RECHECK}. If it is right, check that BETTER_AUTH_URL here is the site.`,
+    );
+  }
+  const code = await createOTP(totpSecret).hotp(Math.floor((now() + offset) / STEP));
   const verified = await call("POST", "/api/auth/two-factor/verify-totp", { code });
   if (verified.status !== 200) {
     throw new LiveCheckError(codeStepProblem(verified, signIn.offset === undefined));

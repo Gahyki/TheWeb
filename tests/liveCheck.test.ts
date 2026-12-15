@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
+import type { ServerResponse } from "node:http";
 import { after, before, describe, type TestContext, test } from "node:test";
 import { memoryAdapter } from "better-auth/adapters/memory";
 import { UNREADABLE_TOTP_SECRET } from "../server/authLog.js";
@@ -130,7 +131,7 @@ describe("the live check", () => {
     const problem = await check(url, { fetch });
     assert.match(
       problem ?? "",
-      /^Production couldn't check the code\. Most likely its BETTER_AUTH_SECRET isn't this terminal's.*copy this terminal's BETTER_AUTH_SECRET into Vercel exactly \(Production\), redeploy, then run npm run owner:check\. If Vercel's value must stay, put it in this terminal instead and run npm run owner:reset; type rotated when it asks\.$/,
+      /^Production couldn't check the code\. Most likely its BETTER_AUTH_SECRET isn't this terminal's.*copy this terminal's BETTER_AUTH_SECRET into Vercel exactly \(Production\), redeploy, then run npm run owner:check\. If Vercel's value must stay, put it in this terminal instead and run npm run owner:reset; type rotated when it asks\. Either way, keep the value you choose in your password manager too, so only one secret exists\.$/,
     );
     assert.deepEqual(sent, signedIn.slice(0, 1).concat("POST /api/auth/two-factor/verify-totp 500"));
     // The site said why in its logs.
@@ -162,6 +163,26 @@ describe("the live check", () => {
     assert.equal(db.session.length, 0);
   });
 
+  test("production with another BETTER_AUTH_URL: says it must be this terminal's", async (t) => {
+    t.mock.method(console, "error", () => {});
+    const url = await site(t, { BETTER_AUTH_URL: "https://www.example.com" });
+    assert.equal(
+      await check(url, client()),
+      `Production refused requests from ${url}. Vercel's BETTER_AUTH_URL must be ${url}, the same as here.` +
+        " Fix the wrong one (redeploy if it is Vercel's), then run npm run owner:check.",
+    );
+  });
+
+  test("production whose database has no TOTP row for the account: says DATABASE_URL must be this database", async (t) => {
+    const rows = db.twoFactor.splice(0);
+    t.after(() => void db.twoFactor.push(...rows));
+    assert.equal(
+      await check(await site(t), client()),
+      "Production's database has no TOTP set up for this account. Vercel's DATABASE_URL must point at the same database" +
+        " as DATABASE_URL_UNPOOLED here. Fix Vercel's, redeploy, then run npm run owner:check.",
+    );
+  });
+
   test("production without the settings: says to set them in Vercel and redeploy", async (t) => {
     const unset = { BETTER_AUTH_URL: "", BETTER_AUTH_SECRET: "", DATABASE_URL: "", AUTH_OWNER_EMAIL: "" };
     assert.match(
@@ -189,6 +210,44 @@ describe("the live check", () => {
     );
   });
 
+  test("a site on an older version, or one that doesn't answer: says so", { timeout: 10_000 }, async (t) => {
+    const old = await serveAt(() => (_request, response) => void response.writeHead(404).end());
+    t.after(() => old.close());
+    assert.equal(
+      await check(old.baseUrl),
+      `${old.baseUrl} answered 404 for sign-in, so production doesn't run this version of the site. Deploy it, then run npm run owner:check.`,
+    );
+    const waiting: ServerResponse[] = [];
+    const silent = await serveAt(() => (_request, response) => void waiting.push(response));
+    t.after(() => {
+      for (const response of waiting) {
+        response.destroy();
+      }
+      return silent.close();
+    });
+    assert.equal(
+      await check(silent.baseUrl, { answerWait: 100 }),
+      `Can't reach ${silent.baseUrl} (no answer in 0.1 s). Check BETTER_AUTH_URL here and that the site is up, then run npm run owner:check.`,
+    );
+  });
+
+  test("an /api/me it can't reach: says so, and still signs out", async (t) => {
+    const url = await site(t);
+    const dropped = client({
+      answer: (path) => {
+        if (path === "/api/me") {
+          throw new TypeError("fetch failed", { cause: Object.assign(new Error("socket hang up"), { code: "ECONNRESET" }) });
+        }
+      },
+    });
+    assert.equal(
+      await check(url, dropped),
+      `Can't reach ${url} (ECONNRESET). Check BETTER_AUTH_URL here and that the site is up, then run npm run owner:check.`,
+    );
+    assert.deepEqual(dropped.sent, [...signedIn.slice(0, 2), signedIn[3]]);
+    assert.equal(db.session.length, 0);
+  });
+
   test("a refused code is tried once more with the next step's code", async (t) => {
     const url = await site(t);
     const clock = frozenClock(t);
@@ -212,8 +271,38 @@ describe("the live check", () => {
     const clock = frozenClock(t);
     const { sent, fetch } = client();
     const problem = await check(url, { fetch, now: () => Date.now() - 70_000, sleep: clock.sleep });
-    assert.match(problem ?? "", /^Production refused two TOTP codes in a row\. Check this computer's clock.* "Wrong sign-in code" email that follows came from this check\.$/);
+    assert.match(
+      problem ?? "",
+      /^Production refused two TOTP codes in a row\. Check this computer's clock.* Both codes count toward the lock: 10 wrong codes in a row lock the code step for 15 minutes\. If alerts are set up, the "Wrong sign-in code" email that follows came from this check\.$/,
+    );
     assert.deepEqual(sent.slice(1), ["POST /api/auth/two-factor/verify-totp 401", "POST /api/auth/two-factor/verify-totp 401"]);
+    const [twoFactor] = db.twoFactor as unknown as { failedVerificationCount: number }[];
+    assert.equal(twoFactor.failedVerificationCount, 2);
+  });
+
+  test("a locked code step: says to wait, and that owner:check's own codes count", async (t) => {
+    const [twoFactor] = db.twoFactor as unknown as { lockedUntil: Date | null }[];
+    twoFactor.lockedUntil = new Date(Date.now() + 15 * 60_000);
+    t.after(() => {
+      twoFactor.lockedUntil = null;
+    });
+    assert.equal(
+      await check(await site(t), client()),
+      "Production locked the code step after 10 wrong codes. Wait 15 minutes, then run npm run owner:check." +
+        " If neither you nor owner:check sent those codes, follow Recovery in docs/owner-sign-in.md.",
+    );
+  });
+
+  test("a code step that is rate limited: says how long to wait", async (t) => {
+    const url = await site(t);
+    // Better Auth's own 429 for the code step, whose 3 per 10 s per IP the check alone doesn't reach.
+    const limited = client({
+      answer: (path) =>
+        path.endsWith("/verify-totp")
+          ? Response.json({ message: "Too many requests. Please try again later." }, { status: 429, headers: { "x-retry-after": "7" } })
+          : undefined,
+    });
+    assert.equal(await check(url, limited), "Production is limiting code checks right now. Wait 7 s, then run npm run owner:check.");
   });
 
   test("a sign-in budget refusal: says how long to wait", async (t) => {

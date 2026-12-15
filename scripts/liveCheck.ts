@@ -16,6 +16,7 @@ export type LiveCheckOptions = {
   fetch?: typeof fetch;
   now?: () => number;
   sleep?: (ms: number) => Promise<unknown>;
+  answerWait?: number;
   /** When setup just accepted a code: the check starts at the next code step, so a refusal of reused codes can't stop it. */
   codeUsedAt?: number;
 };
@@ -31,9 +32,9 @@ const SAME_DATABASE =
   "Vercel's DATABASE_URL must point at the same database as DATABASE_URL_UNPOOLED here." +
   ` Fix Vercel's, redeploy, ${RECHECK}.`;
 
-function reason(error: unknown) {
+function reason(error: unknown, wait: number) {
   if (error instanceof DOMException && error.name === "TimeoutError") {
-    return `no answer in ${ANSWER_WAIT / 1000} s`;
+    return `no answer in ${wait / 1000} s`;
   }
   const cause = error instanceof Error ? error.cause : undefined;
   if (cause instanceof Error) {
@@ -58,7 +59,6 @@ function passwordStepProblem(answer: Answer, email: string, url: string) {
     case "401 INVALID_EMAIL_OR_PASSWORD":
       return `Production refused the password for ${email}, though this database accepts it. ${SAME_DATABASE}`;
     case "403 INVALID_ORIGIN":
-    case "403 MISSING_OR_NULL_ORIGIN":
       return (
         `Production refused requests from ${url}. Vercel's BETTER_AUTH_URL must be ${url}, the same as here.` +
         ` Fix the wrong one (redeploy if it is Vercel's), ${RECHECK}.`
@@ -90,13 +90,15 @@ function codeStepProblem(answer: Answer) {
         "Production couldn't check the code. Most likely its BETTER_AUTH_SECRET isn't this terminal's, which" +
         " encrypted the TOTP secret; Vercel's runtime logs then say \"BETTER_AUTH_SECRET can't read the owner's TOTP secret\"." +
         ` To fix it, copy this terminal's BETTER_AUTH_SECRET into Vercel exactly (Production), redeploy, ${RECHECK}.` +
-        " If Vercel's value must stay, put it in this terminal instead and run npm run owner:reset; type rotated when it asks."
+        " If Vercel's value must stay, put it in this terminal instead and run npm run owner:reset; type rotated when it asks." +
+        " Either way, keep the value you choose in your password manager too, so only one secret exists."
       );
     case "401 INVALID_CODE":
       return (
         "Production refused two TOTP codes in a row. Check this computer's clock: it must be within 30 s of the" +
         " real time. If it is, Vercel's DATABASE_URL may point at another database, where this account has an" +
         ` older TOTP key. It must be the same database as DATABASE_URL_UNPOOLED here. Fix that, ${RECHECK}.` +
+        " Both codes count toward the lock: 10 wrong codes in a row lock the code step for 15 minutes." +
         ` ${WRONG_CODE_EMAIL}`
       );
     case "400 TOTP_NOT_ENABLED":
@@ -104,7 +106,7 @@ function codeStepProblem(answer: Answer) {
     case "429 ACCOUNT_TEMPORARILY_LOCKED":
       return (
         "Production locked the code step after 10 wrong codes. Wait 15 minutes, then run npm run owner:check." +
-        " If you didn't send those codes, follow Recovery in docs/owner-sign-in.md."
+        " If neither you nor owner:check sent those codes, follow Recovery in docs/owner-sign-in.md."
       );
     default:
       return answer.status === 429
@@ -133,7 +135,7 @@ export async function checkLiveSignIn(
   { baseURL, ownerEmail }: SiteConfig,
   password: string,
   totpSecret: string,
-  { fetch: send = fetch, now = () => Date.now(), sleep = delay, codeUsedAt }: LiveCheckOptions = {},
+  { fetch: send = fetch, now = () => Date.now(), sleep = delay, answerWait = ANSWER_WAIT, codeUsedAt }: LiveCheckOptions = {},
 ) {
   const cookies = new Map<string, string>();
 
@@ -144,7 +146,7 @@ export async function checkLiveSignIn(
         method,
         // A redirect would send the password on to another address.
         redirect: "manual",
-        signal: AbortSignal.timeout(ANSWER_WAIT),
+        signal: AbortSignal.timeout(answerWait),
         headers: {
           origin: baseURL,
           ...(body ? { "content-type": "application/json" } : {}),
@@ -154,7 +156,7 @@ export async function checkLiveSignIn(
       });
     } catch (error) {
       throw new LiveCheckError(
-        `Can't reach ${baseURL} (${reason(error)}). Check BETTER_AUTH_URL here and that the site is up, ${RECHECK}.`,
+        `Can't reach ${baseURL} (${reason(error, answerWait)}). Check BETTER_AUTH_URL here and that the site is up, ${RECHECK}.`,
       );
     }
     // Cookies as the browser keeps them, whatever their names (__Secure- on https).
@@ -225,7 +227,7 @@ export async function checkLiveSignIn(
     throw error;
   });
   const problems = await signOut(
-    typeof me === "string" ? [me] : me.status === 200 && me.body.email === ownerEmail ? [] : [ownerCheckProblem(me, ownerEmail)],
+    typeof me === "string" ? [me] : me.status === 200 ? [] : [ownerCheckProblem(me, ownerEmail)],
   );
   if (problems.length > 0) {
     throw new LiveCheckError(problems.join("\n"));

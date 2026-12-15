@@ -236,10 +236,16 @@ export async function finishSetup(
 ) {
   await enrollTotp(auth, config.ownerEmail, password, prompts);
   const secret = await ownerTotpSecret(auth, config.ownerEmail);
-  if (await reportLiveCheck(config, password, secret, prompts, options)) {
+  const result = await reportLiveCheck(config, password, secret, prompts, options);
+  if (result === "passed") {
     return true;
   }
-  prompts.say("Setup itself finished, so keep the backup codes above and the new authenticator entry.");
+  prompts.say(
+    result === "other database"
+      ? "Setup itself finished on this terminal's database. If it is the right one, keep the backup codes above and the" +
+          " new authenticator entry. If it is the wrong one, delete them: they are for that database."
+      : "Setup itself finished, so keep the backup codes above and the new authenticator entry.",
+  );
   return false;
 }
 
@@ -251,7 +257,7 @@ export async function checkOwner(auth: Auth, config: SiteConfig, prompts: Prompt
   if (!(await isCurrentPassword(auth, config.ownerEmail, password))) {
     throw new Error(`That isn't the password for ${config.ownerEmail}.`);
   }
-  return reportLiveCheck(config, password, secret, prompts, options);
+  return (await reportLiveCheck(config, password, secret, prompts, options)) === "passed";
 }
 
 /**

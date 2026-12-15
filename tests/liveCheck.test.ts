@@ -203,9 +203,8 @@ describe("the live check", () => {
     const { sent, fetch } = client();
     assert.equal(
       await check(other.baseUrl, { fetch }),
-      "Production refused the TOTP code. Most likely Vercel's DATABASE_URL points at another database, where this account" +
-        " has an older TOTP key. It must be the same database as DATABASE_URL_UNPOOLED here. Fix that, then run npm run owner:check." +
-        " The refused code counts toward the lock: 10 wrong codes in a row lock the code step for 15 minutes." +
+      "Production refused the TOTP code, so most likely its database has another TOTP key for this account." +
+        ` ${sameDatabase} The refused code counts toward the lock: 10 wrong codes in a row lock the code step for 15 minutes.` +
         ' If a "Wrong sign-in code" email arrives, it came from this check.',
     );
     assert.deepEqual(sent, [signedIn[0], "POST /api/auth/two-factor/verify-totp 401"]);
@@ -368,9 +367,9 @@ describe("the live check", () => {
     const { sent, fetch } = client({ noDate: true });
     assert.equal(
       await check(url, { fetch, now: () => Date.now() - 70_000 }),
-      "Production refused the TOTP code. Most likely Vercel's DATABASE_URL points at another database, where this account" +
-        " has an older TOTP key. It must be the same database as DATABASE_URL_UNPOOLED here. Fix that, then run npm run owner:check." +
-        " Production's answer had no Date header, so the code came from this computer's clock: check that it is within 30 s of the real time." +
+      "Production refused the TOTP code, so most likely its database has another TOTP key for this account." +
+        ` ${sameDatabase} Production's answer had no Date header, so the code came from this computer's clock:` +
+        " check that it is within 30 s of the real time." +
         " The refused code counts toward the lock: 10 wrong codes in a row lock the code step for 15 minutes." +
         ' If a "Wrong sign-in code" email arrives, it came from this check.',
     );
@@ -657,6 +656,23 @@ describe("owner:create, owner:reset and owner:check, against production", () => 
     const backupCode = prompts.log[backupCodesEnd(prompts.log)]?.trim() ?? "";
     const { second } = await terminal.signIn({ path: "/two-factor/verify-backup-code", code: backupCode }, { password });
     assert.equal(second.status, 200);
+  });
+
+  test("owner:create on a database production doesn't use: says to delete this run's codes and entry if it is the wrong one", async (t) => {
+    await startWith();
+    const other = await startLiveSite(memoryAdapter(emptyMemoryDb()), { BETTER_AUTH_SECRET: terminal.config.secret });
+    t.after(() => other.close());
+    const config = { ...terminal.config, baseURL: other.baseUrl };
+    const prompts = ownerAnswers(OWNER_PASSWORD);
+    const password = await createOwnerIfMissing(terminal.scriptAuth, OWNER_EMAIL, prompts);
+    assert.equal(await finishSetup(terminal.scriptAuth, config, password, prompts, client()), false);
+    const checking = backupCodesEnd(prompts.log) + 1;
+    assert.match(prompts.log[checking + 2] ?? "", /^\nThe check failed\. Production refused the password for owner@example\.com,/);
+    assert.deepEqual(prompts.log.slice(checking + 3), [
+      "Setup itself finished on this terminal's database. If it is the right one, keep the backup codes above and the" +
+        " new authenticator entry. If it is the wrong one, delete them: they are for that database.",
+    ]);
+    assert.equal(await checkOwner(terminal.scriptAuth, config, ownerAnswers(OWNER_PASSWORD), client()), false);
   });
 
   test("owner:check signs in with the password and the TOTP secret this terminal reads", async (t) => {

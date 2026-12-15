@@ -26,7 +26,7 @@ import { createSignInLog, type SendAlert } from "./authLog.js";
 import { createRequireAccount } from "./ownerGate.js";
 import { getProfileAge, parseProfileBirthMonth } from "./profileAge.js";
 import { type MeResponse, REGISTER_PATHS } from "./registrationContract.js";
-import { REGISTER_BUDGET, SIGN_IN_BUDGET, type SignInBudget, takeBudget } from "./signInBudget.js";
+import { type GlobalBudget, REGISTER_BUDGET, SIGN_IN_BUDGET, takeBudget } from "./signInBudget.js";
 
 // Better Auth's default basePath, which createAuthOptions keeps.
 const AUTH_PATH = "/api/auth";
@@ -37,9 +37,9 @@ type AppOptions = {
   /** Mails the owner about sign-ins; defaults to the contact SMTP when it is set up. */
   sendAlert?: SendAlert;
   contactRateLimit?: number;
-  signInBudget?: SignInBudget;
+  signInBudget?: GlobalBudget;
   /** The three registration steps' shared global budget. */
-  registerBudget?: SignInBudget;
+  registerBudget?: GlobalBudget;
   githubFetch?: typeof fetch;
   /** Replaces the Postgres pool, e.g. with an in-memory adapter in tests. */
   authDatabase?: BetterAuthOptions["database"];
@@ -105,7 +105,7 @@ export function createApp(options: AppOptions = {}) {
   }
   const authConfig = "config" in authSettings ? authSettings.config : undefined;
   const signInLog = createSignInLog(sendAlert, authConfig?.ownerEmail);
-  // Global budgets on the routes that run password hashing, each with the code its refusals are logged with.
+  // Global budgets, each with the code its refusals are logged with. Sign-in's caps password checks; registration's, what reaches Better Auth.
   const budgetFor = (path: string) =>
     path === "/sign-in/email"
       ? { name: path, budget: options.signInBudget ?? SIGN_IN_BUDGET, logCode: "SIGN_IN_BUDGET" }
@@ -297,6 +297,11 @@ export function createApp(options: AppOptions = {}) {
       const status = error.status;
       if (status === 413) {
         response.status(413).json({ error: "Request body is too large." });
+        return;
+      }
+      // Other client errors, such as a charset or Content-Encoding the body parser can't read.
+      if (typeof status === "number" && status >= 400 && status < 500) {
+        response.status(status).json({ error: "The request could not be read." });
         return;
       }
     }

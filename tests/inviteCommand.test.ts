@@ -1,15 +1,14 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { after, before, describe, test } from "node:test";
+import { before, describe, test } from "node:test";
 import { memoryAdapter } from "better-auth/adapters/memory";
 import { parseAuthConfig } from "../server/authConfig.js";
 import { type Auth, createAuth } from "../server/betterAuth.js";
-import { type InviteContext, inviteIdentifier, readInvite, serializeInvite } from "../server/inviteStore.js";
+import { type InviteContext, inviteIdentifier, listInvites, readInvite, serializeInvite } from "../server/inviteStore.js";
 import { INVITE_TTL_MS, readInviteFragment } from "../server/registrationContract.js";
 import { INVITE_USAGE, parseInviteArgs, runInviteCommand, runInviteScript } from "../scripts/inviteCommand.js";
 import { createOwner } from "../scripts/ownerSetup.js";
 import { authEnv, emptyMemoryDb, ORIGIN, OWNER_EMAIL, OWNER_PASSWORD } from "./authHarness.js";
-import { freshDatabase, skipPostgres } from "./postgresHarness.js";
 
 const MEMBER = "member@example.com";
 const DAY = 24 * 60 * 60 * 1000;
@@ -127,18 +126,19 @@ describe("npm run owner:invite", () => {
   });
 
   test("cancel ends the email's invite; one with none exits 1", async () => {
+    const others = async () => JSON.stringify((await listInvites(context, LATER)).filter((invite) => invite.email !== "cancel.me@example.com"));
     const { said: invited } = await run(context, config, ["cancel.me@example.com"]);
+    const othersBefore = await others();
     assert.deepEqual(await run(context, config, ["cancel", " Cancel.Me@example.com "], LATER), {
       code: 0,
       said: ["Cancelled the invite for cancel.me@example.com."],
     });
     assert.equal(await readInvite(context, tokenOf(invited), LATER), null);
-    assert.deepEqual(await run(context, config, ["cancel", "cancel.me@example.com"], LATER), {
+    assert.deepEqual(await run(context, config, ["cancel", "Cancel.Me@example.com"], LATER), {
       code: 1,
       said: ["No open invite for cancel.me@example.com."],
     });
-    // Other invites stay open.
-    assert.equal((await run(context, config, ["list"], LATER)).said.length, 4);
+    assert.equal(await others(), othersBefore);
   });
 
   test("the owner's email, a taken email and a non-email are refused, and nothing is written", async () => {
@@ -156,7 +156,7 @@ describe("npm run owner:invite's arguments", () => {
   test("are read as <email>, list or cancel <email>, and nothing else", () => {
     assert.deepEqual(parseInviteArgs([MEMBER]), { action: "invite", email: MEMBER });
     assert.deepEqual(parseInviteArgs(["list"]), { action: "list" });
-    assert.deepEqual(parseInviteArgs(["cancel", " Member@Example.com "]), { action: "cancel", email: MEMBER });
+    assert.deepEqual(parseInviteArgs(["cancel", MEMBER]), { action: "cancel", email: MEMBER });
     for (const args of [[], ["list", "extra"], ["cancel"], ["cancel", MEMBER, "extra"], [MEMBER, "extra"]]) {
       assert.equal(parseInviteArgs(args), null, args.join(" "));
     }
@@ -199,27 +199,5 @@ describe("npm run owner:invite needs the owner account", () => {
     assert.equal(await runInviteScript(auth, config, [MEMBER], say), 0);
     assert.equal(db.verification.length, 1);
     assert.match(said[0] ?? "", /^Invite for member@example\.com: works until /);
-  });
-});
-
-describe("npm run owner:invite on a database that misses a migration", { skip: skipPostgres }, () => {
-  let database: Awaited<ReturnType<typeof freshDatabase>> | undefined;
-  after(() => database?.drop());
-
-  test("refuses before writing anything", async () => {
-    database = await freshDatabase();
-    const settings = parseAuthConfig(authEnv(), [ORIGIN]);
-    assert.ok("config" in settings);
-    await createOwner(createAuth(settings.config, database.pool, "script"), OWNER_EMAIL, OWNER_PASSWORD);
-    // A column 0003 adds, as if the code were deployed before db:migrate.
-    await database.pool.query('alter table "authEvent" drop column "account"');
-    const auth = createAuth(settings.config, database.pool, "script");
-    const said: string[] = [];
-    await assert.rejects(
-      runInviteScript(auth, settings.config, [MEMBER], (text) => said.push(text)),
-      /schema mismatch[\s\S]*authEvent\.account/,
-    );
-    assert.deepEqual(said, []);
-    assert.equal((await database.pool.query('select 1 from "verification"')).rowCount, 0);
   });
 });

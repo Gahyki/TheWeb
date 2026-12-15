@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
-import { after, before, describe, test } from "node:test";
+import { after, before, beforeEach, describe, test } from "node:test";
 import type { BetterAuthOptions } from "better-auth";
 import { memoryAdapter } from "better-auth/adapters/memory";
 import { symmetricEncrypt } from "better-auth/crypto";
@@ -189,7 +189,7 @@ function ownerScopingTests(open: () => Promise<BetterAuthOptions["database"]>) {
   describe("with members and no owner", () => {
     let auth: Auth;
     let memberIds: string[];
-    before(async () => {
+    beforeEach(async () => {
       ({ auth } = scriptAuth(await open()));
       memberIds = await seedMembers(auth);
     });

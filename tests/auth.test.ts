@@ -805,12 +805,12 @@ describe("owner:create and the end of owner:reset", () => {
       untilCode.slice(2).join("\n"),
       /^\nAdd this to your authenticator app[^\n]*\n {2}Key: \w+\n {2}URI: otpauth:\S+\n$/,
     );
-    // The authenticator entry is named with the setup minute (UTC).
+    // The authenticator entry is named with the setup second (UTC).
     const uri = new URL(untilCode.join("\n").match(/URI: (\S+)/)?.[1] ?? "");
     const issuer = uri.searchParams.get("issuer") ?? "";
-    const [, day, hour, minute] = issuer.match(/^localhost-(\d{4}-\d{2}-\d{2})T(\d{2})(\d{2})Z$/) ?? [];
-    const setUp = Date.parse(`${day}T${hour}:${minute}Z`);
-    assert.ok(setUp > started - 60_000 && setUp <= Date.now(), issuer);
+    const [, day, hour, minute, second] = issuer.match(/^localhost-(\d{4}-\d{2}-\d{2})T(\d{2})(\d{2})(\d{2})Z$/) ?? [];
+    const setUp = Date.parse(`${day}T${hour}:${minute}:${second}Z`);
+    assert.ok(setUp > started - 1_000 && setUp <= Date.now(), issuer);
     assert.equal(uri.pathname, `/${issuer}:${encodeURIComponent(OWNER_EMAIL)}`);
     // The backup codes show only once the code is accepted.
     assert.match(afterCode.join("\n"), /^\nTwo-factor sign-in is on[^\n]*\nBackup codes[^\n]*(\n {2}\w{5}-\w{5}){10}$/);

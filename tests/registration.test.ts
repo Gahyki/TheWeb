@@ -255,7 +255,7 @@ describe("the registration routes", () => {
     assert.equal(started.status, 200);
     const { totpURI } = await started.json();
     const uri = new URL(totpURI);
-    assert.match(uri.searchParams.get("issuer") ?? "", /^localhost-\d{4}-\d{2}-\d{2}T\d{4}Z$/);
+    assert.match(uri.searchParams.get("issuer") ?? "", /^localhost-\d{4}-\d{2}-\d{2}T\d{6}Z$/);
     assert.equal(uri.pathname, `/${uri.searchParams.get("issuer")}:${encodeURIComponent(MEMBER_EMAIL)}`);
     const key = setupKeyOf(totpURI) ?? "";
     assert.match(key, /^[A-Z2-7]{52}$/);
@@ -376,6 +376,17 @@ describe("the registration routes", () => {
     assert.equal(rows(db, "user").filter((user) => user.email === email).length, 0);
   });
 
+  test("a code from the step before still works, as at sign-in, and one three steps away is wrong", async (t) => {
+    const { token } = await harness.invite("stale@example.com");
+    const totpURI = await harness.startSetup(token);
+    // The middle of a step, so the request can't cross into the next.
+    t.mock.timers.enable({ apis: ["Date"], now: (Math.floor(Date.now() / 30_000) + 0.5) * 30_000 });
+    for (const offset of [-90_000, 90_000]) {
+      await refused(await harness.finish(token, MEMBER_PASSWORD, totpCode(totpURI, Date.now() + offset)), "INVALID_SETUP_CODE");
+    }
+    assert.equal((await harness.finish(token, MEMBER_PASSWORD, totpCode(totpURI, Date.now() - 30_000))).status, 200);
+  });
+
   test("finish before start, or with a password under 12 or over 128 characters, is 400 and counts no code", async () => {
     const email = "lengths@example.com";
     const { token } = await harness.invite(email);
@@ -468,7 +479,8 @@ describe("the registration routes", () => {
     assert.equal(stored(db), before);
   });
 
-  test("bodies are JSON only and capped at 10 kB", async () => {
+  test("bodies are JSON only, readable and capped at 10 kB", async (t) => {
+    const errors = t.mock.method(console, "error", () => {});
     const { token } = await harness.invite("body@example.com");
     for (const path of STEPS) {
       const text = await harness.post(path, JSON.stringify(stepBody(path, token)), { contentType: "text/plain" });
@@ -480,6 +492,21 @@ describe("the registration routes", () => {
       const broken = await harness.post(path, '{"token":', {});
       assert.equal(broken.status, 400, path);
     }
+    // A charset or Content-Encoding the body parser can't read is the client's error, not an unhandled one.
+    for (const [headers, status] of [
+      [{ "content-type": "application/json; charset=latin1" }, 415],
+      [{ "content-type": "application/json", "content-encoding": "bogus" }, 415],
+      [{ "content-type": "application/json", "content-encoding": "gzip" }, 400],
+    ] as const) {
+      const unread = await rawPost(
+        harness.api.baseUrl,
+        `/api/auth${REGISTER_CHECK_PATH}`,
+        { ...headers, origin: ORIGIN, "x-forwarded-for": "192.0.2.88" },
+        JSON.stringify({ token }),
+      );
+      assert.deepEqual([unread.status, JSON.parse(unread.body)], [status, { error: "The request could not be read." }], JSON.stringify(headers));
+    }
+    assert.deepEqual(errors.mock.calls, []);
     assert.equal((await harness.check(token)).status, 200);
   });
 
@@ -537,6 +564,36 @@ describe("a registration that fails part way", () => {
       const retried = await harness.finish(token, MEMBER_PASSWORD, totpCode(totpURI));
       assert.equal(retried.status, 200);
       assert.equal(rows(db, "twoFactor").length, 2);
+    } finally {
+      await harness.api.close();
+    }
+  });
+
+  test("a failed start write keeps the invite as it was, with its key and count, and a retry works", async (t) => {
+    t.mock.method(console, "error", () => {});
+    const db = emptyMemoryDb();
+    let failures = 0;
+    const harness = await startRegistrationApi(
+      interceptedMemory(db, (method, input, call) => {
+        // A start stores the invite again with its new setup.
+        if (method === "create" && input.model === "verification" && String(input.data?.value).includes('"setup"') && failures > 0) {
+          failures -= 1;
+          return Promise.reject(new Error("Connection terminated unexpectedly"));
+        }
+        return call();
+      }),
+    );
+    try {
+      await harness.setUpOwner();
+      const { token } = await harness.invite();
+      const totpURI = await harness.startSetup(token);
+      await refused(await harness.finish(token, MEMBER_PASSWORD, wrongCode(totpURI)), "INVALID_SETUP_CODE");
+      const before = await readInvite(harness.context, token);
+      failures = 1;
+      assert.equal((await harness.start(token)).status, 500);
+      assert.deepEqual(await readInvite(harness.context, token), before);
+      const retried = await harness.startSetup(token);
+      assert.equal((await harness.finish(token, MEMBER_PASSWORD, totpCode(retried))).status, 200);
     } finally {
       await harness.api.close();
     }

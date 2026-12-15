@@ -32,7 +32,7 @@ export function parseInviteArgs(args: string[]): InviteArgs | null {
     return second === undefined ? { action: "list" } : null;
   }
   if (first === "cancel") {
-    return second === undefined ? null : { action: "cancel", email: second.trim().toLowerCase() };
+    return second === undefined ? null : { action: "cancel", email: second };
   }
   return second === undefined ? { action: "invite", email: first } : null;
 }
@@ -58,11 +58,12 @@ export async function runInviteCommand(args: string[], { context, config, say, n
     return 0;
   }
   if (command.action === "cancel") {
-    if ((await cancelInvite(context, command.email, now)) === 0) {
-      say(`No open invite for ${command.email}.`);
+    const { email, cancelled } = await cancelInvite(context, command.email, now);
+    if (cancelled === 0) {
+      say(`No open invite for ${email}.`);
       return 1;
     }
-    say(`Cancelled the invite for ${command.email}.`);
+    say(`Cancelled the invite for ${email}.`);
     return 0;
   }
   const invite = await createInvite(context, config.ownerEmail, command.email, now);
@@ -77,8 +78,6 @@ export async function runInviteCommand(args: string[], { context, config, say, n
 
 /** owner:invite after the settings load: the schema and the owner account must be in place. */
 export async function runInviteScript(auth: Auth, config: InviteDeps["config"], args: string[], say: InviteDeps["say"]) {
-  const context = await auth.$context;
-  await context.explicitSchemaCheck?.();
-  await requireOwner(auth, config.ownerEmail);
+  const { context } = await requireOwner(auth, config.ownerEmail);
   return runInviteCommand(args, { context, config, say });
 }

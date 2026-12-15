@@ -1,10 +1,11 @@
 import type { Auth, AuthAdapter } from "./betterAuth.js";
 
-/** Requests allowed across every client, so a flood can't run enough password checks to use up Hobby's CPU allowance. */
-export type SignInBudget = { perMinute: number; perHour: number };
-export const SIGN_IN_BUDGET: SignInBudget = { perMinute: 20, perHour: 40 };
+/** Requests allowed across every client in each clock minute and hour. */
+export type GlobalBudget = { perMinute: number; perHour: number };
+/** So a flood can't run enough password checks to use up Hobby's CPU allowance. */
+export const SIGN_IN_BUDGET: GlobalBudget = { perMinute: 20, perHour: 40 };
 /** One count for the three registration steps, apart from sign-in's. */
-export const REGISTER_BUDGET: SignInBudget = { perMinute: 10, perHour: 30 };
+export const REGISTER_BUDGET: GlobalBudget = { perMinute: 10, perHour: 30 };
 
 const MINUTE = 60_000;
 export const HOUR = 60 * MINUTE;
@@ -48,7 +49,7 @@ export async function takeSlot(adapter: AuthAdapter, key: string, max: number, e
  * the seconds until the refusing window ends. The hour's budget is only spent by
  * requests the minute's cap lets through, so a burst can't drain it.
  */
-export async function takeBudget(auth: Auth, name: string, budget: SignInBudget, now = Date.now()) {
+export async function takeBudget(auth: Auth, name: string, budget: GlobalBudget, now = Date.now()) {
   const { adapter } = await auth.$context;
   const minuteEnd = (Math.floor(now / MINUTE) + 1) * MINUTE;
   const hourEnd = (Math.floor(now / HOUR) + 1) * HOUR;

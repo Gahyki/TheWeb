@@ -25,10 +25,25 @@ function cookieHeader(responseHeaders: Headers) {
   return new Headers({ cookie: cookies.join("; ") });
 }
 
+/** The auth context, once the database has the schema this code expects. */
+async function checkedContext(auth: Auth) {
+  const context = await auth.$context;
+  try {
+    await context.explicitSchemaCheck?.();
+  } catch (error) {
+    if (error instanceof Error && (error as { code?: unknown }).code === "SCHEMA_MISMATCH") {
+      // Better Auth's own help names its CLI, not this repo's migrations.
+      const [found] = error.message.split("\n\n  help:");
+      throw new Error(`The database is missing a migration; run npm run db:migrate.\n\n${found}`);
+    }
+    throw error;
+  }
+  return context;
+}
+
 /** Throws unless the schema is current and `password` fits the length rules. */
 async function checkSchemaAndPassword(auth: Auth, password: string) {
-  const context = await auth.$context;
-  await context.explicitSchemaCheck?.();
+  const context = await checkedContext(auth);
   const { minPasswordLength, maxPasswordLength } = context.password.config;
   if (password.length < minPasswordLength || password.length > maxPasswordLength) {
     throw new Error(`The password must be ${minPasswordLength}–${maxPasswordLength} characters.`);
@@ -78,7 +93,7 @@ export async function createOwner(auth: Auth, email: string, password: string) {
  * of one without TOTP yet. Returns the password.
  */
 export async function createOwnerIfMissing(auth: Auth, email: string, prompts: Prompts) {
-  const context = await auth.$context;
+  const context = await checkedContext(auth);
   const existing = await context.internalAdapter.findUserByEmail(email);
   if (existing && !isOwner(existing.user)) {
     throw new Error(notOwnerMessage(email));
@@ -168,7 +183,7 @@ const pick = (row: Row | null, fields: string[]) =>
 
 /** The owner's user: `email`'s account, with the owner role. Otherwise the error says what to fix. */
 export async function requireOwner(auth: Auth, email: string) {
-  const context = await auth.$context;
+  const context = await checkedContext(auth);
   const existing = await context.internalAdapter.findUserByEmail(email);
   if (existing) {
     if (!isOwner(existing.user)) {
@@ -302,7 +317,7 @@ export async function resetOwner(
   { ownerEmail: email, databaseUrl }: Pick<AuthConfig, "ownerEmail" | "databaseUrl">,
   prompts: Prompts,
 ) {
-  const context = await auth.$context;
+  const context = await checkedContext(auth);
   if ((await listOwners(context, 2)).length > 1) {
     throw new Error("More than one account has the owner role; nothing changed.");
   }

@@ -95,9 +95,9 @@ function inviteStoreTests(open: () => Promise<{ auth: Auth; rows: Rows }>) {
         started: false,
       },
     ]);
-    assert.equal(await cancelInvite(context, MEMBER, NOW + 3), 1);
+    assert.deepEqual(await cancelInvite(context, " Member@Example.com ", NOW + 3), { email: MEMBER, cancelled: 1 });
     assert.equal(await readInvite(context, second.token, NOW + 3), null);
-    assert.equal(await cancelInvite(context, "other@example.com", NOW + 3), 1);
+    assert.equal((await cancelInvite(context, "other@example.com", NOW + 3)).cancelled, 1);
   });
 
   test("an invite is consumed once, however many requests race", async () => {
@@ -131,7 +131,7 @@ describe("invite store (Postgres)", { skip: skipPostgres }, () => {
     };
   });
 
-  test("the owner has the owner role, and a role must be set and be one of the two", async () => {
+  test("the owner has the owner role, a role is one of the two, and one left out is member", async () => {
     assert.ok(database);
     const { pool } = database;
     assert.deepEqual((await pool.query('select "role" from "user"')).rows, [{ role: "owner" }]);
@@ -144,6 +144,9 @@ describe("invite store (Postgres)", { skip: skipPostgres }, () => {
     await assert.rejects(insert("b", "admin"), /user_role_check/);
     await assert.rejects(insert("c", "owner"), /user_one_owner_idx/);
     await insert("d", "member");
+    // As the release before 0003 writes an account.
+    await pool.query(`insert into "user" ("id", "name", "email", "emailVerified") values ('e', 'e', 'e', false)`);
+    assert.deepEqual((await pool.query(`select "role" from "user" where "id" = 'e'`)).rows, [{ role: "member" }]);
   });
 });
 
@@ -158,8 +161,8 @@ describe("invite links", () => {
     }
   });
 
-  test("an authenticator entry is named for the site and its setup minute", () => {
-    assert.equal(totpIssuer("www.example.com", new Date(Date.UTC(2026, 11, 14, 15, 30, 59))), "www.example.com-2026-12-14T1530Z");
+  test("an authenticator entry is named for the site and its setup second", () => {
+    assert.equal(totpIssuer("www.example.com", new Date(Date.UTC(2026, 11, 14, 15, 30, 59, 999))), "www.example.com-2026-12-14T153059Z");
   });
 
   test("the setup key is the otpauth URI's secret", () => {

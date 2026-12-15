@@ -8,10 +8,11 @@ const serverUrl = process.env.TEST_DATABASE_URL;
 export const skipPostgres = !serverUrl && !process.env.GITHUB_ACTIONS && "TEST_DATABASE_URL is not set";
 
 /**
- * A new database with db/migrations applied, on TEST_DATABASE_URL's local server, so test
- * files running at once never share tables. `drop` ends the pool and deletes the database.
+ * A new database with db/migrations applied (only the first `applied` of them, if given), on
+ * TEST_DATABASE_URL's local server, so test files running at once never share tables.
+ * `drop` ends the pool and deletes the database.
  */
-export async function freshDatabase() {
+export async function freshDatabase(applied?: number) {
   if (!serverUrl || !["localhost", "127.0.0.1"].includes(new URL(serverUrl).hostname)) {
     throw new Error("TEST_DATABASE_URL must be set to a local database.");
   }
@@ -21,16 +22,18 @@ export async function freshDatabase() {
   const url = new URL(serverUrl);
   url.pathname = `/${name}`;
   const pool = createPool(url.href);
-  for (const sql of await migrations()) {
-    await pool.query(sql);
-  }
-  return {
-    pool,
-    url: url.href,
-    drop: async () => {
-      await pool.end();
-      await admin.query(`drop database "${name}" with (force)`);
-      await admin.end();
-    },
+  const drop = async () => {
+    await pool.end();
+    await admin.query(`drop database "${name}" with (force)`);
+    await admin.end();
   };
+  try {
+    for (const sql of (await migrations()).slice(0, applied)) {
+      await pool.query(sql);
+    }
+  } catch (error) {
+    await drop();
+    throw error;
+  }
+  return { pool, url: url.href, drop };
 }

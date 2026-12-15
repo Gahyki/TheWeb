@@ -102,10 +102,11 @@ export async function createInvite(context: InviteContext, ownerEmail: string, e
   if (address === ownerEmail) {
     throw new Error("That is the owner's email; the owner can't be invited.");
   }
+  const { cancelled } = await cancelInvite(context, address, now);
+  // After the cancel, so a finish that used the old invite meanwhile is seen.
   if (await context.internalAdapter.findUserByEmail(address)) {
     throw new Error(`An account already exists for ${address}.`);
   }
-  const replaced = await cancelInvite(context, address, now);
   const token = newInviteToken();
   const expiresAt = new Date(now + INVITE_TTL_MS);
   const created = await context.internalAdapter.createVerificationValue({
@@ -116,7 +117,7 @@ export async function createInvite(context: InviteContext, ownerEmail: string, e
   if (!created) {
     throw new Error("The invite could not be stored.");
   }
-  return { token, email: address, expiresAt, replaced: replaced > 0 };
+  return { token, email: address, expiresAt, replaced: cancelled > 0 };
 }
 
 export async function listInvites(context: InviteContext, now = Date.now()): Promise<OpenInvite[]> {
@@ -130,22 +131,22 @@ export async function listInvites(context: InviteContext, now = Date.now()): Pro
 }
 
 /**
- * Deletes the open invites for `email` until none is left; returns how many it deleted.
+ * Deletes the open invites for `email` until none is left; returns the email as stored and how many it deleted.
  * A start or a wrong code writes the invite again under a new id, so a delete can miss it.
  */
 export async function cancelInvite(context: InviteContext, email: string, now = Date.now()) {
   const address = email.trim().toLowerCase();
-  let deleted = 0;
+  let cancelled = 0;
   for (let round = 0; ; round += 1) {
     const rows = (await openInviteRows(context, now)).filter(({ record }) => record.email === address);
     if (rows.length === 0) {
-      return deleted;
+      return { email: address, cancelled };
     }
     if (round === CANCEL_ROUNDS) {
       throw new Error(`The invite for ${address} is in use right now; run the command again.`);
     }
     for (const { row } of rows) {
-      deleted += await context.adapter.deleteMany({ model: "verification", where: [{ field: "id", value: row.id }] });
+      cancelled += await context.adapter.deleteMany({ model: "verification", where: [{ field: "id", value: row.id }] });
     }
   }
 }

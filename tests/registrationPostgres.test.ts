@@ -94,7 +94,8 @@ describe("registration on Postgres", { skip: skipPostgres }, () => {
     );
     const codes = await Promise.all(answers.map(codeOf));
     assert.equal(codes.filter((code) => code === "200").length, 1, codes.join(" "));
-    assert.ok(codes.every((code) => ["200", "INVITE_BUSY", "INVALID_INVITE"].includes(code)), codes.join(" "));
+    // A loser that reads the email after the winner commits is told it has an account.
+    assert.ok(codes.every((code) => ["200", "INVITE_BUSY", "INVALID_INVITE", "ALREADY_REGISTERED"].includes(code)), codes.join(" "));
     assert.deepEqual(await accounts(email), [{ role: "member", twoFactorEnabled: true, verified: true, providerId: "credential" }]);
     assert.equal(await readInvite(harness.context, token), null);
   });
@@ -130,6 +131,25 @@ describe("registration on Postgres", { skip: skipPostgres }, () => {
     const retried = await harness.finish(token, MEMBER_PASSWORD, totpCode(totpURI));
     assert.equal(retried.status, 200);
     assert.equal((await accounts(email)).length, 1);
+  });
+
+  test("a failed start write keeps the invite as it was, with its key and count, and a retry works", async (t) => {
+    assert.ok(harness);
+    t.mock.method(console, "error", () => {});
+    const { token } = await harness.invite("start-rollback@example.com");
+    const totpURI = await harness.startSetup(token);
+    assert.equal(await codeOf(await harness.finish(token, MEMBER_PASSWORD, wrongCode(totpURI))), "INVALID_SETUP_CODE");
+    const before = await readInvite(harness.context, token);
+    // Refuses new rows with a setup, as a start writes; rows already there stay.
+    await query(`alter table "verification" add constraint "test_fail_start" check ("value" not like '%"setup"%') not valid`);
+    try {
+      assert.equal((await harness.start(token)).status, 500);
+    } finally {
+      await query('alter table "verification" drop constraint "test_fail_start"');
+    }
+    assert.deepEqual(await readInvite(harness.context, token), before);
+    const retried = await harness.startSetup(token);
+    assert.equal(await codeOf(await harness.finish(token, MEMBER_PASSWORD, totpCode(retried))), "200");
   });
 
   test("wrong codes sent at once never lose a count: 4 are wrong, the 5th ends the invite", async () => {

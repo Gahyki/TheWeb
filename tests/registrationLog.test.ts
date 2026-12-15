@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
+import { memoryAdapter } from "better-auth/adapters/memory";
 import { parseAuthConfig } from "../server/authConfig.js";
 import { codeStepAccountOf, createAuth } from "../server/betterAuth.js";
 import { createOwner } from "../scripts/ownerSetup.js";
@@ -260,6 +261,38 @@ describe("registration and members in the sign-in log", () => {
     assert.equal((await harness.signIn(OWNER_EMAIL, OWNER_PASSWORD, { path: TOTP, code: totpCode(ownerURI) })).second.status, 200);
     assert.deepEqual(subjects(), ["Wrong sign-in code", "Owner sign-in"]);
     assert.equal(wrongCodeSlots(), 1);
+  });
+});
+
+describe("counted rows in the sign-in log", () => {
+  test("are kept apart by account: a member's and then the owner's locked-out code from one client", async (t) => {
+    const db = emptyMemoryDb();
+    const harness = await startRegistrationApi(memoryAdapter(db), { env: { ...authEnv(), TRUST_PROXY_HOPS: "1" } });
+    try {
+      const { totpURI: ownerURI } = await harness.setUpOwner();
+      const member = await harness.register();
+      t.mock.timers.enable({ apis: ["Date"], now: Date.UTC(2026, 11, 15, 14, 20) });
+      for (const row of db.twoFactor as unknown as Row[]) {
+        row.lockedUntil = new Date(Date.now() + 60_000);
+      }
+      for (const [email, password, uri] of [
+        [member.email, MEMBER_PASSWORD, member.totpURI],
+        [OWNER_EMAIL, OWNER_PASSWORD, ownerURI],
+      ]) {
+        const { second } = await harness.signIn(email, password, { path: TOTP, code: totpCode(uri) }, { ip: "198.51.100.230" });
+        assert.equal((await second.json()).code, "ACCOUNT_TEMPORARILY_LOCKED");
+      }
+      const counted = (db.authEvent as unknown as Row[]).filter((row) => row.path === TOTP);
+      assert.deepEqual(
+        counted.map((row) => [row.status, row.code, row.account, Boolean(row.bucket), row.count]),
+        [
+          [429, "ACCOUNT_TEMPORARILY_LOCKED", "member", true, 1],
+          [429, "ACCOUNT_TEMPORARILY_LOCKED", "owner", true, 1],
+        ],
+      );
+    } finally {
+      await harness.api.close();
+    }
   });
 });
 

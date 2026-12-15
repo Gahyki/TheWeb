@@ -24,7 +24,7 @@ import {
   type RegisterFinishResponse,
   type RegisterStartResponse,
 } from "../server/registrationContract.js";
-import type { SignInBudget } from "../server/signInBudget.js";
+import type { GlobalBudget } from "../server/signInBudget.js";
 import { runInviteCommand } from "../scripts/inviteCommand.js";
 import { beginTotpEnrollment, createOwner, finishTotpEnrollment } from "../scripts/ownerSetup.js";
 import { startApiServer } from "./apiServer.js";
@@ -33,7 +33,7 @@ import { authEnv, cookieHeader, cookiesOf, ORIGIN, OWNER_EMAIL, OWNER_PASSWORD, 
 export const MEMBER_EMAIL = "member@example.com";
 export const MEMBER_PASSWORD = "a member's long passphrase";
 // Tests register far more often than invited people would.
-const PLENTY: SignInBudget = { perMinute: 1_000_000, perHour: 1_000_000 };
+const PLENTY: GlobalBudget = { perMinute: 1_000_000, perHour: 1_000_000 };
 
 /** A 6-digit code the key of `uri` refuses now: none of the three steps verify accepts. */
 export function wrongCode(uri: string, at = Date.now()) {
@@ -80,7 +80,7 @@ export async function startRegistrationApi(
     registerBudget = PLENTY,
     signInBudget = PLENTY,
     sendAlert,
-  }: { env?: NodeJS.ProcessEnv; registerBudget?: SignInBudget; signInBudget?: SignInBudget; sendAlert?: SendAlert } = {},
+  }: { env?: NodeJS.ProcessEnv; registerBudget?: GlobalBudget; signInBudget?: GlobalBudget; sendAlert?: SendAlert } = {},
 ) {
   const settings = parseAuthConfig(env, [ORIGIN]);
   assert.ok("config" in settings, "Test auth settings are invalid.");
@@ -204,7 +204,7 @@ export async function checkCancelWhileInUse(harness: RegistrationApi) {
 
   const started = await harness.invite("start-mid-cancel@example.com");
   const startMidCancel = listThen(context, async () => assert.equal(await codeOf(await harness.start(started.token)), "200"));
-  assert.equal(await cancelInvite(startMidCancel, started.email), 1);
+  assert.equal((await cancelInvite(startMidCancel, started.email)).cancelled, 1);
   assert.equal(await readInvite(context, started.token), null);
   assert.equal(await codeOf(await harness.check(started.token)), "INVALID_INVITE");
 
@@ -213,7 +213,7 @@ export async function checkCancelWhileInUse(harness: RegistrationApi) {
   const wrongMidCancel = listThen(context, async () =>
     assert.equal(await codeOf(await harness.finish(wrong.token, MEMBER_PASSWORD, wrongCode(wrongURI))), "INVALID_SETUP_CODE"),
   );
-  assert.equal(await cancelInvite(wrongMidCancel, wrong.email), 1);
+  assert.equal((await cancelInvite(wrongMidCancel, wrong.email)).cancelled, 1);
   assert.equal(await codeOf(await harness.finish(wrong.token, MEMBER_PASSWORD, totpCode(wrongURI))), "INVALID_INVITE");
 
   const replaced = await harness.invite("start-mid-replace@example.com");
@@ -234,6 +234,17 @@ export async function checkCancelWhileInUse(harness: RegistrationApi) {
   const code = await runInviteCommand(["cancel", finished.email], { context: finishMidCancel, config, say: (text) => said.push(text) });
   assert.deepEqual([code, said], [1, [`No open invite for ${finished.email}.`]]);
 
+  // Nor does one that wins a replace: the email now has an account, so no new link is made.
+  const raced = await harness.invite("finish-mid-replace@example.com");
+  const racedURI = await harness.startSetup(raced.token);
+  const finishMidReplace = listThen(context, async () =>
+    assert.equal(await codeOf(await harness.finish(raced.token, MEMBER_PASSWORD, totpCode(racedURI))), "200"),
+  );
+  await assert.rejects(createInvite(finishMidReplace, config.ownerEmail, raced.email), {
+    message: `An account already exists for ${raced.email}.`,
+  });
+  assert.equal(await open(raced.email), 0);
+
   // A link in use through every round makes cancel fail and say so, not claim it worked.
   const busy = await harness.invite("busy-mid-cancel@example.com");
   const startEveryList = listThen(context, () => harness.start(busy.token), true);
@@ -241,5 +252,5 @@ export async function checkCancelWhileInUse(harness: RegistrationApi) {
     message: `The invite for ${busy.email} is in use right now; run the command again.`,
   });
   assert.equal(await open(busy.email), 1);
-  assert.equal(await cancelInvite(context, busy.email), 1);
+  assert.equal((await cancelInvite(context, busy.email)).cancelled, 1);
 }

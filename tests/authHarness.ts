@@ -5,7 +5,7 @@ import { parseAuthConfig } from "../server/authConfig.js";
 import { createApp } from "../server/app.js";
 import type { SendAlert } from "../server/authLog.js";
 import { createAuth, createPool } from "../server/betterAuth.js";
-import { HOUR, type SignInBudget } from "../server/signInBudget.js";
+import { type GlobalBudget, HOUR } from "../server/signInBudget.js";
 import { beginTotpEnrollment, createOwner, finishTotpEnrollment } from "../scripts/ownerSetup.js";
 import { serveAt, startApiServer } from "./apiServer.js";
 
@@ -24,12 +24,15 @@ export function authEnv(): NodeJS.ProcessEnv {
   };
 }
 
-/** The SQL of db/migrations/*.sql in name order, as scripts/db-migrate.ts applies them. */
-export async function migrations() {
+/** db/migrations/*.sql in name order, as scripts/db-migrate.ts applies them. */
+export async function migrationFiles() {
   const directory = new URL("../db/migrations/", import.meta.url);
   const names = (await readdir(directory)).filter((name) => name.endsWith(".sql")).sort();
-  return Promise.all(names.map((name) => readFile(new URL(name, directory), "utf8")));
+  return Promise.all(names.map(async (name) => ({ name, sql: await readFile(new URL(name, directory), "utf8") })));
 }
+
+/** The SQL of each migration, in order. */
+export const migrations = async () => (await migrationFiles()).map((file) => file.sql);
 
 /** The middle of the current clock hour, for a frozen clock that keys rows by the hour. */
 export const midHour = () => (Math.floor(Date.now() / HOUR) + 0.5) * HOUR;
@@ -66,7 +69,7 @@ export const cookieHeader = (cookies: Map<string, string>) =>
   [...cookies].map(([name, value]) => `${name}=${value}`).join("; ");
 
 // Tests sign in far more often than the owner would.
-const TEST_BUDGET: SignInBudget = { perMinute: 1_000_000, perHour: 1_000_000 };
+const TEST_BUDGET: GlobalBudget = { perMinute: 1_000_000, perHour: 1_000_000 };
 
 export async function startAuthApi(
   database: BetterAuthOptions["database"],
@@ -132,7 +135,7 @@ export async function startAuthApi(
 export function startLiveSite(
   database: BetterAuthOptions["database"],
   env: NodeJS.ProcessEnv = {},
-  { signInBudget = TEST_BUDGET, sendAlert }: { signInBudget?: SignInBudget; sendAlert?: SendAlert } = {},
+  { signInBudget = TEST_BUDGET, sendAlert }: { signInBudget?: GlobalBudget; sendAlert?: SendAlert } = {},
 ) {
   return serveAt((url) =>
     createApp({ env: { ...authEnv(), BETTER_AUTH_URL: url, ...env }, authDatabase: database, signInBudget, sendAlert }),

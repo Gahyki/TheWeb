@@ -5,6 +5,7 @@ import {
   clickSun,
   expectNormalLetterSpacing,
   expectOutlineOnFocus,
+  expectPasswordShown,
   expectSeen,
   expectStacked,
   expectTouchSized,
@@ -185,6 +186,31 @@ test("a wrong password says so, keeps the email, and selects the password", asyn
       body: { email: EMAIL, password: PASSWORD },
     },
   ]);
+});
+
+test("a wrong password sent while shown comes back hidden, marked, described, focused and selected, and showing it again keeps all that", async ({
+  page,
+}) => {
+  await stubAuth(page, { "/api/auth/sign-in/email": refused(401, "INVALID_EMAIL_OR_PASSWORD") });
+  const dialog = await openVoid(page);
+  const password = dialog.getByLabel("Password");
+  await dialog.getByLabel("Email").fill(EMAIL);
+  await password.fill(PASSWORD);
+  await dialog.getByRole("button", { name: "Show password" }).click();
+  await dialog.getByRole("button", { name: "Sign in" }).click();
+
+  await expect(dialog.getByRole("alert")).toHaveText("Wrong email or password.");
+  await expectPasswordShown(dialog, "Password", false);
+  await expect(password).toHaveAttribute("aria-invalid", "true");
+  await expect(password).toHaveAccessibleDescription("Wrong email or password.");
+  await expect(password).toBeFocused();
+  expect(await selection(password), "the password is selected").toEqual([0, PASSWORD.length]);
+
+  await dialog.getByRole("button", { name: "Show password" }).click();
+  await expectPasswordShown(dialog, "Password", true);
+  await expect(password).toHaveAttribute("aria-invalid", "true");
+  await expect(password).toHaveAccessibleDescription("Wrong email or password.");
+  expect(await selection(password)).toEqual([0, PASSWORD.length]);
 });
 
 test("a password that needs a code shows the code step: one empty, focused Code field that says what to enter, and Verify", async ({ page }) => {

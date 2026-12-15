@@ -12,6 +12,7 @@ import {
 import { signInBeside, useSiteStore } from "../../state/store";
 import { fieldClasses, labelClasses, submitClasses } from "../fields";
 import { Reveal } from "../Reveal";
+import { PasswordField } from "./PasswordField";
 import { createSignIn, MESSAGES, type SignInState } from "./signIn";
 
 type Step = { step: string };
@@ -391,18 +392,15 @@ export default function SignInDialog({
                 className={field}
               />
             </label>
-            <label className={labelClasses(large)}>
-              Password
-              <input
-                name="password"
-                autoComplete="current-password"
-                type="password"
-                required
-                aria-invalid={invalid === "password" || undefined}
-                aria-describedby={described}
-                className={field}
-              />
-            </label>
+            <PasswordField
+              label="Password"
+              name="password"
+              autoComplete="current-password"
+              large={large}
+              field={field}
+              invalid={invalid === "password"}
+              describedBy={described}
+            />
             <button type="submit" aria-disabled={busy} aria-describedby={described} className={submitClasses(large)}>
               Sign in
             </button>

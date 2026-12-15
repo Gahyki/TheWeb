@@ -24,6 +24,17 @@ test("an invite link to the site's /void opens the registration on the app host,
   expect(new URL(page.url()).hash).toBe("");
 });
 
+test("vercel.json's 307 from the site's /void keeps an invite link's fragment, though its Location has none", async ({
+  page,
+}) => {
+  const [, invite] = readAccounts().invites;
+  await page.route(`${SITE}/void`, (route) => route.fulfill({ status: 307, headers: { location: `${APP}/void` } }));
+  await page.goto(`${SITE}/void#invite=${invite.token}`);
+  await waitForSunPhase(page, "formed");
+  await expect(page).toHaveURL(`${APP}/void`);
+  await expect(page.getByRole("dialog", { name: "Create account" }).getByLabel("Email")).toHaveValue(invite.email);
+});
+
 test("closing the sign-in on the app host goes back to the site", async ({ page }) => {
   await page.goto(`${APP}/void`);
   await waitForSunPhase(page, "formed");

@@ -6,7 +6,7 @@ import {
   REGISTER_MESSAGES,
   type RegistrationState,
 } from "../src/ui/signIn/memberRegistration.js";
-import type { Send } from "../src/ui/signIn/ownerSignIn.js";
+import type { Send } from "../src/ui/signIn/requests.js";
 
 const TOKEN = "aB3dE5gH7jK9mN1pQ3sT5vW7yZ9bC1dE";
 const EMAIL = "member@example.com";
@@ -147,6 +147,15 @@ describe("the check", () => {
     }
   });
 
+  test("a damaged link starts ended, says so, and sends nothing", async () => {
+    const api = fakeApi({ [`POST ${CHECK}`]: CHECKED });
+    const flow = createMemberRegistration(null, api.send);
+    const ended = { step: "ended", error: REGISTER_MESSAGES.DAMAGED_LINK };
+    assert.deepEqual(flow.state, ended);
+    assert.deepEqual(await flow.check(), ended);
+    assert.deepEqual(api.calls, []);
+  });
+
   test("an aborted check changes nothing, and the signal goes with the request", async () => {
     const aborted = new AbortController();
     aborted.abort();
@@ -265,6 +274,43 @@ describe("the code step", () => {
       answers[`POST ${FINISH}`] = FINISHED;
       assert.deepEqual((await flow.confirm("123456")).step, "done", label);
     }
+  });
+
+  test("a failed write stays at the code step, says to try again, and a retry works", async () => {
+    const { flow, answers } = await atCodeStep({ [`POST ${FINISH}`]: refused(500, "REGISTRATION_FAILED") });
+    assert.deepEqual(await flow.confirm("123456"), { ...CODE_STEP, error: REGISTER_MESSAGES.FAILED });
+    answers[`POST ${FINISH}`] = FINISHED;
+    assert.deepEqual((await flow.confirm("123456")).step, "done");
+  });
+
+  test("an invalid invite after a finish that may have made the account says to try signing in, with the email", async () => {
+    for (const [label, first, maybe] of [
+      ["no reply", undefined, true],
+      ["an HTML 502", () => new Response("<!doctype html>", { status: 502, headers: { "Content-Type": "text/html" } }), true],
+      ["500 with an empty body", () => new Response("", { status: 500 }), true],
+      ["a failed write, rolled back", refused(500, "REGISTRATION_FAILED"), false],
+      ["a wrong code", registerRefusal("INVALID_SETUP_CODE"), false],
+      ["429", RATE_LIMITED, false],
+    ] as const) {
+      const { flow, answers } = await atCodeStep(first ? { [`POST ${FINISH}`]: first } : {});
+      assert.equal((await flow.confirm("123456")).step, "code", label);
+      answers[`POST ${FINISH}`] = registerRefusal("INVALID_INVITE");
+      assert.deepEqual(
+        await flow.confirm("123456"),
+        maybe
+          ? { step: "ended", error: REGISTER_MESSAGES.MAYBE_REGISTERED, email: EMAIL }
+          : { step: "ended", error: REGISTER_MESSAGES.INVALID_INVITE },
+        label,
+      );
+    }
+    const { flow, answers } = await atCodeStep();
+    await flow.confirm("123456");
+    answers[`POST ${FINISH}`] = registerRefusal("ALREADY_REGISTERED");
+    assert.deepEqual(
+      await flow.confirm("123456"),
+      { step: "ended", error: REGISTER_MESSAGES.ALREADY_REGISTERED },
+      "only an invalid invite",
+    );
   });
 
   test("an ending answer to finish ends the flow, which then sends nothing", async () => {

@@ -14,12 +14,13 @@ import {
   setupKeyOf,
   TOTP_CODE,
 } from "../../../server/registrationContract.js";
-import { type Send, tooMany } from "./ownerSignIn.js";
+import { oneAtATime, post, type Reply, type Send, tooMany } from "./requests.js";
 
 export type RegistrationState =
   // `failed`: the dialog's mark for a check sent again after one failed.
   | { step: "checking"; error?: string; failed?: true }
-  | { step: "ended"; error: string }
+  // `email`: the Sign in's, when the account may exist.
+  | { step: "ended"; error: string; email?: string }
   | { step: "password"; email: string; error?: string; invalid?: "password" | "repeat" }
   | { step: "code"; email: string; totpURI: string; setupKey: string; error?: string; invalid?: "code" }
   | { step: "done"; email: string; backupCodes: string[] };
@@ -44,6 +45,11 @@ export const REGISTER_MESSAGES = {
   SETUP_NOT_STARTED: said("SETUP_NOT_STARTED"),
   WRONG_CODE: said("INVALID_SETUP_CODE"),
   TOO_MANY_CODES: said("TOO_MANY_SETUP_CODES"),
+  DAMAGED_LINK: "This invite link is damaged. Open the whole link again, exactly as it was sent, or ask for a new invite.",
+  FAILED: "Registration failed. Try again. If it fails again, open the invite link again.",
+  MAYBE_REGISTERED:
+    "Your last try may have created your account. Try signing in. " +
+    "Its backup codes weren't shown, so ask for a new invite to get new ones.",
 } as const;
 
 /** The answers that end the invite, at any step: what each says. */
@@ -55,71 +61,46 @@ const ENDINGS: Readonly<Record<string, string>> = {
 
 const API = "/api/auth";
 
-/** Only what the flow reads from a reply. */
-type Reply = { key: string; status: number; retryAfter: string | null; body: Record<string, unknown> };
-
-async function read(response: Response): Promise<Reply> {
-  const body: unknown = await response.json().catch(() => null);
-  const fields = typeof body === "object" && body !== null ? (body as Record<string, unknown>) : {};
-  return {
-    key: `${response.status} ${typeof fields.code === "string" ? fields.code : ""}`,
-    status: response.status,
-    retryAfter: response.headers.get("X-Retry-After"),
-    body: fields,
-  };
-}
-
 const text = (value: unknown) => (typeof value === "string" && value !== "" ? value : null);
 
+/** Only what the flow reads from a reply. */
+type Fields = { email: string | null; totpURI: string | null; backupCodes: string[] };
+
+const pick = ({ email, totpURI, backupCodes }: Record<string, unknown>): Fields => ({
+  email: text(email),
+  totpURI: text(totpURI),
+  backupCodes: Array.isArray(backupCodes) ? backupCodes.filter((code): code is string => typeof code === "string") : [],
+});
+
+/** `token` null: the link's invite was damaged, so the flow starts ended and sends nothing. */
 export function createMemberRegistration(
-  token: string,
+  token: string | null,
   send: Send = (url, init) => fetch(url, init),
 ): MemberRegistration {
-  let state: RegistrationState = { step: "checking" };
-  let invite: string | null = token;
+  let state: RegistrationState =
+    token === null ? { step: "ended", error: REGISTER_MESSAGES.DAMAGED_LINK } : { step: "checking" };
+  let invite = token;
   // Sent only to finish; set by a started setup.
   let password: string | null = null;
-  let out = false;
+  // A finish with no answer, or a fault other than a rolled-back write, may have made the account.
+  let finishUnanswered = false;
 
-  /** One request at a time: a call from another step, or while one is out, returns the current state and sends nothing. */
-  const from = async <S extends RegistrationState["step"]>(
-    step: S,
-    next: (current: Extract<RegistrationState, { step: S }>) => Promise<RegistrationState>,
-  ): Promise<RegistrationState> => {
-    if (out || state.step !== step) {
-      return state;
-    }
-    out = true;
-    try {
-      state = await next(state as Extract<RegistrationState, { step: S }>);
-      if (state.step === "done" || state.step === "ended") {
+  const from = oneAtATime(
+    () => state,
+    (next) => {
+      state = next;
+      if (next.step === "done" || next.step === "ended") {
         invite = null;
         password = null;
       }
-      return state;
-    } finally {
-      out = false;
-    }
-  };
+    },
+  );
 
-  /** null when the request never got a reply (a network failure or an abort). */
-  const post = async (path: string, body: object, signal?: AbortSignal): Promise<Reply | null> => {
-    try {
-      return await read(
-        await send(`${API}${path}`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ token: invite, ...body }),
-          signal,
-        }),
-      );
-    } catch {
-      return null;
-    }
-  };
+  const postToken = (path: string, body: object, signal?: AbortSignal) =>
+    post(send, `${API}${path}`, { token: invite, ...body }, pick, signal);
 
   /** An answer every step reads the same way, or null for the step's own. */
-  const common = (reply: Reply | null): { ended: string } | { error: string } | null => {
+  const common = (reply: Reply<Fields> | null): { ended: string } | { error: string } | null => {
     const ending = reply && ENDINGS[reply.key];
     if (ending) {
       return { ended: ending };
@@ -140,11 +121,11 @@ export function createMemberRegistration(
 
     check: (signal) =>
       from("checking", async (current) => {
-        const reply = await post(REGISTER_CHECK_PATH, {}, signal);
+        const reply = await postToken(REGISTER_CHECK_PATH, {}, signal);
         if (signal?.aborted) {
           return current;
         }
-        const email = reply?.status === 200 ? text(reply.body.email) : null;
+        const email = reply?.status === 200 ? reply.email : null;
         if (email !== null) {
           return { step: "password", email };
         }
@@ -163,8 +144,8 @@ export function createMemberRegistration(
         if (typed !== repeat) {
           return { step: "password", email, error: REGISTER_MESSAGES.PASSWORDS_DIFFER, invalid: "repeat" };
         }
-        const reply = await post(REGISTER_START_PATH, {});
-        const totpURI = reply?.status === 200 ? text(reply.body.totpURI) : null;
+        const reply = await postToken(REGISTER_START_PATH, {});
+        const totpURI = reply?.status === 200 ? reply.totpURI : null;
         const setupKey = totpURI?.startsWith("otpauth://totp/") ? setupKeyOf(totpURI) : null;
         if (totpURI !== null && setupKey) {
           password = typed;
@@ -185,20 +166,19 @@ export function createMemberRegistration(
         if (!TOTP_CODE.test(code)) {
           return { ...current, error: REGISTER_MESSAGES.CODE_SHAPE, invalid: "code" };
         }
-        const reply = await post(REGISTER_FINISH_PATH, { password, code });
+        const reply = await postToken(REGISTER_FINISH_PATH, { password, code });
         if (reply?.status === 200) {
           // The account exists now, so this is done even if the reply is odd.
-          const codes = Array.isArray(reply.body.backupCodes) ? reply.body.backupCodes : [];
-          return {
-            step: "done",
-            email: text(reply.body.email) ?? email,
-            backupCodes: codes.filter((backupCode): backupCode is string => typeof backupCode === "string"),
-          };
+          return { step: "done", email: reply.email ?? email, backupCodes: reply.backupCodes };
         }
         const { totpURI, setupKey } = current;
+        const maybeMade = finishUnanswered;
+        finishUnanswered ||= reply === null || (reply.status >= 500 && reply.key !== "500 REGISTRATION_FAILED");
         const answer = common(reply);
         if (answer && "ended" in answer) {
-          return { step: "ended", error: answer.ended };
+          return maybeMade && reply?.key === "401 INVALID_INVITE"
+            ? { step: "ended", error: REGISTER_MESSAGES.MAYBE_REGISTERED, email }
+            : { step: "ended", error: answer.ended };
         }
         if (answer) {
           return { step: "code", email, totpURI, setupKey, error: answer.error };
@@ -213,6 +193,9 @@ export function createMemberRegistration(
           case "400 SETUP_NOT_STARTED":
             password = null;
             return { step: "password", email, error: REGISTER_MESSAGES.SETUP_NOT_STARTED };
+          // Rolled back, so a retry can work; after a secret change, only a new start does.
+          case "500 REGISTRATION_FAILED":
+            return { step: "code", email, totpURI, setupKey, error: REGISTER_MESSAGES.FAILED };
           default:
             return { step: "code", email, totpURI, setupKey, error: REGISTER_MESSAGES.UNAVAILABLE };
         }

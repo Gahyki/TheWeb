@@ -12,7 +12,7 @@ import {
 import { signInBeside, useSiteStore } from "../../state/store";
 import { fieldClasses, labelClasses, submitClasses } from "../fields";
 import { Reveal } from "../Reveal";
-import { createOwnerSignIn, MESSAGES, type SignInState } from "./ownerSignIn";
+import { createSignIn, MESSAGES, type SignInState } from "./signIn";
 
 type Step = { step: string };
 
@@ -74,6 +74,8 @@ export function useStepFocus<S extends Step>({
   activitySinceRun: RefObject<boolean>;
 }) {
   const revealed = useRef(false);
+  // Shown before its step had a control, as while the registration's check is out.
+  const awaiting = useRef(false);
   const shownStep = useRef(state.step);
   const [unfollowed, setUnfollowed] = useState<S>();
 
@@ -81,23 +83,31 @@ export function useStepFocus<S extends Step>({
   // Before paint: a step change removes the focused control, so focus is on the page until this runs.
   useLayoutEffect(() => {
     const root = rootRef.current;
+    const first = firstControl(root);
     const moved = shownStep.current !== state.step;
     shownStep.current = state.step;
     const active = document.activeElement;
-    if (!root || !(!active || active === document.body || root.contains(active))) {
+    const ours = !active || active === document.body || Boolean(root?.contains(active));
+    // The first control to appear takes the focus the dialog didn't get when shown, if nothing moved it since.
+    const late =
+      awaiting.current && Boolean(first) && (ours || active === opener || Boolean(active?.closest("[data-scroll-root]")));
+    if (first) {
+      awaiting.current = false;
+    }
+    if (!root || !(ours || late)) {
       if (moved) {
         setUnfollowed(state);
       }
       return;
     }
-    if (moved) {
-      firstControl(root)?.focus();
+    if (moved || late) {
+      first?.focus();
     } else if (invalid && !activitySinceRun.current) {
       const field = root.querySelector<HTMLInputElement>(`[name="${invalid}"]`);
       field?.focus();
       field?.select();
     }
-  }, [state, invalid, rootRef, firstControl, activitySinceRun]);
+  }, [state, invalid, rootRef, firstControl, activitySinceRun, opener]);
 
   useEffect(() => {
     if (!shown) {
@@ -115,6 +125,7 @@ export function useStepFocus<S extends Step>({
     if (free) {
       setUnfollowed(undefined);
       const control = firstControl(root);
+      awaiting.current = !control;
       control?.focus({ preventScroll: true });
       // On a short window, unlike Email, Password and Sign out start under the tab bar.
       if (control && control.getAttribute("name") !== "email") {
@@ -268,7 +279,7 @@ function firstControl(root: HTMLElement | null) {
   return root?.querySelector<HTMLElement>('[name="code"], [data-sign-out]');
 }
 
-/** The sign-in, for the owner or a member. `email` is the Email field's starting text. */
+/** The sign-in, for the owner or a member. `email` is the Email field's starting text, from a registration. */
 export default function SignInDialog({
   shown,
   opener,
@@ -285,7 +296,7 @@ export default function SignInDialog({
   const hintId = useId();
   const rootRef = useRef<HTMLDivElement>(null);
   const errorRef = useRef<HTMLParagraphElement>(null);
-  const [flow] = useState(() => createOwnerSignIn());
+  const [flow] = useState(() => createSignIn());
   const checking = useRef<AbortController | null>(null);
   const { state, setState, progress, busy, run, activitySinceRun, noteActivity } = useStepRunner(
     () => flow.state,
@@ -296,6 +307,10 @@ export default function SignInDialog({
   const invalid = state.step === "signedIn" ? undefined : state.invalid;
 
   useEffect(() => {
+    // From a registration, the new account's form shows even over another session, which its sign-in replaces.
+    if (startEmail) {
+      return;
+    }
     const controller = new AbortController();
     checking.current = controller;
     void flow.check(controller.signal).then((next) => {
@@ -304,7 +319,7 @@ export default function SignInDialog({
       }
     });
     return () => controller.abort();
-  }, [flow, setState]);
+  }, [flow, setState, startEmail]);
 
   const unfollowed = useStepFocus({
     rootRef,

@@ -10,6 +10,7 @@ import { showQr, terminalPrompts } from "../scripts/ownerScript.js";
 import { createOwner, enrollTotp } from "../scripts/ownerSetup.js";
 import { renderTerminalQr } from "../scripts/terminalQr.js";
 import { authEnv, emptyMemoryDb, ORIGIN, OWNER_EMAIL, OWNER_PASSWORD, totpCode } from "./authHarness.js";
+import { readQr } from "./qrRead.js";
 
 const URI =
   "otpauth://totp/www.example.com-2026-12-15T1200Z:owner%40example.com?secret=JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP" +
@@ -58,6 +59,7 @@ describe("the QR code in the terminal", () => {
       }),
     );
     assert.deepEqual(readBack(renderTerminalQr(URI)), expected);
+    assert.equal(readQr(readBack(renderTerminalQr(URI))), URI, "a QR reader reads it back");
     // The finder patterns' corners are dark, so the grid isn't blank.
     assert.ok(code.get(0, 0) && code.get(code.size - 1, 0) && code.get(0, code.size - 1));
   });

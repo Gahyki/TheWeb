@@ -3,60 +3,86 @@ import { test } from "node:test";
 import {
   dropInviteToken,
   dropRegistration,
-  heldFinishedRegistration,
-  heldInviteToken,
+  finishedRegistrationOf,
   holdFinishedRegistration,
   holdInviteToken,
-  registrationHeld,
-  subscribeInviteToken,
+  inviteTokenOf,
+  shownRegistration,
+  subscribeRegistration,
 } from "../src/ui/signIn/inviteToken.js";
 
 const TOKEN = "aB3dE5gH7jK9mN1pQ3sT5vW7yZ9bC1dE";
+const FINISHED = { email: "member@example.com", backupCodes: ["abcde-fghij"] };
+
+/** Holds `token` and returns its registration's id. */
+function open(token: string | null) {
+  holdInviteToken(token);
+  const id = shownRegistration();
+  assert.ok(id !== null);
+  return id;
+}
 
 test("a held token reads back until it is dropped, and listeners hear each change", () => {
-  const heard: boolean[] = [];
-  const stop = subscribeInviteToken(() => heard.push(registrationHeld()));
-  assert.equal(heldInviteToken(), null);
-  assert.equal(registrationHeld(), false);
+  const heard: (number | null)[] = [];
+  const stop = subscribeRegistration(() => heard.push(shownRegistration()));
+  assert.equal(shownRegistration(), null);
 
-  holdInviteToken(TOKEN);
-  assert.equal(heldInviteToken(), TOKEN);
-  assert.equal(registrationHeld(), true);
+  const id = open(TOKEN);
+  assert.equal(inviteTokenOf(id), TOKEN);
+  assert.equal(inviteTokenOf(id + 1), null);
 
-  dropInviteToken();
-  assert.equal(heldInviteToken(), null);
-  assert.equal(registrationHeld(), false);
-  dropInviteToken();
-  assert.deepEqual(heard, [true, false], "dropping nothing tells no one");
+  dropInviteToken(id);
+  assert.equal(inviteTokenOf(id), null);
+  assert.equal(shownRegistration(), null);
+  dropInviteToken(id);
+  assert.deepEqual(heard, [id, null], "dropping nothing tells no one");
 
   stop();
-  holdInviteToken(TOKEN);
-  assert.deepEqual(heard, [true, false], "an unsubscribed listener hears nothing");
-  dropInviteToken();
+  dropInviteToken(open(TOKEN));
+  assert.deepEqual(heard, [id, null], "an unsubscribed listener hears nothing");
 });
 
-test("a second token replaces the first", () => {
-  holdInviteToken(TOKEN);
-  holdInviteToken(TOKEN.toLowerCase());
-  assert.equal(heldInviteToken(), TOKEN.toLowerCase());
-  dropInviteToken();
+test("each link is a new registration; the old one's drops leave the new token", () => {
+  const first = open(TOKEN);
+  const second = open(TOKEN.toLowerCase());
+  assert.notEqual(second, first);
+  assert.equal(inviteTokenOf(first), null);
+  assert.equal(inviteTokenOf(second), TOKEN.toLowerCase());
+  dropInviteToken(first);
+  dropRegistration(first);
+  holdFinishedRegistration(first, FINISHED);
+  assert.equal(inviteTokenOf(second), TOKEN.toLowerCase(), "the old registration finishing keeps the new token");
+  assert.equal(shownRegistration(), first, "codes show before a newer link");
+  dropRegistration(first);
+  assert.equal(shownRegistration(), second, "then the newer link");
+  dropRegistration(second);
+  assert.equal(shownRegistration(), null);
 });
 
-test("a finished registration swaps the token for its codes, which only the registration's Sign in drops", () => {
-  const finished = { email: "member@example.com", backupCodes: ["abcde-fghij"] };
-  const heard: boolean[] = [];
-  const stop = subscribeInviteToken(() => heard.push(registrationHeld()));
-  holdInviteToken(TOKEN);
-  holdFinishedRegistration(finished);
-  assert.equal(heldInviteToken(), null);
-  assert.deepEqual(heldFinishedRegistration(), finished);
-  assert.equal(registrationHeld(), true);
-  dropInviteToken();
-  assert.deepEqual(heldFinishedRegistration(), finished, "dropping the token keeps the codes");
+test("a damaged link is a registration with no token", () => {
+  const id = open(null);
+  assert.equal(inviteTokenOf(id), null);
+  dropInviteToken(id);
+  assert.equal(shownRegistration(), null);
+});
 
-  dropRegistration();
-  assert.deepEqual([heldInviteToken(), heldFinishedRegistration(), registrationHeld()], [null, null, false]);
-  dropRegistration();
-  assert.deepEqual(heard, [true, true, false], "dropping nothing tells no one");
+test("a finished registration swaps its token for its codes, which only its Sign in drops", () => {
+  const heard: (number | null)[] = [];
+  const stop = subscribeRegistration(() => heard.push(shownRegistration()));
+  const id = open(TOKEN);
+  holdFinishedRegistration(id, FINISHED);
+  assert.equal(inviteTokenOf(id), null);
+  assert.deepEqual(finishedRegistrationOf(id), FINISHED);
+  assert.equal(finishedRegistrationOf(id + 1), null);
+  assert.equal(shownRegistration(), id);
+  dropInviteToken(id);
+  assert.deepEqual(finishedRegistrationOf(id), FINISHED, "dropping the token keeps the codes");
+
+  dropRegistration(id + 1);
+  assert.deepEqual(finishedRegistrationOf(id), FINISHED, "another registration's Sign in keeps them");
+  dropRegistration(id);
+  assert.deepEqual([finishedRegistrationOf(id), shownRegistration()], [null, null]);
+  dropRegistration(id);
+  assert.deepEqual(heard, [id, id, null], "dropping nothing tells no one");
   stop();
 });

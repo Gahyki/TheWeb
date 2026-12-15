@@ -23,7 +23,7 @@ import {
 import { parseContact } from "./contactInput.js";
 import { createGithubService } from "./getGithubApi.js";
 import { createSignInLog, type SendAlert } from "./authLog.js";
-import { createRequireAccount } from "./ownerGate.js";
+import { createRequireAccount } from "./accountGate.js";
 import { getProfileAge, parseProfileBirthMonth } from "./profileAge.js";
 import { type MeResponse, REGISTER_PATHS } from "./registrationContract.js";
 import { type GlobalBudget, REGISTER_BUDGET, SIGN_IN_BUDGET, takeBudget } from "./signInBudget.js";

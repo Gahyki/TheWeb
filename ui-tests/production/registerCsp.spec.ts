@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import vercel from "../../vercel.json" with { type: "json" };
 import { qrDrawing } from "../../src/ui/signIn/qrPath";
-import { lightOf, waitForSunPhase } from "../helpers";
+import { lightOf, readQrShot, waitForSunPhase } from "../helpers";
 
 /** The registration's QR in the built bundle, under vercel.json's headers (the "prod" project); the API is stubbed. */
 
@@ -61,6 +61,7 @@ test("the registration draws its QR under the deployed CSP, from the page alone,
   // Drawn black on white: light border and light modules, about half the code dark.
   expect(lit / pixels, "share of light pixels").toBeGreaterThan(0.45);
   expect(lit / pixels, "share of light pixels").toBeLessThan(0.85);
+  expect(await readQrShot(page, shot), "a QR reader reads the setup URI off the screen").toBe(TOTP_URI);
 
   expect(await page.evaluate(() => (window as unknown as { __csp: Violation[] }).__csp), "CSP violations").toEqual([]);
   expect(consoleErrors.filter((message) => /Content Security Policy/i.test(message)), "CSP console errors").toEqual([]);

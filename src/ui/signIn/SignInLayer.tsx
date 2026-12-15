@@ -1,27 +1,29 @@
 import { useState, useSyncExternalStore } from "react";
 import { useSiteStore } from "../../state/store";
-import { dropRegistration, registrationHeld, subscribeInviteToken } from "./inviteToken";
+import { dropRegistration, shownRegistration, subscribeRegistration } from "./inviteToken";
 import RegisterDialog from "./RegisterDialog";
 import SignInDialog from "./SignInDialog";
 
 function SignInScreen({ shown }: { shown: boolean }) {
   const [opener] = useState(() => document.activeElement);
-  const held = useSyncExternalStore(subscribeInviteToken, registrationHeld);
-  // An ended registration drops the token, and stays until its Sign in.
-  const [registering, setRegistering] = useState(held);
+  const held = useSyncExternalStore(subscribeRegistration, shownRegistration);
+  // An ended registration drops its token, and stays until its Sign in or a newer link.
+  const [registration, setRegistration] = useState(held);
   const [email, setEmail] = useState<string>();
-  if (held && !registering) {
-    setRegistering(true);
+  if (held !== null && held !== registration) {
+    setRegistration(held);
   }
-  if (registering) {
+  if (registration !== null) {
     return (
       <RegisterDialog
+        key={registration}
+        id={registration}
         shown={shown}
         opener={opener}
         onSignIn={(next) => {
-          dropRegistration();
+          dropRegistration(registration);
           setEmail(next);
-          setRegistering(false);
+          setRegistration(null);
         }}
       />
     );

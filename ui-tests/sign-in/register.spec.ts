@@ -7,6 +7,7 @@ import {
   expectStacked,
   expectTouchSized,
   fillHints,
+  readQrShot,
   waitForArrival,
   waitForSunPhase,
 } from "../helpers";
@@ -24,6 +25,9 @@ const FINISH = "/api/auth/register/finish";
 const LENGTH = "Use 12 to 128 characters.";
 const KEEP_CODES = "Each works once. Save them now; they aren't shown again.";
 const REGISTER_TITLE = "Create account — Jason Kim";
+const INVALID_INVITE =
+  "This invite isn't valid. It may have expired, been used or been cancelled. If you haven't registered, ask for a new invite.";
+const QR_LABEL = "QR code for your authenticator app";
 
 type Reply = { status: number; json?: unknown; headers?: Record<string, string> };
 type Sent = { method: string; path: string; type: string | undefined; body: unknown };
@@ -200,7 +204,7 @@ test("the code step shows the QR of the setup URI, the key in groups of 4, the n
   const dialog = await openLink(page);
   await toCodeStep(dialog);
 
-  const qr = dialog.getByRole("img", { name: "QR code for your authenticator app" });
+  const qr = dialog.getByRole("img", { name: QR_LABEL });
   await expect(qr).toBeVisible();
   const drawn = qrDrawing(TOTP_URI);
   expect(await qr.getAttribute("viewBox")).toBe(drawn.viewBox);
@@ -211,6 +215,8 @@ test("the code step shows the QR of the setup URI, the key in groups of 4, the n
   ]);
   const box = await qr.boundingBox();
   expect(box?.width, "whole pixels per module").toBe(drawn.side * 4);
+  expect(box?.height).toBe(drawn.side * 4);
+  expect(await readQrShot(page, await qr.screenshot()), "a QR reader reads it").toBe(TOTP_URI);
   await expect(dialog.getByText("JBSW Y3DP EHPK 3PXP JBSW Y3DP EHPK 3PXP", { exact: true })).toBeVisible();
   await expect(
     dialog.getByText("If you scanned a code for this invite before, delete that entry; only this one works."),
@@ -227,7 +233,7 @@ test("the code step shows the QR of the setup URI, the key in groups of 4, the n
   await expect(dialog.getByLabel("Password", { exact: true })).toHaveCount(0);
 });
 
-test("a malformed code sends nothing; a wrong code, a 429 and a busy invite stay at the code step with their messages", async ({
+test("a malformed code sends nothing; a wrong code, a 429, a busy invite and a failed write stay at the code step with their messages", async ({
   page,
 }) => {
   const api = await stubApi(page);
@@ -247,12 +253,13 @@ test("a malformed code sends nothing; a wrong code, a 429 and a busy invite stay
     ],
     [refused(409, "INVITE_BUSY"), "This invite is busy in another tab. Try again."],
     [{ status: 503, json: { error: "Sign-in is not configured." } }, "Registration is unavailable."],
+    [refused(500, "REGISTRATION_FAILED"), "Registration failed. Try again. If it fails again, open the invite link again."],
   ] as const) {
     api.replies[FINISH] = reply;
     await submitCode(dialog, "123 456");
     await expect(dialog.getByRole("alert")).toHaveText(message);
     await expect(code).toBeVisible();
-    await expect(dialog.getByRole("img", { name: "QR code for your authenticator app" })).toBeVisible();
+    await expect(dialog.getByRole("img", { name: QR_LABEL })).toBeVisible();
   }
   await expect(code, "a wrong code marks the field").not.toHaveAttribute("aria-invalid", "true");
   api.replies[FINISH] = refused(401, "INVALID_SETUP_CODE");
@@ -260,7 +267,11 @@ test("a malformed code sends nothing; a wrong code, a 429 and a busy invite stay
   await expect(code).toHaveAttribute("aria-invalid", "true");
   await expect(code).toBeFocused();
   expect(api.sent.filter((request) => request.path === FINISH).map((request) => request.body)).toEqual(
-    ["123456", "123456", "123456", "123456", "654321"].map((sentCode) => ({ token: TOKEN, password: PASSWORD, code: sentCode })),
+    ["123456", "123456", "123456", "123456", "123456", "654321"].map((sentCode) => ({
+      token: TOKEN,
+      password: PASSWORD,
+      code: sentCode,
+    })),
   );
 });
 
@@ -382,6 +393,91 @@ test("closed at the backup codes, /void shows them again until their Sign in; th
   expect(paths(api.sent), "reopening sends nothing").toEqual([`POST ${CHECK}`, `POST ${START}`, `POST ${FINISH}`]);
 });
 
+test("closed while Create account is still out, /void shows the codes once it answers", async ({ page }) => {
+  const api = await stubApi(page);
+  const dialog = await openLink(page);
+  await toCodeStep(dialog);
+  const finish = await hold(page, `**${FINISH}`, { status: 200, json: { email: EMAIL, backupCodes: BACKUP_CODES } });
+  await submitCode(dialog, "123456");
+  await expect(dialog.getByRole("status")).toHaveText("Creating your account…");
+  await page.keyboard.press("Escape");
+  await expect(page).toHaveURL("/system");
+  // What the server answers once finish has used the invite.
+  api.replies[CHECK] = refused(401, "INVALID_INVITE");
+  const answered = page.waitForResponse(`**${FINISH}`);
+  finish.release();
+  await answered;
+
+  await page.goBack();
+  await waitForSunPhase(page, "formed");
+  const codes = dialog.getByRole("list", { name: "Backup codes" });
+  await expect(codes).toBeFocused();
+  await expect(codes.getByRole("listitem")).toHaveText(BACKUP_CODES);
+  expect(paths(api.sent), "reopened, it checks nothing").toEqual([`POST ${CHECK}`, `POST ${START}`]);
+});
+
+test("reopened while Create account is still out, the dialog shows the codes once it answers", async ({ page }) => {
+  await stubApi(page);
+  const dialog = await openLink(page);
+  await toCodeStep(dialog);
+  const finish = await hold(page, `**${FINISH}`, { status: 200, json: { email: EMAIL, backupCodes: BACKUP_CODES } });
+  await submitCode(dialog, "123456");
+  await expect(dialog.getByRole("status")).toHaveText("Creating your account…");
+  await page.keyboard.press("Escape");
+  await expect(page).toHaveURL("/system");
+  const check = await hold(page, `**${CHECK}`, refused(401, "INVALID_INVITE"));
+  await page.goBack();
+  await waitForSunPhase(page, "formed");
+  await expect(dialog.getByRole("status"), "the reopened dialog checks the invite").toHaveText("Checking the invite…");
+
+  finish.release();
+  const codes = dialog.getByRole("list", { name: "Backup codes" });
+  await expect(codes).toBeFocused();
+  await expect(codes.getByRole("listitem")).toHaveText(BACKUP_CODES);
+  check.release();
+  await expect(dialog.getByRole("status")).toHaveText("");
+  await expect(dialog.getByRole("alert")).toHaveCount(0);
+  await expect(codes).toBeFocused();
+});
+
+test("after a Create account with no answer, a used-up invite says the account may exist, and Sign in fills in the email", async ({
+  page,
+}) => {
+  const api = await stubApi(page);
+  const dialog = await openLink(page);
+  await toCodeStep(dialog);
+  await page.route(`**${FINISH}`, (route) => route.abort("connectionreset"), { times: 1 });
+  await submitCode(dialog, "123456");
+  await expect(dialog.getByRole("alert")).toHaveText("Registration is unavailable.");
+  api.replies[FINISH] = refused(401, "INVALID_INVITE");
+  await submitCode(dialog, "123456");
+  await expect(dialog.getByRole("alert")).toHaveText(
+    "Your last try may have created your account. Try signing in. " +
+      "Its backup codes weren't shown, so ask for a new invite to get new ones.",
+  );
+  await expect(dialog.getByRole("button")).toHaveText(["Sign in"]);
+  await expect(dialog.getByRole("button", { name: "Sign in" })).toBeFocused();
+  await page.keyboard.press("Enter");
+  const form = page.getByRole("dialog", { name: "Sign in" });
+  await expect(form.getByLabel("Email")).toHaveValue(EMAIL);
+  await expect(form.getByLabel("Password")).toBeFocused();
+});
+
+test("with another account signed in on this browser, the registration's Sign in still opens the form with the new email", async ({
+  page,
+}) => {
+  const api = await stubApi(page, { "/api/me": { status: 200, json: { email: "owner@example.com", role: "owner" } } });
+  const dialog = await openLink(page);
+  await toCodeStep(dialog);
+  await submitCode(dialog, "123456");
+  await dialog.getByRole("button", { name: "Sign in" }).click();
+  const form = page.getByRole("dialog", { name: "Sign in" });
+  await expect(form.getByLabel("Email")).toHaveValue(EMAIL);
+  await expect(form.getByLabel("Password")).toBeFocused();
+  await expect(page.getByText("owner@example.com")).toHaveCount(0);
+  expect(api.requests.filter((request) => request.url.endsWith("/api/me")), "no session check").toEqual([]);
+});
+
 test("Copy key copies the setup key without its spaces and says so, or says to type it", async ({ page, context }) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await stubApi(page);
@@ -402,11 +498,7 @@ test("Copy key copies the setup key without its spaces and says so, or says to t
 });
 
 for (const [code, status, message] of [
-  [
-    "INVALID_INVITE",
-    401,
-    "This invite isn't valid. It may have expired, been used or been cancelled. If you haven't registered, ask for a new invite.",
-  ],
+  ["INVALID_INVITE", 401, INVALID_INVITE],
   ["ALREADY_REGISTERED", 409, "An account already exists for this email."],
 ] as const) {
   test(`a check answered ${code} says so, shows no fields, and offers Sign in`, async ({ page }) => {
@@ -445,6 +537,16 @@ test("a check that fails says registration is unavailable and offers Try again, 
   expect(api.requests.filter((request) => request.url.endsWith(CHECK))).toHaveLength(3);
 });
 
+test("a check that fails after the dialog shows puts focus on Try again", async ({ page }) => {
+  await stubApi(page);
+  const check = await hold(page, `**${CHECK}`, { status: 503, json: { error: "Sign-in is not configured." } });
+  const dialog = await openLink(page);
+  await expect(dialog.getByRole("status")).toHaveText("Checking the invite…");
+  check.release();
+  await expect(dialog.getByRole("alert")).toHaveText("Registration is unavailable.");
+  await expect(dialog.getByRole("button", { name: "Try again" })).toBeFocused();
+});
+
 test("a reload drops the token and shows the sign-in form; opening the link again works", async ({ page }) => {
   const api = await stubApi(page);
   let dialog = await openLink(page);
@@ -477,19 +579,74 @@ test("a link opened over the sign-in, which only changes the fragment, starts th
   expect(paths(api.sent)).toEqual([`POST ${CHECK}`]);
 });
 
-test("an invite fragment anywhere but /void, or a malformed one, leaves the URL and starts nothing, even once the sun opens /void", async ({
+test("a new link opened over an open or an ended registration starts again with the new invite", async ({ page }) => {
+  const OTHER = "zY9xW7vU5tS3rQ1pO9nM7lK5jI3hG1fE";
+  const api = await stubApi(page);
+  const dialog = await openLink(page);
+  await expect(dialog.getByLabel("Password", { exact: true })).toBeFocused();
+  const openOver = async (token: string) => {
+    await page.evaluate((link) => {
+      location.hash = `#invite=${link}`;
+    }, token);
+  };
+
+  api.replies[CHECK] = { status: 200, json: { email: "second@example.com", expiresAt: "2026-12-22T05:00:00.000Z" } };
+  await openOver(OTHER);
+  await expect(dialog.getByLabel("Email")).toHaveValue("second@example.com");
+  await expect(dialog.getByLabel("Password", { exact: true })).toBeFocused();
+  await expect(page).toHaveURL("/void");
+
+  api.replies[START] = refused(401, "INVALID_INVITE");
+  await dialog.getByLabel("Password", { exact: true }).fill(PASSWORD);
+  await dialog.getByLabel("Repeat password").fill(PASSWORD);
+  await dialog.getByRole("button", { name: "Continue" }).click();
+  await expect(dialog.getByRole("alert")).toHaveText(INVALID_INVITE);
+
+  api.replies[CHECK] = { status: 200, json: { email: EMAIL, expiresAt: "2026-12-22T05:00:00.000Z" } };
+  api.replies[START] = { status: 200, json: { totpURI: TOTP_URI } };
+  await openOver(TOKEN);
+  await toCodeStep(dialog);
+  await submitCode(dialog, "123456");
+  await expect(dialog.getByText("Your account is ready.")).toBeVisible();
+  expect(api.sent.map((request) => [request.path, (request.body as { token: string }).token])).toEqual([
+    [CHECK, TOKEN],
+    [CHECK, OTHER],
+    [START, OTHER],
+    [CHECK, TOKEN],
+    [START, TOKEN],
+    [FINISH, TOKEN],
+  ]);
+  expect(await pageHolds(page, OTHER)).toBe(false);
+});
+
+test("a damaged invite link at /void says so, offers Sign in and sends nothing", async ({ page }) => {
+  const api = await stubApi(page);
+  for (const link of [`/void#invite=${TOKEN.slice(1)}`, `/void/#invite=${TOKEN}!`, "/void#invite="]) {
+    const dialog = await openLink(page, link);
+    await expect(page, link).toHaveURL("/void");
+    await expect(dialog.getByRole("alert"), link).toHaveText(
+      "This invite link is damaged. Open the whole link again, exactly as it was sent, or ask for a new invite.",
+    );
+    await expect(dialog.getByRole("button"), link).toHaveText(["Sign in"]);
+    await expect(dialog.getByRole("button", { name: "Sign in" }), link).toBeFocused();
+    expect(await pageHolds(page, TOKEN.slice(1)), link).toBe(false);
+  }
+  await page.getByRole("dialog", { name: "Create account" }).getByRole("button", { name: "Sign in" }).click();
+  await expect(page.getByRole("dialog", { name: "Sign in" }).getByLabel("Email")).toBeFocused();
+  expect(api.sent).toEqual([]);
+});
+
+test("an invite fragment anywhere but /void leaves the URL and starts nothing, even once the sun opens /void", async ({
   page,
 }) => {
   const api = await stubApi(page);
   for (const [link, url] of [
     [`/#invite=${TOKEN}`, "/"],
-    [`/void#invite=${TOKEN.slice(1)}`, "/void"],
-    [`/void/#invite=${TOKEN}!`, "/void"],
     [`/system#invite=${TOKEN}`, "/system"],
   ] as const) {
     await page.goto(link);
     await expect(page, link).toHaveURL(url);
-    expect(await pageHolds(page, TOKEN.slice(1)), link).toBe(false);
+    expect(await pageHolds(page, TOKEN), link).toBe(false);
   }
   await waitForArrival(page, "overview");
   await clickSun(page);
@@ -510,7 +667,27 @@ test.describe("phone", () => {
     await expectNormalLetterSpacing(dialog);
     await toCodeStep(dialog);
     await expectTouchSized(dialog);
-    const qr = await dialog.getByRole("img", { name: "QR code for your authenticator app" }).boundingBox();
-    expect((qr?.x ?? -1) >= 0 && (qr?.x ?? 0) + (qr?.width ?? 0) <= 390, "inside the screen").toBe(true);
+    const qr = dialog.getByRole("img", { name: QR_LABEL });
+    const box = await qr.boundingBox();
+    expect((box?.x ?? -1) >= 0 && (box?.x ?? 0) + (box?.width ?? 0) <= 390, "inside the screen").toBe(true);
+    expect(await readQrShot(page, await qr.screenshot()), "a QR reader reads it").toBe(TOTP_URI);
+  });
+});
+
+test.describe("sideways phone", () => {
+  test.use({ viewport: { width: 568, height: 320 }, isMobile: true, hasTouch: true });
+
+  test("the QR narrows with the column, stays square inside the screen, and still reads", async ({ page }) => {
+    await stubApi(page);
+    const dialog = await openLink(page);
+    await toCodeStep(dialog);
+    const qr = dialog.getByRole("img", { name: QR_LABEL });
+    await qr.scrollIntoViewIfNeeded();
+    const box = await qr.boundingBox();
+    const side = qrDrawing(TOTP_URI).side * 4;
+    expect(box?.width ?? side, "narrowed").toBeLessThan(side);
+    expect(Math.abs((box?.width ?? 0) - (box?.height ?? -1)), "square").toBeLessThan(1);
+    expect((box?.x ?? -1) >= 0 && (box?.x ?? 0) + (box?.width ?? 0) <= 568, "inside the screen").toBe(true);
+    expect(await readQrShot(page, await qr.screenshot()), "a QR reader reads it").toBe(TOTP_URI);
   });
 });

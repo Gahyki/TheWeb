@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { createOTP } from "@better-auth/utils/otp";
+import { generateRandomString } from "better-auth/crypto";
 import { generate } from "lean-qr";
+import { totpIssuer } from "../server/registrationContract.js";
 import { QR_BORDER, qrDrawing } from "../src/ui/signIn/qrPath.js";
+import { readQr } from "./qrRead.js";
 
 const TOTP_URI =
   "otpauth://totp/www.example.com-2026-12-15T0500Z:member%40example.com?secret=JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP&issuer=www.example.com-2026-12-15T0500Z&digits=6&period=30";
@@ -53,6 +57,27 @@ test("the path fills exactly lean-qr's dark modules, and the border around them 
     }
     assert.ok(dark > code.size, "a real code");
   }
+});
+
+/** The drawing's modules, border included, as the page fills them. */
+function drawnModules(text: string) {
+  const drawing = qrDrawing(text);
+  const shapes = outlines(drawing.path);
+  return Array.from({ length: drawing.side }, (_, row) =>
+    Array.from({ length: drawing.side }, (_, column) => filled(shapes, column - QR_BORDER + 0.5, row - QR_BORDER + 0.5)),
+  );
+}
+
+test("a QR reader reads each drawing back as its setup URI, made the way registration makes it", () => {
+  const at = new Date("2026-12-15T05:00:00Z");
+  const emails = ["member@example.com", `${"a".repeat(64)}@${"b".repeat(60)}.example`, "zoë@exämple.com", "名前@example.jp"];
+  for (const email of emails) {
+    for (const appName of ["www.example.com", "localhost:5173"]) {
+      const uri = createOTP(generateRandomString(32), { digits: 6, period: 30 }).url(totpIssuer(appName, at), email);
+      assert.equal(readQr(drawnModules(uri)), uri);
+    }
+  }
+  assert.equal(readQr(drawnModules(TOTP_URI)), TOTP_URI);
 });
 
 test("the view box holds the code and a 4-module border on every side", () => {

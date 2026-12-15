@@ -25,16 +25,18 @@ const route = routeFromPath(window.location.pathname);
 // frames (~300 ms) play flights about 6× slow as a result.
 gsap.ticker.lagSmoothing(100, 50);
 
-/** Holds an invite link's token for /void, in memory only, and takes the fragment out of the address bar and this history entry. */
+/**
+ * Holds an invite link's token for /void, in memory only (null when damaged, which /void says),
+ * and takes the fragment out of the address bar and this history entry.
+ */
 function takeInvite() {
   const { hash, pathname } = window.location;
   if (!new URLSearchParams(hash.slice(1)).has(INVITE_FRAGMENT)) {
     return;
   }
   const here = routeFromPath(pathname);
-  const token = readInviteFragment(hash);
-  if (token !== null && here === "blackHole") {
-    holdInviteToken(token);
+  if (here === "blackHole") {
+    holdInviteToken(readInviteFragment(hash));
   }
   window.history.replaceState({}, "", ROUTE_PATHS[here]);
 }

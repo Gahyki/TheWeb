@@ -23,7 +23,7 @@ import {
   resetOwner,
   signOutEverywhere,
 } from "../scripts/ownerSetup.js";
-import { createOwnerSignIn, MESSAGES } from "../src/ui/signIn/ownerSignIn.js";
+import { createSignIn, MESSAGES } from "../src/ui/signIn/signIn.js";
 import { startApiServer } from "./apiServer.js";
 import {
   authEnv,
@@ -144,7 +144,7 @@ describe("owner sign-in", () => {
   test("the sign-in form sends each issued backup code as is, past its shape check", async () => {
     for (const code of backupCodes) {
       const sent: string[] = [];
-      const form = createOwnerSignIn(async (url, init) => {
+      const form = createSignIn(async (url, init) => {
         sent.push(`${url} ${init?.body}`);
         return Response.json({ twoFactorRedirect: true }, { status: url === "/api/auth/sign-in/email" ? 200 : 401 });
       });
@@ -251,7 +251,7 @@ describe("owner sign-in", () => {
   });
 
   test("the sign-in form calls a password too long for Better Auth or for the body cap a wrong password", async () => {
-    const form = createOwnerSignIn((url, init) => harness.post(url.slice("/api/auth".length), JSON.parse(String(init?.body))));
+    const form = createSignIn((url, init) => harness.post(url.slice("/api/auth".length), JSON.parse(String(init?.body))));
     for (const length of [129, 11_000]) {
       assert.deepEqual(
         await form.signIn(OWNER_EMAIL, "x".repeat(length)),

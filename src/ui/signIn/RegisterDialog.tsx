@@ -1,9 +1,15 @@
-import { type FormEvent, useEffect, useId, useRef, useState } from "react";
+import { type FormEvent, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { REGISTER_TITLE, ROUTE_TITLES, routeOf } from "../../router";
 import { signInBeside, useSiteStore } from "../../state/store";
 import { fieldClasses, labelClasses, submitClasses } from "../fields";
 import { Reveal } from "../Reveal";
-import { dropInviteToken, heldFinishedRegistration, heldInviteToken, holdFinishedRegistration } from "./inviteToken";
+import {
+  dropInviteToken,
+  finishedRegistrationOf,
+  holdFinishedRegistration,
+  inviteTokenOf,
+  subscribeRegistration,
+} from "./inviteToken";
 import { createMemberRegistration, REGISTER_MESSAGES, type RegistrationState } from "./memberRegistration";
 import { QrCode } from "./QrCode";
 import { DialogColumn, StatusLines, useStepFocus, useStepRunner } from "./SignInDialog";
@@ -34,14 +40,16 @@ function firstControl(root: HTMLElement | null) {
 const grouped = (key: string) => key.match(/.{1,4}/g)?.join(" ") ?? key;
 
 /**
- * Registration with an invite link: the password twice, then the authenticator app, then the
- * backup codes. `onSignIn` leaves for the sign-in, with the new account's email when there is one.
+ * Registration `id`, from an invite link: the password twice, then the authenticator app, then the
+ * backup codes. `onSignIn` leaves for the sign-in, with the account's email when there may be one.
  */
 export default function RegisterDialog({
+  id,
   shown,
   opener,
   onSignIn,
 }: {
+  id: number;
   shown: boolean;
   opener: Element | null;
   onSignIn: (email?: string) => void;
@@ -56,13 +64,13 @@ export default function RegisterDialog({
   const keepId = useId();
   const rootRef = useRef<HTMLDivElement>(null);
   const errorRef = useRef<HTMLParagraphElement>(null);
-  // Reopened after a close at the backup codes, it shows them again.
-  const [finished] = useState(heldFinishedRegistration);
-  const [flow] = useState(() => createMemberRegistration(heldInviteToken() ?? ""));
-  const { state, progress, busy, run, activitySinceRun, noteActivity } = useStepRunner<RegistrationState>(
-    () => (finished ? { step: "done", ...finished } : flow.state),
-    withoutMessages,
-  );
+  // The codes, held when finish answers even if the dialog closed while it was out, so a reopened one shows them too.
+  const finished = useSyncExternalStore(subscribeRegistration, () => finishedRegistrationOf(id));
+  const done = useMemo<RegistrationState | null>(() => finished && { step: "done", ...finished }, [finished]);
+  const [flow] = useState(() => createMemberRegistration(inviteTokenOf(id)));
+  const runner = useStepRunner<RegistrationState>(() => flow.state, withoutMessages);
+  const { progress, busy, run, activitySinceRun, noteActivity } = runner;
+  const state = done ?? runner.state;
   const [copied, setCopied] = useState<{ key: string; says: string }>();
   const error = state.step === "done" ? undefined : state.error;
   const invalid = state.step === "password" || state.step === "code" ? state.invalid : undefined;
@@ -76,7 +84,7 @@ export default function RegisterDialog({
 
   // Deferred, so StrictMode's second mount sends the only check.
   useEffect(() => {
-    if (finished) {
+    if (finished || flow.state.step !== "checking") {
       return;
     }
     const controller = new AbortController();
@@ -88,12 +96,10 @@ export default function RegisterDialog({
   }, [finished, flow, run]);
 
   useEffect(() => {
-    if (state.step === "done") {
-      holdFinishedRegistration({ email: state.email, backupCodes: state.backupCodes });
-    } else if (state.step === "ended") {
-      dropInviteToken();
+    if (state.step === "ended") {
+      dropInviteToken(id);
     }
-  }, [state]);
+  }, [state, id]);
 
   const unfollowed = useStepFocus({
     rootRef,
@@ -135,7 +141,13 @@ export default function RegisterDialog({
     event.preventDefault();
     setCopied(undefined);
     const code = new FormData(event.currentTarget).get("code");
-    void run(() => flow.confirm(typeof code === "string" ? code : ""), "Creating your account…");
+    void run(async () => {
+      const next = await flow.confirm(typeof code === "string" ? code : "");
+      if (next.step === "done") {
+        holdFinishedRegistration(id, { email: next.email, backupCodes: next.backupCodes });
+      }
+      return next;
+    }, "Creating your account…");
   };
 
   const sidewaysPhone = large && beside;
@@ -294,7 +306,7 @@ export default function RegisterDialog({
               data-first
               aria-describedby={described}
               className={submitClasses(large)}
-              onClick={() => onSignIn()}
+              onClick={() => onSignIn(state.email)}
             >
               Sign in
             </button>

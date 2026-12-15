@@ -1,12 +1,15 @@
 /**
- * The invite token from the link, then the new account's backup codes until the registration's
- * Sign in, so closing /void doesn't lose them. Memory only: never in storage, the URL or the DOM.
+ * Each invite link opened is a registration with its own id: its token, then the new account's
+ * backup codes until its Sign in, so closing /void doesn't lose them. Memory only: never in
+ * storage, the URL or the DOM.
  */
 
-export type FinishedRegistration = { email: string; backupCodes: string[] };
+type FinishedRegistration = { email: string; backupCodes: string[] };
 
-let held: string | null = null;
-let finished: FinishedRegistration | null = null;
+// `token` null: the link's invite was damaged.
+let held: { id: number; token: string | null } | null = null;
+let finished: { id: number; registration: FinishedRegistration } | null = null;
+let opened = 0;
 const listeners = new Set<() => void>();
 
 const changed = () => {
@@ -15,46 +18,52 @@ const changed = () => {
   }
 };
 
-export function holdInviteToken(token: string) {
-  held = token;
+/** A link opened: a new registration, which replaces any still at its invite. */
+export function holdInviteToken(token: string | null) {
+  opened += 1;
+  held = { id: opened, token };
   changed();
 }
 
-export function heldInviteToken() {
-  return held;
-}
+/** The registration /void shows: the one whose codes are held, else the held link's; null for none. */
+export const shownRegistration = () => finished?.id ?? held?.id ?? null;
 
-export function dropInviteToken() {
-  if (held !== null) {
+/** Registration `id`'s token while it is held, else null. */
+export const inviteTokenOf = (id: number) => (held?.id === id ? held.token : null);
+
+export const finishedRegistrationOf = (id: number) => (finished?.id === id ? finished.registration : null);
+
+export function dropInviteToken(id: number) {
+  if (held?.id === id) {
     held = null;
     changed();
   }
 }
 
-/** Swaps the used token for the new account's email and codes. */
-export function holdFinishedRegistration(registration: FinishedRegistration) {
-  held = null;
-  finished = registration;
+/** Swaps registration `id`'s used token for the new account's email and codes. */
+export function holdFinishedRegistration(id: number, registration: FinishedRegistration) {
+  if (held?.id === id) {
+    held = null;
+  }
+  finished = { id, registration };
   changed();
 }
 
-export function heldFinishedRegistration() {
-  return finished;
-}
-
-/** Drops the token and the codes: the registration's Sign in. */
-export function dropRegistration() {
-  if (held !== null || finished !== null) {
+/** Drops registration `id`'s token and codes: its Sign in. */
+export function dropRegistration(id: number) {
+  const ours = held?.id === id || finished?.id === id;
+  if (held?.id === id) {
     held = null;
+  }
+  if (finished?.id === id) {
     finished = null;
+  }
+  if (ours) {
     changed();
   }
 }
 
-/** For useSyncExternalStore: says whether a token or codes are held, not which. */
-export const registrationHeld = () => held !== null || finished !== null;
-
-export function subscribeInviteToken(listener: () => void) {
+export function subscribeRegistration(listener: () => void) {
   listeners.add(listener);
   return () => {
     listeners.delete(listener);

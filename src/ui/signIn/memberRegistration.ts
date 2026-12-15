@@ -1,6 +1,6 @@
 /**
  * Registration with an invite against the same-origin API: check the invite, start the
- * TOTP setup, then finish with the password and a code. One instance per dialog.
+ * TOTP setup, then finish with the password and a code. One instance per invite link opened.
  */
 
 import {

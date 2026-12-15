@@ -122,7 +122,7 @@ export function createSignIn(send: Send = (url, init) => fetch(url, init)): Sign
         }
         switch (reply?.key) {
           case "401 INVALID_EMAIL_OR_PASSWORD":
-          // Over 128 characters, or the API's 10 kB body cap: the owner's password cannot be that long.
+          // Over 128 characters, or the API's 10 kB body cap: no account's password can be that long.
           case "400 PASSWORD_TOO_LONG":
           case "413 ":
             return { step: "password", error: MESSAGES.WRONG_PASSWORD, invalid: "password" };

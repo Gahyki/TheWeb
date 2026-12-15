@@ -1,13 +1,14 @@
 /**
- * Each invite link opened is a registration with its own id: its token, then the new account's
- * backup codes until its Sign in, so closing /void doesn't lose them. Memory only: never in
- * storage, the URL or the DOM.
+ * Each invite link opened is a registration with its own id: its flow (the token and the steps so
+ * far), then the new account's backup codes until its Sign in, so closing /void loses neither.
+ * Memory only: never in storage, the URL or the DOM.
  */
+
+import { createMemberRegistration, type MemberRegistration } from "./memberRegistration.js";
 
 type FinishedRegistration = { email: string; backupCodes: string[] };
 
-// `token` null: the link's invite was damaged.
-let held: { id: number; token: string | null } | null = null;
+let held: { id: number; flow: MemberRegistration } | null = null;
 let finished: { id: number; registration: FinishedRegistration } | null = null;
 let opened = 0;
 const listeners = new Set<() => void>();
@@ -18,18 +19,18 @@ const changed = () => {
   }
 };
 
-/** A link opened: a new registration, which replaces any still at its invite. */
+/** A link opened, its token null if damaged: a new registration, which replaces any still at its invite. */
 export function holdInviteToken(token: string | null) {
   opened += 1;
-  held = { id: opened, token };
+  held = { id: opened, flow: createMemberRegistration(token) };
   changed();
 }
 
 /** The registration /void shows: the one whose codes are held, else the held link's; null for none. */
 export const shownRegistration = () => finished?.id ?? held?.id ?? null;
 
-/** Registration `id`'s token while it is held, else null. */
-export const inviteTokenOf = (id: number) => (held?.id === id ? held.token : null);
+/** Registration `id`'s flow while its link is held, else null. */
+export const registrationFlowOf = (id: number) => (held?.id === id ? held.flow : null);
 
 export const finishedRegistrationOf = (id: number) => (finished?.id === id ? finished.registration : null);
 

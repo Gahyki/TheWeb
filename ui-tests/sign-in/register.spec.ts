@@ -364,6 +364,34 @@ test("success shows the 10 backup codes once; Sign in then opens the sign-in wit
   expect(paths(api.sent).slice(3)).toEqual(["POST /api/auth/sign-in/email", "POST /api/auth/two-factor/verify-totp"]);
 });
 
+test("closed at the code step, /void opens there again with the same key and password, without the last message", async ({
+  page,
+}) => {
+  const api = await stubApi(page, { [FINISH]: refused(401, "INVALID_SETUP_CODE") });
+  const dialog = await openLink(page);
+  await toCodeStep(dialog);
+  await submitCode(dialog, "123456");
+  await expect(dialog.getByRole("alert")).toHaveText("Wrong code.");
+
+  await page.keyboard.press("Escape");
+  await expect(page).toHaveURL("/system");
+  await page.goBack();
+  await waitForSunPhase(page, "formed");
+  const code = dialog.getByLabel("Code", { exact: true });
+  await expect(code).toBeFocused();
+  await expect(code).not.toHaveAttribute("aria-invalid", "true");
+  await expect(dialog.getByRole("alert")).toHaveCount(0);
+  await expect(dialog.getByText("JBSW Y3DP EHPK 3PXP JBSW Y3DP EHPK 3PXP", { exact: true })).toBeVisible();
+  expect(paths(api.sent), "reopening sends nothing").toEqual([`POST ${CHECK}`, `POST ${START}`, `POST ${FINISH}`]);
+
+  api.replies[FINISH] = { status: 200, json: { email: EMAIL, backupCodes: BACKUP_CODES } };
+  await submitCode(dialog, "654321");
+  await expect(dialog.getByRole("list", { name: "Backup codes" })).toBeFocused();
+  expect(api.sent.slice(2).map((request) => request.body)).toEqual(
+    ["123456", "654321"].map((sentCode) => ({ token: TOKEN, password: PASSWORD, code: sentCode })),
+  );
+});
+
 test("closed at the backup codes, /void shows them again until their Sign in; then it is the sign-in", async ({ page }) => {
   const api = await stubApi(page);
   const dialog = await openLink(page);
@@ -416,8 +444,10 @@ test("closed while Create account is still out, /void shows the codes once it an
   expect(paths(api.sent), "reopened, it checks nothing").toEqual([`POST ${CHECK}`, `POST ${START}`]);
 });
 
-test("reopened while Create account is still out, the dialog shows the codes once it answers", async ({ page }) => {
-  await stubApi(page);
+test("reopened while Create account is still out, the dialog is at the code step and shows the codes once it answers", async ({
+  page,
+}) => {
+  const api = await stubApi(page);
   const dialog = await openLink(page);
   await toCodeStep(dialog);
   const finish = await hold(page, `**${FINISH}`, { status: 200, json: { email: EMAIL, backupCodes: BACKUP_CODES } });
@@ -425,19 +455,16 @@ test("reopened while Create account is still out, the dialog shows the codes onc
   await expect(dialog.getByRole("status")).toHaveText("Creating your account…");
   await page.keyboard.press("Escape");
   await expect(page).toHaveURL("/system");
-  const check = await hold(page, `**${CHECK}`, refused(401, "INVALID_INVITE"));
   await page.goBack();
   await waitForSunPhase(page, "formed");
-  await expect(dialog.getByRole("status"), "the reopened dialog checks the invite").toHaveText("Checking the invite…");
+  await expect(dialog.getByLabel("Code", { exact: true })).toBeFocused();
 
   finish.release();
   const codes = dialog.getByRole("list", { name: "Backup codes" });
   await expect(codes).toBeFocused();
   await expect(codes.getByRole("listitem")).toHaveText(BACKUP_CODES);
-  check.release();
-  await expect(dialog.getByRole("status")).toHaveText("");
   await expect(dialog.getByRole("alert")).toHaveCount(0);
-  await expect(codes).toBeFocused();
+  expect(paths(api.sent), "reopened, it sends nothing").toEqual([`POST ${CHECK}`, `POST ${START}`]);
 });
 
 test("after a Create account with no answer, a used-up invite says the account may exist, and Sign in fills in the email", async ({
@@ -689,5 +716,29 @@ test.describe("sideways phone", () => {
     expect(Math.abs((box?.width ?? 0) - (box?.height ?? -1)), "square").toBeLessThan(1);
     expect((box?.x ?? -1) >= 0 && (box?.x ?? 0) + (box?.width ?? 0) <= 568, "inside the screen").toBe(true);
     expect(await readQrShot(page, await qr.screenshot()), "a QR reader reads it").toBe(TOTP_URI);
+  });
+
+  test("the backup codes fit the column, each on one line", async ({ page }) => {
+    await stubApi(page);
+    const dialog = await openLink(page);
+    await toCodeStep(dialog);
+    await submitCode(dialog, "123456");
+    const items = dialog.getByRole("list", { name: "Backup codes" }).getByRole("listitem");
+    await expect(items).toHaveText(BACKUP_CODES);
+    const column = await dialog.getByRole("button", { name: "Sign in" }).boundingBox();
+    const boxes = await items.evaluateAll((elements) =>
+      elements.map((element) => {
+        const text = document.createRange();
+        text.selectNodeContents(element);
+        const { left, right } = text.getBoundingClientRect();
+        const { height } = element.getBoundingClientRect();
+        return { left, right, height, line: Number.parseFloat(getComputedStyle(element).lineHeight) };
+      }),
+    );
+    const [left, right] = [column?.x ?? Number.NaN, (column?.x ?? 0) + (column?.width ?? 0)];
+    for (const [i, box] of boxes.entries()) {
+      expect(box.height, `${BACKUP_CODES[i]} on one line`).toBeLessThanOrEqual(box.line);
+      expect(box.left >= left && box.right <= right, `${BACKUP_CODES[i]} inside the column`).toBe(true);
+    }
   });
 });

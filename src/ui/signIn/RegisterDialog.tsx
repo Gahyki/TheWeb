@@ -7,7 +7,7 @@ import {
   dropInviteToken,
   finishedRegistrationOf,
   holdFinishedRegistration,
-  inviteTokenOf,
+  registrationFlowOf,
   subscribeRegistration,
 } from "./inviteToken";
 import { createMemberRegistration, REGISTER_MESSAGES, type RegistrationState } from "./memberRegistration";
@@ -67,8 +67,9 @@ export default function RegisterDialog({
   // The codes, held when finish answers even if the dialog closed while it was out, so a reopened one shows them too.
   const finished = useSyncExternalStore(subscribeRegistration, () => finishedRegistrationOf(id));
   const done = useMemo<RegistrationState | null>(() => finished && { step: "done", ...finished }, [finished]);
-  const [flow] = useState(() => createMemberRegistration(inviteTokenOf(id)));
-  const runner = useStepRunner<RegistrationState>(() => flow.state, withoutMessages);
+  // The link's flow, so a reopened dialog goes on at its step and key; a finished one shows only its codes.
+  const [flow] = useState(() => registrationFlowOf(id) ?? createMemberRegistration(null));
+  const runner = useStepRunner<RegistrationState>(() => withoutMessages(flow.state), withoutMessages);
   const { progress, busy, run, activitySinceRun, noteActivity } = runner;
   const state = done ?? runner.state;
   const [copied, setCopied] = useState<{ key: string; says: string }>();
@@ -285,7 +286,7 @@ export default function RegisterDialog({
                 tabIndex={-1}
                 aria-labelledby={codesId}
                 aria-describedby={keepId}
-                className={`${value} grid w-fit grid-cols-2 gap-x-8 font-mono`}
+                className={`${value} grid w-fit ${sidewaysPhone ? "grid-cols-1" : "grid-cols-2"} gap-x-8 font-mono`}
               >
                 {state.backupCodes.map((backupCode) => (
                   <li key={backupCode}>{backupCode}</li>

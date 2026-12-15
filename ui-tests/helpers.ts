@@ -301,26 +301,20 @@ export const PASSWORD_STEP_HINTS = [
   { name: "password", type: "password", autocomplete: "current-password" },
 ];
 
-/** The page's GrayText system color, as computed: what a disabled control shows under forced colors. */
-export async function grayText(page: Page) {
-  return page.evaluate(() => {
+/** The page's system color `keyword` as computed, e.g. GrayText, what a disabled control shows under forced colors. */
+export async function systemColor(page: Page, keyword: "GrayText" | "ButtonFace") {
+  return page.evaluate((keyword) => {
     const probe = document.body.appendChild(document.createElement("span"));
-    probe.style.color = "GrayText";
+    probe.style.color = keyword;
     const { color } = getComputedStyle(probe);
     probe.remove();
     return color;
-  });
+  }, keyword);
 }
 
-/** The page's ButtonFace system color, as computed: the backplate a show-password button gets under forced colors. */
-export async function buttonFace(page: Page) {
-  return page.evaluate(() => {
-    const swatch = document.body.appendChild(document.createElement("span"));
-    swatch.style.backgroundColor = "ButtonFace";
-    const { backgroundColor } = getComputedStyle(swatch);
-    swatch.remove();
-    return backgroundColor;
-  });
+/** A text field's selection, start and end. */
+export async function selection(field: Locator) {
+  return field.evaluate((input: HTMLInputElement) => [input.selectionStart, input.selectionEnd]);
 }
 
 /** Asserts the password field labelled `label` shows its text as typed, or hides it, and that its show button is pressed to match. */

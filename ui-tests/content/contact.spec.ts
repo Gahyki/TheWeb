@@ -1,5 +1,5 @@
 import { expect, type Page, type Route, test } from "@playwright/test";
-import { expectNormalLetterSpacing, grayText } from "../helpers";
+import { expectNormalLetterSpacing, systemColor } from "../helpers";
 
 const MESSAGE = "A thoughtful message with plenty of length to pass validation.";
 const DEFAULT_ERROR = "The contact form is unavailable right now. Please try again later.";
@@ -238,7 +238,7 @@ test.describe("the Send button", () => {
     await expect(send).toHaveCSS("opacity", "0.4");
     await page.emulateMedia({ forcedColors: "active" });
     await expect(send).toHaveCSS("opacity", "1");
-    const gray = await grayText(page);
+    const gray = await systemColor(page, "GrayText");
     await expect(send).toHaveCSS("color", gray);
     await expect(send).toHaveCSS("border-top-color", gray);
   });

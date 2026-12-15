@@ -1,11 +1,10 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { labelClasses, revealClasses, revealRoom } from "../fields";
+import { labelClasses, showButtonClasses, showButtonRoom } from "../fields";
 
 /**
- * A password field with a button that shows the password as text. It hides again on submit and as the
- * page goes away, so no browser sends, saves or restores it as text; a new step or a closed dialog
- * unmounts it.
+ * A password field with a button that shows the password as text. It hides again on submit, before the
+ * request, and when the page is hidden or goes away; a new step or a closed dialog unmounts it.
  */
 export function PasswordField({
   label,
@@ -30,16 +29,19 @@ export function PasswordField({
 }) {
   const id = useId();
   const inputRef = useRef<HTMLInputElement>(null);
-  const [revealed, setRevealed] = useState(false);
+  const [asText, setAsText] = useState(false);
 
   useEffect(() => {
     const form = inputRef.current?.form;
-    const hide = () => flushSync(() => setRevealed(false));
+    const hide = () => flushSync(() => setAsText(false));
+    const hideWithPage = () => document.visibilityState === "hidden" && hide();
     form?.addEventListener("submit", hide);
     window.addEventListener("pagehide", hide);
+    document.addEventListener("visibilitychange", hideWithPage);
     return () => {
       form?.removeEventListener("submit", hide);
       window.removeEventListener("pagehide", hide);
+      document.removeEventListener("visibilitychange", hideWithPage);
     };
   }, []);
 
@@ -54,21 +56,21 @@ export function PasswordField({
           name={name}
           data-first={first || undefined}
           autoComplete={autoComplete}
-          type={revealed ? "text" : "password"}
+          type={asText ? "text" : "password"}
           autoCapitalize="none"
           autoCorrect="off"
           spellCheck={false}
           required
           aria-invalid={invalid || undefined}
           aria-describedby={describedBy}
-          className={`${field} ${revealRoom(large)} [&::-ms-reveal]:hidden`}
+          className={`${field} ${showButtonRoom(large)} [&::-ms-reveal]:hidden`}
         />
         <button
           type="button"
-          aria-pressed={revealed}
+          aria-pressed={asText}
           aria-controls={id}
-          className={revealClasses(large)}
-          onClick={() => setRevealed(!revealed)}
+          className={showButtonClasses(large)}
+          onClick={() => setAsText(!asText)}
         >
           {/* An eye, struck through while the password shows. */}
           <svg
@@ -82,7 +84,7 @@ export function PasswordField({
           >
             <path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12Z" />
             <circle cx="12" cy="12" r="2.75" />
-            {revealed && <path d="M4 20 20 4" />}
+            {asText && <path d="M4 20 20 4" />}
           </svg>
           <span className="sr-only">Show {label.toLowerCase()}</span>
         </button>

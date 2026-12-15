@@ -12,6 +12,7 @@ import {
   fillHints,
   PASSWORD_STEP_HINTS,
   readSun,
+  selection,
   tab,
   tabBarTop,
   waitForArrival,
@@ -112,10 +113,6 @@ async function toCodeStep(dialog: Locator) {
 async function submitCode(dialog: Locator, code: string) {
   await dialog.getByLabel("Code").fill(code);
   await dialog.getByRole("button", { name: "Verify" }).click();
-}
-
-async function selection(field: Locator) {
-  return field.evaluate((input: HTMLInputElement) => [input.selectionStart, input.selectionEnd]);
 }
 
 /** The status's height on screen: 0 while what it says is for screen readers only. */

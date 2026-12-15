@@ -9,6 +9,7 @@ import {
   expectTouchSized,
   fillHints,
   readQrShot,
+  selection,
   waitForArrival,
   waitForSunPhase,
 } from "../helpers";
@@ -183,10 +184,7 @@ test("a short, long or mismatched password sends nothing, says why, and selects 
     await expect(dialog.getByRole("alert")).toHaveText(LENGTH);
     await expect(password).toHaveAttribute("aria-invalid", "true");
     await expect(password).toBeFocused();
-    expect(await password.evaluate((input: HTMLInputElement) => [input.selectionStart, input.selectionEnd])).toEqual([
-      0,
-      typed.length,
-    ]);
+    expect(await selection(password)).toEqual([0, typed.length]);
   }
   await password.fill(PASSWORD);
   await repeat.fill(`${PASSWORD}!`);
@@ -269,10 +267,7 @@ test("Continue hides both passwords again; a mismatch still marks, focuses and s
   await expect(repeat).toHaveAttribute("aria-invalid", "true");
   await expect(repeat).toHaveAccessibleDescription("The passwords don't match.");
   await expect(repeat).toBeFocused();
-  expect(await repeat.evaluate((input: HTMLInputElement) => [input.selectionStart, input.selectionEnd])).toEqual([
-    0,
-    PASSWORD.length + 1,
-  ]);
+  expect(await selection(repeat)).toEqual([0, PASSWORD.length + 1]);
   await expect(password).toHaveAccessibleDescription(`The passwords don't match. ${LENGTH}`);
 
   await repeat.fill(PASSWORD);

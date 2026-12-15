@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { readdir, readFile } from "node:fs/promises";
-import { sep } from "node:path";
+import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, sep } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
@@ -28,18 +29,24 @@ function testIds(suite: Suite, parents: string[]): string[] {
 
 /** Playwright's test list, one entry per test: for `group`, the one CI job's (UI_GROUP); else the whole suite's. */
 async function listTests(group?: string): Promise<{ file: string; ids: string[] }[]> {
-  const env = { ...process.env };
+  // Its own compile cache: in a shared one, a listing can read a source map mid-rewrite and list wrong lines.
+  const cache = await mkdtemp(join(tmpdir(), "ui-groups-"));
+  const env: NodeJS.ProcessEnv = { ...process.env, PLAYWRIGHT_TRANSFORM_CACHE_DIR: cache };
   delete env.UI_GROUP;
   if (group) {
     env.UI_GROUP = group;
   }
-  const { stdout } = await promisify(execFile)(
-    process.execPath,
-    [playwright, "test", "--list", "--reporter=json"],
-    { cwd: root, env, maxBuffer: 64 * 1024 * 1024 },
-  );
-  const report: { suites: Suite[] } = JSON.parse(stdout);
-  return report.suites.map((suite) => ({ file: suite.title, ids: testIds(suite, []) }));
+  try {
+    const { stdout } = await promisify(execFile)(
+      process.execPath,
+      [playwright, "test", "--list", "--reporter=json"],
+      { cwd: root, env, maxBuffer: 64 * 1024 * 1024 },
+    );
+    const report: { suites: Suite[] } = JSON.parse(stdout);
+    return report.suites.map((suite) => ({ file: suite.title, ids: testIds(suite, []) }));
+  } finally {
+    await rm(cache, { recursive: true, force: true });
+  }
 }
 
 test("every spec sits in a group folder, none at the root", async () => {

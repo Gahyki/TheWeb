@@ -7,7 +7,7 @@ import { generateRandomString, symmetricEncrypt } from "better-auth/crypto";
 import { parseAuthConfig } from "../server/authConfig.js";
 import { createAuth } from "../server/betterAuth.js";
 import { runInviteScript } from "../scripts/inviteCommand.js";
-import { createOwnerIfMissing, requireOwner, resetOwner, signOutEverywhere } from "../scripts/ownerSetup.js";
+import { checkOwner, createOwnerIfMissing, requireOwner, resetOwner, signOutEverywhere } from "../scripts/ownerSetup.js";
 import {
   authEnv,
   cookieHeader,
@@ -98,6 +98,7 @@ describe("db/migrations on Postgres", { skip: skipPostgres }, () => {
     await assert.rejects(signOutEverywhere(unmigrated, OWNER_EMAIL), toMigrate);
     await assert.rejects(createOwnerIfMissing(unmigrated, OWNER_EMAIL, prompts), toMigrate);
     await assert.rejects(resetOwner(unmigrated, settings.config, prompts), toMigrate);
+    await assert.rejects(checkOwner(unmigrated, settings.config, prompts, { fetch: async () => assert.fail("sent a request") }), toMigrate);
     await assert.rejects(runInviteScript(unmigrated, settings.config, ["member@example.com"], (text) => prompts.say(text)), toMigrate);
     assert.deepEqual([prompts.asked, prompts.said], [[], []]);
     assert.equal((await pool.query('select 1 from "verification"')).rowCount, 0);

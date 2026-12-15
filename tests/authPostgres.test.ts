@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { after, before, describe, test } from "node:test";
-import { UNREADABLE_TOTP_SECRET } from "../server/authLog.js";
+import { after, before, describe, type TestContext, test } from "node:test";
+import { UNREADABLE_MEMBER_TOTP_SECRET, UNREADABLE_TOTP_SECRET } from "../server/authLog.js";
 import { createPool } from "../server/betterAuth.js";
 import { resetOwner } from "../scripts/ownerSetup.js";
 import { takeBudget } from "../server/signInBudget.js";
@@ -188,11 +188,34 @@ describe("owner sign-in on Postgres", { skip: !databaseUrl && !process.env.GITHU
     assert.equal((await harness.me(cookieHeader(cookies))).status, 200);
   });
 
+  /** Registers `email` through a site with `secret`, so a site with that secret reads the member's TOTP secret. */
+  const registerWith = async (t: TestContext, secret: string, email: string) => {
+    const site = await startAuthApi(pool, { ...authEnv(), BETTER_AUTH_SECRET: secret });
+    t.after(() => site.api.close());
+    await site.registerMember(email, "a member's long passphrase");
+  };
+  /** Each member's user, TOTP secret and session count, to compare before and after. */
+  const memberRows = async () =>
+    (
+      await pool?.query(
+        'select u."id", u."email", f."secret", (select count(*)::int from "session" s where s."userId" = u."id") as "sessions"' +
+          ` from "user" u join "twoFactor" f on f."userId" = u."id" where u."role" = 'member' order by u."email"`,
+      )
+    )?.rows;
+  const lines = (errors: { mock: { calls: { arguments: unknown[] }[] } }, line: string) =>
+    errors.mock.calls.filter((call) => call.arguments[0] === line).length;
+
   test("npm run owner:check signs in on the live site, and exits 1 when production or this terminal can't read the TOTP secret", async (t) => {
     const errors = t.mock.method(console, "error", () => {});
     const sameSecret = await startLiveSite(pool, { BETTER_AUTH_SECRET: harness.config.secret });
-    const otherSecret = await startLiveSite(pool);
+    const otherKey = randomBytes(32).toString("hex");
+    const otherSecret = await startLiveSite(pool, { BETTER_AUTH_SECRET: otherKey });
     t.after(() => Promise.all([sameSecret.close(), otherSecret.close()]));
+    // A member on each secret; the check signs in the owner alone.
+    await harness.registerMember("first.member@example.com", "a member's long passphrase");
+    await registerWith(t, otherKey, "second.member@example.com");
+    const members = await memberRows();
+    assert.equal(members?.length, 2);
     // Only what the script needs, so nothing from this shell reaches it.
     const env = {
       BETTER_AUTH_URL: sameSecret.baseUrl,
@@ -215,17 +238,19 @@ describe("owner sign-in on Postgres", { skip: !databaseUrl && !process.env.GITHU
     ]);
     assert.equal(refused.code, 1, refused.output);
     assert.match(refused.output, /\nThe check failed\. Production couldn't check the code\./);
-    assert.equal(errors.mock.calls.filter((call) => call.arguments[0] === UNREADABLE_TOTP_SECRET).length, 1);
+    assert.deepEqual([lines(errors, UNREADABLE_TOTP_SECRET), lines(errors, UNREADABLE_MEMBER_TOTP_SECRET)], [1, 0]);
 
     const unread = await runScript("check-owner", { ...env, BETTER_AUTH_SECRET: randomBytes(32).toString("hex") }, []);
     assert.equal(unread.code, 1, unread.output);
     assert.match(unread.output, /Error: This BETTER_AUTH_SECRET can't read the TOTP secret, so it isn't the secret used at setup\./);
     assert.doesNotMatch(unread.output, /Password for/);
+    assert.deepEqual(await memberRows(), members);
   });
 
   test("npm run owner:create and owner:reset exit 1 after the backup codes when production can't use the setup", async (t) => {
-    t.mock.method(console, "error", () => {});
-    const otherSecret = await startLiveSite(pool);
+    const errors = t.mock.method(console, "error", () => {});
+    const otherKey = randomBytes(32).toString("hex");
+    const otherSecret = await startLiveSite(pool, { BETTER_AUTH_SECRET: otherKey });
     t.after(() => otherSecret.close());
     const env = {
       BETTER_AUTH_URL: otherSecret.baseUrl,
@@ -240,7 +265,12 @@ describe("owner sign-in on Postgres", { skip: !databaseUrl && !process.env.GITHU
 
     // The scripts send no client IP, so Better Auth puts their sign-ins in one shared bucket: 3 per 10 s.
     const freshLimits = () => pool?.query('delete from "rateLimit"');
-    await pool?.query('delete from "user"');
+    // Emptied heaps keep rows in the order they're written: a member production reads, one it can't, then the owner.
+    // So a read of any one row would find a member's.
+    await pool?.query('truncate "user" cascade');
+    await registerWith(t, otherKey, "readable.member@example.com");
+    await harness.registerMember("unreadable.member@example.com", "a member's long passphrase");
+    const members = await memberRows();
     await freshLimits();
     const created = await runScript("create-owner", env, ["a third long passphrase", "a third long passphrase", code, host]);
     assert.equal(created.code, 1, created.output);
@@ -253,5 +283,8 @@ describe("owner sign-in on Postgres", { skip: !databaseUrl && !process.env.GITHU
     assert.equal(reset.code, 1, reset.output);
     assert.match(reset.output, /\nDeleting the account\. If this stops before it prints the backup codes, run npm run owner:create to finish\./);
     assert.match(reset.output, failed);
+    // Each refused code step was the owner's, and the members stay as they were.
+    assert.deepEqual([lines(errors, UNREADABLE_TOTP_SECRET), lines(errors, UNREADABLE_MEMBER_TOTP_SECRET)], [2, 0]);
+    assert.deepEqual(await memberRows(), members);
   });
 });

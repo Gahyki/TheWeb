@@ -5,6 +5,8 @@ import { parseAuthConfig } from "../server/authConfig.js";
 import { createApp } from "../server/app.js";
 import type { SendAlert } from "../server/authLog.js";
 import { createAuth, createPool } from "../server/betterAuth.js";
+import { createInvite } from "../server/inviteStore.js";
+import { REGISTER_FINISH_PATH, REGISTER_START_PATH, type RegisterStartResponse } from "../server/registrationContract.js";
 import { type GlobalBudget, HOUR } from "../server/signInBudget.js";
 import { beginTotpEnrollment, createOwner, finishTotpEnrollment } from "../scripts/ownerSetup.js";
 import { serveAt, startApiServer } from "./apiServer.js";
@@ -125,7 +127,18 @@ export async function startAuthApi(
     return { first, second, cookies: cookiesOf(second) };
   };
 
-  return { api, config: settings.config, scriptAuth, post, me, enrollOwner, setUpOwner, signIn };
+  /** Invites `email` and registers it through this API, as the invitee's browser does; this API's secret encrypts its TOTP secret. */
+  const registerMember = async (email: string, password: string) => {
+    const { token } = await createInvite(await scriptAuth.$context, settings.config.ownerEmail, email);
+    const { totpURI } = (await (await post(REGISTER_START_PATH, { token })).json()) as RegisterStartResponse;
+    const finished = await post(REGISTER_FINISH_PATH, { token, password, code: totpCode(totpURI) });
+    if (finished.status !== 200) {
+      throw new Error(`Registration answered ${finished.status}.`);
+    }
+    return { email, password, totpURI };
+  };
+
+  return { api, config: settings.config, scriptAuth, post, me, enrollOwner, setUpOwner, signIn, registerMember };
 }
 
 /**

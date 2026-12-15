@@ -3,7 +3,7 @@ import { BASE_ERROR_CODES } from "@better-auth/core/error";
 import { normalizeIP } from "@better-auth/core/utils/ip";
 import { TWO_FACTOR_ERROR_CODES } from "better-auth/plugins/two-factor";
 import type { Request, Response } from "express";
-import { type Auth, type AuthAdapter, codeStepAccountOf, SECOND_FACTOR_PATHS } from "./betterAuth.js";
+import { type Auth, type AuthAdapter, type CodeStepUser, codeStepUserOf, roleOf, SECOND_FACTOR_PATHS } from "./betterAuth.js";
 import { type AccountRole, REGISTER_FINISH_PATH, REGISTER_PATHS, type RegisterErrorCode } from "./registrationContract.js";
 import { HOUR, takeSlot } from "./signInBudget.js";
 import { decryptTotpSecret } from "./totpSecret.js";
@@ -30,6 +30,8 @@ const REGISTER_OWN_ROW: ReadonlySet<string> = new Set([
 ]);
 export const UNREADABLE_TOTP_SECRET =
   "Sign-in: BETTER_AUTH_SECRET can't read the owner's TOTP secret; it isn't the secret used at setup. See Recovery in docs/owner-sign-in.md.";
+export const UNREADABLE_MEMBER_TOTP_SECRET =
+  "Sign-in: BETTER_AUTH_SECRET can't read this member's TOTP secret; it isn't the secret used when they registered. See Members in docs/owner-sign-in.md.";
 
 export type SendAlert = (subject: string, text: string) => Promise<void>;
 
@@ -143,12 +145,15 @@ function answerOf(body: string, path: string, status: number): Answer {
 }
 
 /** After a code check's 500: Better Auth logs only "invalid tag" when the secret is wrong, so say it plainly. */
-async function explainCodeCheckFault(auth: Auth) {
+async function explainCodeCheckFault(auth: Auth, user: CodeStepUser) {
   const context = await auth.$context;
-  // The one account's row, found without AUTH_OWNER_EMAIL, so a wrong one there doesn't hide the line.
-  const [totp] = await context.adapter.findMany<{ secret: string }>({ model: "twoFactor", limit: 1 });
+  const totp = await context.adapter.findOne<{ secret: string }>({
+    model: "twoFactor",
+    where: [{ field: "userId", value: user.id }],
+  });
   if (totp && (await decryptTotpSecret(context, totp.secret)) === undefined) {
-    console.error(UNREADABLE_TOTP_SECRET);
+    // The stored role, not AUTH_OWNER_EMAIL, so a wrong one there doesn't hide or change the line.
+    console.error(user.role === "owner" ? UNREADABLE_TOTP_SECRET : UNREADABLE_MEMBER_TOTP_SECRET);
   }
 }
 
@@ -164,7 +169,8 @@ export function createSignInLog(sendAlert: SendAlert | undefined, ownerEmail: st
       return owner ? "owner" : status === 200 ? "member" : null;
     }
     if (SECOND_FACTOR_PATHS.has(path)) {
-      return (webRequest && codeStepAccountOf(webRequest)) ?? null;
+      const user = webRequest && codeStepUserOf(webRequest);
+      return user && ownerEmail !== undefined ? roleOf(user, ownerEmail) : null;
     }
     return path === REGISTER_FINISH_PATH && status === 200 ? "member" : null;
   }
@@ -245,9 +251,11 @@ export function createSignInLog(sendAlert: SendAlert | undefined, ownerEmail: st
     logged.handler = async (webRequest) => {
       const answer = await auth.handler(webRequest);
       response.end = end as Response["end"];
-      if (answer.status === 500 && SECOND_FACTOR_PATHS.has(path)) {
+      // Set only for code checks.
+      const user = codeStepUserOf(webRequest);
+      if (answer.status === 500 && user) {
         // The answer stays Better Auth's; a failed look-up only loses the line.
-        await explainCodeCheckFault(auth).catch(() => {});
+        await explainCodeCheckFault(auth, user).catch(() => {});
       }
       await log(answer.status, answerOf(await answer.clone().text(), path, answer.status), webRequest);
       return answer;

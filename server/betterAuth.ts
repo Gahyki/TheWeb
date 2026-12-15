@@ -69,11 +69,14 @@ export type AuthMode = "http" | "script";
 
 type HookContext = Parameters<Parameters<typeof createAuthMiddleware>[0]>[0];
 
-/** The account of each code check, worked out before Better Auth answers it; keyed by the request auth.handler got. */
-const codeStepAccounts = new WeakMap<Request, AccountRole | null>();
+/** The user a code check is for, as the database has it. */
+export type CodeStepUser = { id: string; email: string; role?: unknown };
 
-/** The code check's account, for the sign-in log: undefined when Better Auth never saw the request. */
-export const codeStepAccountOf = (request: Request) => codeStepAccounts.get(request);
+/** The user of each code check, worked out before Better Auth answers it; keyed by the request auth.handler got. */
+const codeStepUsers = new WeakMap<Request, CodeStepUser | null>();
+
+/** The code check's user, for the sign-in log: undefined when Better Auth never saw the request, null when it found none. */
+export const codeStepUserOf = (request: Request) => codeStepUsers.get(request);
 
 /** The owner's email only as the owner, and every other email only as a member; null for any other account. */
 export function roleOf(user: { email: string; role?: unknown } | null | undefined, ownerEmail: string): AccountRole | null {
@@ -87,20 +90,20 @@ export function roleOf(user: { email: string; role?: unknown } | null | undefine
  * Whose code this is, the way the two-factor plugin picks: the live session's user, else the
  * pending sign-in's. Read only, and an unsigned cookie stops before the database.
  */
-async function codeStepAccount(context: HookContext, ownerEmail: string) {
+async function codeStepUser(context: HookContext): Promise<CodeStepUser | null> {
   try {
     const { authCookies, createAuthCookie, internalAdapter, secret } = context.context;
     const sessionToken = await context.getSignedCookie(authCookies.sessionToken.name, secret);
     const live = sessionToken ? await internalAdapter.findSession(sessionToken) : null;
     if (live && new Date(live.session.expiresAt).getTime() > Date.now()) {
-      return roleOf(live.user, ownerEmail);
+      return live.user;
     }
     const pending = await context.getSignedCookie(createAuthCookie("two_factor").name, secret);
     const verification = pending ? await internalAdapter.findVerificationValue(pending) : null;
     if (!verification || new Date(verification.expiresAt).getTime() <= Date.now()) {
       return null;
     }
-    return roleOf(await internalAdapter.findUserById(verification.value), ownerEmail);
+    return await internalAdapter.findUserById(verification.value);
   } catch {
     return null;
   }
@@ -192,7 +195,7 @@ export function createAuthOptions(
           throw new APIError("BAD_REQUEST", { message: "Trusted devices are disabled." });
         }
         if (mode === "http" && SECOND_FACTOR_PATHS.has(context.path) && context.request) {
-          codeStepAccounts.set(context.request, await codeStepAccount(context, config.ownerEmail));
+          codeStepUsers.set(context.request, await codeStepUser(context));
         }
       }),
     },

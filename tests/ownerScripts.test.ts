@@ -8,6 +8,7 @@ import { parseAuthConfig } from "../server/authConfig.js";
 import { type Auth, createAuth } from "../server/betterAuth.js";
 import {
   beginTotpEnrollment,
+  checkOwner,
   createOwner,
   createOwnerIfMissing,
   finishTotpEnrollment,
@@ -108,6 +109,8 @@ const silent = {
   ask: async (question: string) => assert.fail(`asked ${question}`),
   askNewPassword: async (label: string) => assert.fail(`asked ${label}`),
 };
+/** owner:check's live check, failing the test if it sends anything. */
+const sendsNothing = { fetch: async () => assert.fail("sent a request") };
 
 const sessionsOf = async (auth: Auth, userId: string) =>
   (await auth.$context).adapter.count({ model: "session", where: [{ field: "userId", value: userId }] });
@@ -133,6 +136,7 @@ function ownerScopingTests(open: () => Promise<BetterAuthOptions["database"]>) {
       await assert.rejects(beginTotpEnrollment(auth, member, MEMBER_PASSWORD), notOwner(member));
       await assert.rejects(createOwnerIfMissing(auth, member, silent), notOwner(member));
       await assert.rejects(resetOwner(auth, { ...config, ownerEmail: member }, silent), notOwner(member));
+      await assert.rejects(checkOwner(auth, { ...config, ownerEmail: member }, silent, sendsNothing), notOwner(member));
       assert.equal(await rowsOf(auth, [ownerId, ...memberIds]), unchanged);
     });
 
@@ -200,6 +204,7 @@ function ownerScopingTests(open: () => Promise<BetterAuthOptions["database"]>) {
       const create = { message: `No account for ${OWNER_EMAIL}. Run npm run owner:create.` };
       await assert.rejects(requireOwner(auth, OWNER_EMAIL), create);
       await assert.rejects(signOutEverywhere(auth, OWNER_EMAIL), create);
+      await assert.rejects(checkOwner(auth, config, silent, sendsNothing), create);
       await assert.rejects(createOwner(auth, MEMBERS[1], NEW_PASSWORD), {
         message: `An account already exists for ${MEMBERS[1]}.`,
       });
@@ -222,6 +227,7 @@ function ownerScopingTests(open: () => Promise<BetterAuthOptions["database"]>) {
       await assert.rejects(signOutEverywhere(auth, OWNER_EMAIL), told);
       await assert.rejects(createOwnerIfMissing(auth, OWNER_EMAIL, silent), told);
       await assert.rejects(resetOwner(auth, config, silent), told);
+      await assert.rejects(checkOwner(auth, config, silent, sendsNothing), told);
       assert.equal(await rowsOf(auth, [user.id, ...memberIds]), unchanged);
     });
 

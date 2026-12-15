@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
 import { memoryAdapter } from "better-auth/adapters/memory";
 import { parseAuthConfig } from "../server/authConfig.js";
-import { codeStepAccountOf, createAuth } from "../server/betterAuth.js";
+import { codeStepUserOf, createAuth, roleOf } from "../server/betterAuth.js";
 import { createOwner } from "../scripts/ownerSetup.js";
 import { newInviteToken } from "../server/inviteStore.js";
 import { REGISTER_CHECK_PATH, REGISTER_FINISH_PATH, REGISTER_START_PATH } from "../server/registrationContract.js";
@@ -298,7 +298,7 @@ describe("counted rows in the sign-in log", () => {
   });
 });
 
-describe("working out a code check's account", () => {
+describe("working out a code check's user", () => {
   test("uses the very Request auth.handler got, and a made-up cookie reads nothing", async () => {
     const db = emptyMemoryDb();
     const reads: string[] = [];
@@ -332,8 +332,9 @@ describe("working out a code check's account", () => {
     const session = cookieHeader(cookiesOf(signIn));
     const request = send(TOTP, { code: "123456" }, session);
     await auth.handler(request);
-    assert.equal(codeStepAccountOf(request), "owner");
-    assert.equal(codeStepAccountOf(send(TOTP, { code: "123456" }, session)), undefined);
+    assert.equal(codeStepUserOf(request)?.email, OWNER_EMAIL);
+    assert.equal(roleOf(codeStepUserOf(request), OWNER_EMAIL), "owner");
+    assert.equal(codeStepUserOf(send(TOTP, { code: "123456" }, session)), undefined);
 
     // A member row with the owner's email can't be made through registration; if one were, its codes still mail.
     const { internalAdapter, password } = await createAuth(settings.config, database, "script").$context;
@@ -343,14 +344,15 @@ describe("working out a code check's account", () => {
     const oddSession = cookieHeader(cookiesOf(await auth.handler(send("/sign-in/email", { email: OWNER_EMAIL, password: OWNER_PASSWORD }))));
     const oddCheck = send(TOTP, { code: "123456" }, oddSession);
     await auth.handler(oddCheck);
-    assert.equal(codeStepAccountOf(oddCheck), null);
+    assert.equal(codeStepUserOf(oddCheck)?.id, odd.id);
+    assert.equal(roleOf(codeStepUserOf(oddCheck), OWNER_EMAIL), null);
 
     for (const cookie of ["better-auth.session_token=x", "better-auth.two_factor=x", `better-auth.two_factor=x.${"A".repeat(43)}=`]) {
       reads.length = 0;
       const junk = send(TOTP, { code: "123456" }, cookie);
       const answer = await auth.handler(junk);
       assert.equal(answer.status, 401, await answer.clone().text());
-      assert.equal(codeStepAccountOf(junk), null);
+      assert.equal(codeStepUserOf(junk), null);
       assert.deepEqual(reads, [], cookie);
     }
   });

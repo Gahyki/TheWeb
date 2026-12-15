@@ -154,12 +154,18 @@ describe("the live check", () => {
     assert.deepEqual(sent, signedIn);
     assert.equal(db.session.length, 0);
     assert.deepEqual(alerts, ["Owner sign-in"]);
-    // The sign-in log can tell the check's rows from others'.
-    const rows = db.authEvent as unknown as { userAgent: string }[];
+    // The sign-in log can tell the check's rows from others', and has them as the owner's.
+    const rows = db.authEvent as unknown as { userAgent: string; account: string | null }[];
     assert.deepEqual(
-      rows.map((row) => row.userAgent),
-      [LIVE_CHECK_USER_AGENT, LIVE_CHECK_USER_AGENT],
+      rows.map((row) => [row.userAgent, row.account]),
+      [
+        [LIVE_CHECK_USER_AGENT, "owner"],
+        [LIVE_CHECK_USER_AGENT, "owner"],
+      ],
     );
+    // One of the sign-in budget's, and none of registration's.
+    const budgets = (db.rateLimit as unknown as { key: string }[]).map((row) => row.key).filter((key) => key.startsWith("global|"));
+    assert.ok(budgets.length > 0 && budgets.every((key) => key.startsWith("global|/sign-in/email|")), budgets.join());
   });
 
   test("production with another BETTER_AUTH_SECRET: says to copy this terminal's into Vercel", async (t) => {
@@ -173,8 +179,8 @@ describe("the live check", () => {
       "Production couldn't check the code. Most likely its BETTER_AUTH_SECRET isn't this terminal's, which encrypted" +
         ` the TOTP secret; Vercel's runtime logs then say "Sign-in: BETTER_AUTH_SECRET can't read the owner's TOTP secret".` +
         " To fix it, copy this terminal's BETTER_AUTH_SECRET into Vercel exactly (Production), redeploy, then run" +
-        " npm run owner:check. If Vercel's value must stay, put it in this terminal instead and run npm run owner:reset;" +
-        " type rotated when it asks. Either way, keep the value you choose in your password manager too, so only one secret exists." +
+        " npm run owner:check. That locks out members who registered with Vercel's value. To keep them, or if Vercel's" +
+        " value must stay, put it in this terminal instead and run npm run owner:reset; type rotated when it asks. Either way, keep the value you choose in your password manager too, so only one secret exists." +
         " If the logs show a database error for this request instead, fix that, then run npm run owner:check.",
     );
     assert.deepEqual(sent, [signedIn[0], "POST /api/auth/two-factor/verify-totp 500"]);
@@ -439,8 +445,9 @@ describe("the live check", () => {
         "Production couldn't check the code (Vercel request ID iad1::abcd1-1765778400000-0123456789ab). Most likely its" +
           " BETTER_AUTH_SECRET isn't this terminal's, which encrypted the TOTP secret; Vercel's runtime logs then say" +
           ` "Sign-in: BETTER_AUTH_SECRET can't read the owner's TOTP secret". To fix it, copy this terminal's BETTER_AUTH_SECRET` +
-          ` into Vercel exactly (Production), redeploy, ${after} If Vercel's value must stay, put it in this terminal instead and` +
-          " run npm run owner:reset; type rotated when it asks. Either way, keep the value you choose in your password manager" +
+          ` into Vercel exactly (Production), redeploy, ${after} That locks out members who registered with Vercel's value. To keep` +
+          " them, or if Vercel's value must stay, put it in this terminal instead and run npm run owner:reset; type rotated when" +
+          " it asks. Either way, keep the value you choose in your password manager" +
           ` too, so only one secret exists. If the logs show a database error for this request instead, fix that, ${after}`,
       ],
       // Express's own 500, and a platform error page: not Better Auth's empty one.
@@ -622,14 +629,20 @@ describe("owner:create, owner:reset and owner:check, against production", () => 
     }
   };
 
-  test("owner:create checks production after the backup codes, once the owner types its host", async (t) => {
+  test("owner:create draws the QR code, then checks production after the backup codes, once the owner types its host", async (t) => {
     await startWith();
     const config = await site(t);
-    const prompts = ownerAnswers(OWNER_PASSWORD);
+    const owner = ownerAnswers(OWNER_PASSWORD);
+    const prompts = { ...owner, showQr: (uri: string) => void owner.log.push(`QR: ${uri}`) };
     const { sent, fetch } = client();
     const password = await createOwnerIfMissing(terminal.scriptAuth, OWNER_EMAIL, prompts);
     assert.equal(await finishSetup(terminal.scriptAuth, config, password, prompts, { fetch }), true);
     assert.deepEqual(sent, signedIn);
+    // Once, right after the "Add this" line, for the key it enrolls.
+    const drawn = prompts.log.flatMap((line, index) => (line.startsWith("QR: ") ? [index] : []));
+    assert.equal(drawn.length, 1);
+    assert.match(prompts.log[(drawn[0] ?? 0) - 1] ?? "", /^\nAdd this to your authenticator app/);
+    assert.equal(prompts.log[drawn[0] ?? 0]?.slice(4), prompts.log.join("\n").match(/URI: (\S+)/)?.[1]);
     const checking = backupCodesEnd(prompts.log) + 1;
     assert.deepEqual(prompts.log.slice(checking), [
       `\nChecking that ${config.baseURL} signs owner@example.com in with this setup. It sends the password and a TOTP code` +

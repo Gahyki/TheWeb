@@ -8,9 +8,9 @@ export const fieldClasses = (large: boolean, { tight = false }: { tight?: boolea
     large ? `${tight ? "px-3" : "px-4"} py-3 text-base` : "px-3 py-2 text-sm"
   }`;
 
-/** A password field's show button, over the field's right end; revealRoom keeps the typed text clear of it. Under forced colors it gets a backplate, as text does. */
+/** A password field's show button, over the field's right end; revealRoom keeps the typed text clear of it. Under forced colors it gets a backplate, as text does, inside the field's border. */
 export const revealClasses = (large: boolean) =>
-  `absolute inset-y-0 right-0 flex items-center justify-center text-white/50 transition-colors hover:text-white focus:outline-hidden focus:forced-colors:-outline-offset-2 focus-visible:text-white focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-white/60 forced-colors:bg-[ButtonFace] ${
+  `absolute inset-y-0 right-0 forced-colors:inset-y-px forced-colors:right-px flex items-center justify-center text-white/50 transition-colors hover:text-white focus:outline-hidden focus:forced-colors:-outline-offset-2 focus-visible:text-white focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-white/60 forced-colors:bg-[ButtonFace] ${
     large ? "w-11" : "w-10"
   }`;
 

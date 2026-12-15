@@ -75,11 +75,26 @@ test("on a phone, the registration's two show buttons are 44px+ targets in their
   await expectPasswordShown(dialog, "Password", true);
 });
 
-test("on a phone under forced colors, the show buttons draw their focus outline inside their fields", async ({ page }) => {
-  await page.emulateMedia({ forcedColors: "active" });
+test("on a phone under forced colors, the show buttons sit inside their fields' borders, still 44px+, and draw their focus outline inside", async ({
+  page,
+}) => {
+  // Dark, where ButtonFace matches Canvas and a backplate over the border would hide it.
+  await page.emulateMedia({ forcedColors: "active", colorScheme: "dark" });
   const dialog = await openRegistration(page);
-  for (const name of ["Show password", "Show repeat password"]) {
-    const show = dialog.getByRole("button", { name, exact: true });
+  for (const label of ["Password", "Repeat password"]) {
+    const field = dialog.getByLabel(label, { exact: true });
+    const show = dialog.getByRole("button", { name: `Show ${label.toLowerCase()}`, exact: true });
+    const border = await field.evaluate((input) => Number.parseFloat(getComputedStyle(input).borderTopWidth));
+    expect(border, "the field has a border").toBeGreaterThan(0);
+    const fieldBox = (await field.boundingBox()) ?? { x: 0, y: 0, width: 0, height: 0 };
+    const showBox = (await show.boundingBox()) ?? { x: 0, y: 0, width: 0, height: 0 };
+    expect([showBox.y, showBox.height, showBox.x + showBox.width], "at the right end, inside the border").toEqual([
+      fieldBox.y + border,
+      fieldBox.height - 2 * border,
+      fieldBox.x + fieldBox.width - border,
+    ]);
+    expect(showBox.width, "44px+ wide").toBeGreaterThanOrEqual(44);
+    expect(showBox.height, "44px+ tall").toBeGreaterThanOrEqual(44);
     await expectOutlineOnFocus(show);
     await expect(show).toHaveCSS("outline-offset", "-2px");
   }

@@ -615,8 +615,13 @@ test("the shown password is kept nowhere: storage, the URL and history don't cha
   await expectPasswordShown(dialog, "Password", true);
   expect(await kept()).toBe(before);
 
-  // As when the browser leaves the page or puts it in its back/forward cache, before it saves the form.
-  await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true })));
+  // As when the browser leaves the page or puts it in its back/forward cache, before it saves the form:
+  // hidden by the time the event returns, not in a later task that may never run.
+  const typeAfterPagehide = await page.evaluate(() => {
+    window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }));
+    return document.querySelector<HTMLInputElement>("input[name=password]")?.type;
+  });
+  expect(typeAfterPagehide).toBe("password");
   await expectPasswordShown(dialog, "Password", false);
   await show.click();
   await page.reload();

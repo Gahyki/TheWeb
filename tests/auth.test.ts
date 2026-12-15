@@ -77,6 +77,20 @@ describe("auth settings", () => {
     });
   }
 
+  test("http is allowed for localhost and *.localhost only, and the database rule is unchanged", () => {
+    for (const url of ["http://localhost:5173", "http://127.0.0.1:4173", "http://app.localhost:4176", "http://site.localhost"]) {
+      const result = parseAuthConfig({ ...valid, BETTER_AUTH_URL: url }, []);
+      assert.ok("config" in result, url);
+      assert.equal(result.config.baseURL, new URL(url).origin);
+    }
+    for (const url of ["http://app.localhost.example.com", "http://applocalhost", "http://localhost.example.com", "http://app.gahyki.com"]) {
+      const result = parseAuthConfig({ ...valid, BETTER_AUTH_URL: url }, []);
+      assert.ok("error" in result, url);
+      assert.match(result.error, /must use https/, url);
+    }
+    assert.ok("error" in parseAuthConfig({ ...valid, DATABASE_URL: "postgres://user:pass@db.localhost/app" }, []));
+  });
+
   test("remote databases get verified TLS; the owner email is normalized", () => {
     const result = parseAuthConfig(
       {
@@ -376,6 +390,48 @@ describe("owner sign-in", () => {
     const response = await harness.me(cookieHeader(cookiesOf(signIn)));
     assert.equal(response.status, 403);
     assert.equal((await response.json()).code, "not_allowed");
+  });
+});
+
+describe("the sign-in origin", () => {
+  const site = "https://www.example.com";
+  const app = "https://app.example.com";
+  const db = emptyMemoryDb();
+  let harness: Awaited<ReturnType<typeof startAuthApi>>;
+  let totpURI: string;
+
+  before(async () => {
+    harness = await startAuthApi(memoryAdapter(db), { ...authEnv(), APP_ORIGIN: site, BETTER_AUTH_URL: app });
+    ({ totpURI } = await harness.setUpOwner());
+  });
+  after(() => harness.api.close());
+
+  test("is BETTER_AUTH_URL's alone: APP_ORIGIN is refused like any other site", async (t) => {
+    t.mock.method(console, "error", () => {});
+    const credentials = { email: OWNER_EMAIL, password: OWNER_PASSWORD };
+    for (const origin of [site, "https://example.com", "http://app.example.com"]) {
+      const response = await harness.post("/sign-in/email", credentials, { origin });
+      assert.equal(response.status, 403, origin);
+      assert.equal((await response.json()).code, "INVALID_ORIGIN", origin);
+      assert.deepEqual(response.headers.getSetCookie(), [], origin);
+    }
+    assert.equal((await harness.post("/sign-in/email", credentials, { origin: app })).status, 200);
+  });
+
+  test("sets host-only cookies: no Domain attribute", async () => {
+    const first = await harness.post("/sign-in/email", { email: OWNER_EMAIL, password: OWNER_PASSWORD }, { origin: app });
+    const second = await harness.post(
+      "/two-factor/verify-totp",
+      { code: totpCode(totpURI) },
+      { cookie: cookieHeader(cookiesOf(first)), origin: app },
+    );
+    assert.equal(second.status, 200);
+    const set = [...first.headers.getSetCookie(), ...second.headers.getSetCookie()];
+    assert.ok(set.some((cookie) => cookie.startsWith("__Secure-better-auth.session_token=")));
+    for (const cookie of set) {
+      assert.doesNotMatch(cookie, /;\s*domain=/i, cookie);
+      assert.match(cookie, /;\s*Path=\/(;|$)/, cookie);
+    }
   });
 });
 

@@ -22,9 +22,10 @@ export function parseBaseUrl(value: string): string {
   } catch {
     throw new Error("BETTER_AUTH_URL must be an absolute URL.");
   }
-  const loopback = LOOPBACK_HOSTS.has(url.hostname);
-  if (url.protocol !== "https:" && !(url.protocol === "http:" && loopback)) {
-    throw new Error("BETTER_AUTH_URL must use https (http is allowed only for localhost).");
+  // Browsers send *.localhost to this machine too, which local two-host runs use.
+  const local = LOOPBACK_HOSTS.has(url.hostname) || url.hostname.endsWith(".localhost");
+  if (url.protocol !== "https:" && !(url.protocol === "http:" && local)) {
+    throw new Error("BETTER_AUTH_URL must use https (http is allowed only for localhost and *.localhost).");
   }
   if (url.pathname !== "/" || url.search || url.hash || url.username || url.password) {
     throw new Error("BETTER_AUTH_URL must be a bare origin, e.g. https://example.com.");

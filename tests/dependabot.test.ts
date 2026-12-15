@@ -32,3 +32,15 @@ test("every Better Auth and pg package in package.json is in the auth group", as
     assert.ok(patterns.some((pattern) => pattern.test(name)), `${name} is in the auth group`);
   }
 });
+
+test("@better-auth/utils is the version better-auth pins, so one copy is installed", async () => {
+  const utils = "@better-auth/utils";
+  const manifest = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8"));
+  const { packages } = JSON.parse(await readFile(new URL("../package-lock.json", import.meta.url), "utf8"));
+  const pinned = packages["node_modules/better-auth"].dependencies[utils];
+  assert.equal(manifest.dependencies[utils], pinned, `set ${utils} in package.json to ${pinned}, better-auth's version`);
+  assert.deepEqual(
+    Object.keys(packages).filter((path) => path.endsWith(`node_modules/${utils}`)),
+    [`node_modules/${utils}`],
+  );
+});

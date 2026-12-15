@@ -8,6 +8,9 @@ updates:
     # Auto-merged updates run next to the production auth secrets; give bad releases time to be pulled.
     cooldown:
       default-days: 7
+    # Pinned to better-auth's own version; bump it with better-auth (tests/dependabot.test.ts).
+    ignore:
+      - dependency-name: "@better-auth/utils"
     groups:
       # Majors for lockstep ecosystems must land in ONE PR — separate
       # vite/plugin-react PRs deadlock on each other's peer ranges.

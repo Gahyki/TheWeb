@@ -356,4 +356,35 @@ describe("working out a code check's user", () => {
       assert.deepEqual(reads, [], cookie);
     }
   });
+
+  test("the owner's account that an older owner script left a member: its codes get no account in the log, and still mail", async () => {
+    const db = emptyMemoryDb();
+    const sent: string[] = [];
+    const harness = await startRegistrationApi(memoryAdapter(db), {
+      env: { ...authEnv(), TRUST_PROXY_HOPS: "1" },
+      sendAlert: async (subject) => {
+        sent.push(subject);
+      },
+    });
+    try {
+      const { totpURI } = await harness.setUpOwner();
+      const owner = (db.user as unknown as Row[]).find((row) => row.email === OWNER_EMAIL);
+      assert.ok(owner);
+      owner.role = "member";
+      assert.equal((await harness.signIn(OWNER_EMAIL, OWNER_PASSWORD, { path: TOTP, code: wrongCode(totpURI) })).second.status, 401);
+      assert.equal((await harness.signIn(OWNER_EMAIL, OWNER_PASSWORD, { path: TOTP, code: totpCode(totpURI) })).second.status, 200);
+      assert.deepEqual(
+        (db.authEvent as unknown as Row[]).map((row) => [row.path, row.status, row.code ?? null, row.account ?? null]),
+        [
+          ["/sign-in/email", 200, null, "owner"],
+          [TOTP, 401, "INVALID_CODE", null],
+          ["/sign-in/email", 200, null, "owner"],
+          [TOTP, 200, null, null],
+        ],
+      );
+      assert.deepEqual(sent, ["Wrong sign-in code", "Owner sign-in"]);
+    } finally {
+      await harness.api.close();
+    }
+  });
 });

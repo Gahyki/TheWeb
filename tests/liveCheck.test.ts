@@ -180,7 +180,8 @@ describe("the live check", () => {
         ` the TOTP secret; Vercel's runtime logs then say "Sign-in: BETTER_AUTH_SECRET can't read the owner's TOTP secret".` +
         " To fix it, copy this terminal's BETTER_AUTH_SECRET into Vercel exactly (Production), redeploy, then run" +
         " npm run owner:check. That locks out members who registered with Vercel's value. To keep them, or if Vercel's" +
-        " value must stay, put it in this terminal instead and run npm run owner:reset; type rotated when it asks. Either way, keep the value you choose in your password manager too, so only one secret exists." +
+        " value must stay (never one that leaked), put it in this terminal instead and run npm run owner:reset; type rotated" +
+        " when it asks. Either way, keep the value you choose in your password manager too, so only one secret exists." +
         " If the logs show a database error for this request instead, fix that, then run npm run owner:check.",
     );
     assert.deepEqual(sent, [signedIn[0], "POST /api/auth/two-factor/verify-totp 500"]);
@@ -218,7 +219,8 @@ describe("the live check", () => {
 
   test("production with another AUTH_OWNER_EMAIL: names this account's email, and still signs out", async (t) => {
     t.mock.method(console, "warn", () => {});
-    const url = await site(t, { AUTH_OWNER_EMAIL: "someone@example.com" });
+    const alerts: string[] = [];
+    const url = await site(t, { AUTH_OWNER_EMAIL: "someone@example.com" }, { sendAlert: async (subject) => void alerts.push(subject) });
     const { sent, fetch } = client();
     assert.equal(
       await check(url, { fetch }),
@@ -227,6 +229,16 @@ describe("the live check", () => {
     );
     assert.deepEqual(sent, [...signedIn.slice(0, 2), "GET /api/me 403", ...signedIn.slice(3)]);
     assert.equal(db.session.length, 0);
+    // As the docs' Sign-in log says: the password step reads as a member's, and the code step has no account, so it still mails.
+    const rows = db.authEvent as unknown as { path: string; account: string | null }[];
+    assert.deepEqual(
+      rows.map((row) => [row.path, row.account ?? null]),
+      [
+        ["/sign-in/email", "member"],
+        ["/two-factor/verify-totp", null],
+      ],
+    );
+    assert.deepEqual(alerts, ["Owner sign-in"]);
   });
 
   test("production with another BETTER_AUTH_URL: says it must be this terminal's", async (t) => {
@@ -446,8 +458,8 @@ describe("the live check", () => {
           " BETTER_AUTH_SECRET isn't this terminal's, which encrypted the TOTP secret; Vercel's runtime logs then say" +
           ` "Sign-in: BETTER_AUTH_SECRET can't read the owner's TOTP secret". To fix it, copy this terminal's BETTER_AUTH_SECRET` +
           ` into Vercel exactly (Production), redeploy, ${after} That locks out members who registered with Vercel's value. To keep` +
-          " them, or if Vercel's value must stay, put it in this terminal instead and run npm run owner:reset; type rotated when" +
-          " it asks. Either way, keep the value you choose in your password manager" +
+          " them, or if Vercel's value must stay (never one that leaked), put it in this terminal instead and run npm run" +
+          " owner:reset; type rotated when it asks. Either way, keep the value you choose in your password manager" +
           ` too, so only one secret exists. If the logs show a database error for this request instead, fix that, ${after}`,
       ],
       // Express's own 500, and a platform error page: not Better Auth's empty one.

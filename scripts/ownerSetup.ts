@@ -3,7 +3,7 @@ import type { AuthConfig } from "../server/authConfig.js";
 import type { Auth } from "../server/betterAuth.js";
 import { setupKeyOf, totpIssuer } from "../server/registrationContract.js";
 import { decryptTotpSecret } from "../server/totpSecret.js";
-import { type LiveCheckOptions, reportLiveCheck, type SiteConfig } from "./liveCheck.js";
+import { LOAD_SECRET, type LiveCheckOptions, reportLiveCheck, type SiteConfig } from "./liveCheck.js";
 
 export type Enrollment = { userId: string; headers: Headers; totpURI: string; backupCodes: string[] };
 
@@ -264,7 +264,8 @@ async function ownerTotpSecret(auth: Auth, email: string) {
 /**
  * The end of owner:create and owner:reset: sets up TOTP, prints the backup
  * codes, then checks that production signs in with the password and the new
- * TOTP secret. False if the check didn't pass.
+ * TOTP secret. With `newSecret`, the check waits until the owner says
+ * production runs with it. False if the check didn't pass.
  */
 export async function finishSetup(
   auth: Auth,
@@ -275,16 +276,37 @@ export async function finishSetup(
 ) {
   await enrollTotp(auth, config.ownerEmail, password, prompts);
   const secret = await ownerTotpSecret(auth, config.ownerEmail);
-  const result = await reportLiveCheck(config, password, secret, prompts, options);
-  if (result === "passed") {
+  const result =
+    options.newSecret && !(await redeployed(prompts))
+      ? "failed"
+      : await reportLiveCheck(config, password, secret, prompts, options);
+  if (result !== "passed") {
+    prompts.say(
+      result === "other database"
+        ? "Setup itself finished on this terminal's database. If it is the right one, keep the backup codes above and the" +
+            " new authenticator entry. If it is the wrong one, delete them: they are for that database."
+        : "Setup itself finished, so keep the backup codes above and the new authenticator entry.",
+    );
+  }
+  if (options.newSecret) {
+    prompts.say(
+      "\nThis shell still has the old BETTER_AUTH_SECRET, or none: a script can't change it. Before you run another" +
+        ` owner script here, load the new one with ${LOAD_SECRET} (paste it, then press Enter).`,
+    );
+  }
+  return result === "passed";
+}
+
+/** With a new secret, the live check waits until the owner says production runs with it. */
+async function redeployed({ say, ask }: Prompts) {
+  say(
+    "\nPut the new secret in Vercel's BETTER_AUTH_SECRET (Production) and redeploy, if you haven't yet." +
+      " The check below needs it there.",
+  );
+  if ((await ask("Type deployed once the deployment is Ready: ")) === "deployed") {
     return true;
   }
-  prompts.say(
-    result === "other database"
-      ? "Setup itself finished on this terminal's database. If it is the right one, keep the backup codes above and the" +
-          " new authenticator entry. If it is the wrong one, delete them: they are for that database."
-      : "Setup itself finished, so keep the backup codes above and the new authenticator entry.",
-  );
+  say("\nNot confirmed, so nothing was sent. Once production runs with the new secret, run npm run owner:check.");
   return false;
 }
 
@@ -310,21 +332,53 @@ async function deleteOwner(auth: Auth, email: string) {
   await context.adapter.deleteMany({ model: "twoFactor", where: [{ field: "userId", value: user.id }] });
 }
 
+/** owner:reset's first question: whether to make a new BETTER_AUTH_SECRET rather than use the shell's. */
+export async function wantsNewSecret({ ask }: Pick<Prompts, "ask">) {
+  const answer = await ask("Make a new BETTER_AUTH_SECRET? Type new, or press Enter to use the one in this shell: ");
+  if (answer !== "new" && answer !== "") {
+    throw new Error("Type new, or press Enter; nothing changed.");
+  }
+  return answer === "new";
+}
+
+/** What a new secret does beyond the owner's account, before the owner confirms the reset. */
+function newSecretWarning(members: number) {
+  const lockedOut =
+    members === 0
+      ? "No members are registered, so no one else is locked out."
+      : `${members === 1 ? "1 member" : `${members} members`} can't sign in with it either, because their TOTP` +
+        ` ${members === 1 ? "secret needs" : "secrets need"} the old one: remove them and invite them again` +
+        " (Members in docs/owner-sign-in.md).";
+  return (
+    "\nWith a new BETTER_AUTH_SECRET, production can't check your new codes until Vercel has it. Once it does, every" +
+    ` session ends, members' too. ${lockedOut} An invitee who already started must open their link again.`
+  );
+}
+
 /**
  * Runs owner:reset up to TOTP setup on the owner and database of `config`.
  * Nothing is deleted until the secret, the email and the new password pass
- * every check. Returns the new password.
+ * every check. With `newSecret`, which `auth` must use, it prints that secret
+ * once, just before the delete. Returns the new password.
  */
 export async function resetOwner(
   auth: Auth,
   { ownerEmail: email, databaseUrl }: Pick<AuthConfig, "ownerEmail" | "databaseUrl">,
   prompts: Prompts,
+  newSecret?: string,
 ) {
   const context = await checkedContext(auth);
+  // Better Auth uses BETTER_AUTH_SECRETS ahead of the secret it is given.
+  if (newSecret !== undefined && context.secretConfig !== newSecret) {
+    throw new Error(
+      "Better Auth would use BETTER_AUTH_SECRETS from this shell, not the new secret. Unset it; nothing changed.",
+    );
+  }
   if ((await listOwners(context, 2)).length > 1) {
     throw new Error("More than one account has the owner role; nothing changed.");
   }
   if (
+    newSecret === undefined &&
     !(await canReadTotpSecret(auth, email)) &&
     (await prompts.ask(
       "This BETTER_AUTH_SECRET can't read the current TOTP secret. If you made a new secret on purpose, type rotated: ",
@@ -336,6 +390,9 @@ export async function resetOwner(
   prompts.say(`Sign-in record (save it: the reset deletes it):\n${JSON.stringify(record, null, 2)}`);
   // The host only: the URL carries the database password.
   prompts.say(`\nDatabase: ${new URL(databaseUrl).host}`);
+  if (newSecret !== undefined) {
+    prompts.say(newSecretWarning(await context.internalAdapter.countTotalUsers([{ field: "role", value: "member" }])));
+  }
   if ((await prompts.ask(`Type ${email} to delete the account and set it up again: `)) !== email) {
     throw new Error("Not confirmed; nothing changed.");
   }
@@ -348,10 +405,23 @@ export async function resetOwner(
   if (JSON.stringify(latest) !== JSON.stringify(record)) {
     prompts.say(`The record changed while you typed; save this one too:\n${JSON.stringify(latest, null, 2)}`);
   }
-  prompts.say(
-    "Deleting the account. If this stops before it prints the backup codes, run npm run owner:create to finish." +
-      " If that fails, run npm run owner:reset again with another new password.",
-  );
+  if (newSecret === undefined) {
+    prompts.say(
+      "Deleting the account. If this stops before it prints the backup codes, run npm run owner:create to finish." +
+        " If that fails, run npm run owner:reset again with another new password.",
+    );
+  } else {
+    prompts.say(
+      `\nThe new BETTER_AUTH_SECRET, shown only this once (nothing saves it):\n\n${newSecret}\n\n` +
+        "Save it in your password manager now. Then set it as Vercel's BETTER_AUTH_SECRET (Production) and redeploy;" +
+        " this reset waits for that before it checks the live site.",
+    );
+    prompts.say(
+      "\nDeleting the account. If this stops before it prints the backup codes, load the new secret in this shell with" +
+        ` ${LOAD_SECRET}, then run npm run owner:create to finish. If that fails, run npm run owner:reset again with` +
+        " another new password, and press Enter to keep that secret.",
+    );
+  }
   await deleteOwner(auth, email);
   await createOwner(auth, email, password);
   return password;

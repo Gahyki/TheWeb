@@ -1,4 +1,5 @@
 // What the owner scripts share: settings and terminal prompts.
+import { randomBytes } from "node:crypto";
 import { createInterface } from "node:readline/promises";
 import { type Readable, Writable } from "node:stream";
 import { parseAuthConfig } from "../server/authConfig.js";
@@ -48,9 +49,19 @@ export async function askNewPassword(label: string, terminal?: Terminal) {
   return password;
 }
 
-/** The settings and auth instance for a script; prefers the direct (unpooled) database URL. */
-export function openScriptAuth() {
-  const env = { ...process.env, DATABASE_URL: process.env.DATABASE_URL_UNPOOLED || process.env.DATABASE_URL };
+/** A new BETTER_AUTH_SECRET: 32 random bytes in base64, as `openssl rand -base64 32` makes. */
+export const makeSecret = () => randomBytes(32).toString("base64");
+
+/**
+ * The settings and auth instance for a script; prefers the direct (unpooled) database URL.
+ * A `secret` is used in place of BETTER_AUTH_SECRET.
+ */
+export function openScriptAuth(secret?: string) {
+  const env = {
+    ...process.env,
+    DATABASE_URL: process.env.DATABASE_URL_UNPOOLED || process.env.DATABASE_URL,
+    ...(secret === undefined ? {} : { BETTER_AUTH_SECRET: secret }),
+  };
   const settings = parseAuthConfig(env, []);
   if (!("config" in settings)) {
     throw new Error(

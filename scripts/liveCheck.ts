@@ -21,7 +21,12 @@ export type LiveCheckOptions = {
   fetch?: typeof fetch;
   now?: () => number;
   answerWait?: number;
+  /** This run made a new BETTER_AUTH_SECRET, which production may not have yet. */
+  newSecret?: boolean;
 };
+
+/** How to put a secret in this shell's environment without it landing in the shell history. */
+export const LOAD_SECRET = "read -rs BETTER_AUTH_SECRET && export BETTER_AUTH_SECRET";
 
 /** A problem the owner can fix; the message says what to do. */
 export class LiveCheckError extends Error {}
@@ -139,7 +144,7 @@ function passwordStepProblem(answer: Answer, { ownerEmail: email, baseURL: url, 
   return new LiveCheckError(stepAnswered("password step", answer));
 }
 
-function codeStepProblem(answer: Answer, ownClock: boolean, databaseUrl: string) {
+function codeStepProblem(answer: Answer, ownClock: boolean, databaseUrl: string, newSecret: boolean) {
   switch (answer.key) {
     case "401 INVALID_CODE":
       return new OtherDatabase(
@@ -160,6 +165,15 @@ function codeStepProblem(answer: Answer, ownClock: boolean, databaseUrl: string)
       );
   }
   // Better Auth's 500 for a TOTP secret it can't decrypt has no body.
+  if (answer.status === 500 && answer.empty && newSecret) {
+    return new LiveCheckError(
+      `Production couldn't check the code${idOf(answer)}. Most likely it doesn't run with the new BETTER_AUTH_SECRET` +
+        " yet: the redeploy may not be live, or Vercel's value isn't exactly the new one. Vercel's runtime logs then say" +
+        ` "${UNREADABLE_TOTP_SECRET.split(";")[0]}". Once the redeploy with the new value is Ready, load that value in` +
+        ` this shell with ${LOAD_SECRET}, then run npm run owner:check.` +
+        ` If the logs show a database error for this request instead, fix that, ${RECHECK}.`,
+    );
+  }
   if (answer.status === 500 && answer.empty) {
     return new LiveCheckError(
       `Production couldn't check the code${idOf(answer)}. Most likely its BETTER_AUTH_SECRET isn't this terminal's, which` +
@@ -199,7 +213,7 @@ export async function checkLiveSignIn(
   config: SiteConfig,
   password: string,
   totpSecret: string,
-  { fetch: send = fetch, now = () => Date.now(), answerWait = ANSWER_WAIT }: LiveCheckOptions = {},
+  { fetch: send = fetch, now = () => Date.now(), answerWait = ANSWER_WAIT, newSecret = false }: LiveCheckOptions = {},
 ) {
   const { baseURL, ownerEmail, databaseUrl } = config;
   if (process.env.NODE_TLS_REJECT_UNAUTHORIZED === "0") {
@@ -316,7 +330,7 @@ export async function checkLiveSignIn(
       : error;
   });
   if (verified.status !== 200) {
-    throw codeStepProblem(verified, signIn.offset === undefined, databaseUrl);
+    throw codeStepProblem(verified, signIn.offset === undefined, databaseUrl, newSecret);
   }
 
   const me = await call("GET", "/api/me").catch((error: unknown) => {

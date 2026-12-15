@@ -6,18 +6,32 @@ import { memoryAdapter } from "better-auth/adapters/memory";
 import { symmetricEncrypt } from "better-auth/crypto";
 import { parseAuthConfig } from "../server/authConfig.js";
 import { type Auth, createAuth } from "../server/betterAuth.js";
+import { decryptTotpSecret } from "../server/totpSecret.js";
+import { makeSecret } from "../scripts/ownerScript.js";
 import {
   beginTotpEnrollment,
   checkOwner,
   createOwner,
   createOwnerIfMissing,
+  finishSetup,
   finishTotpEnrollment,
   readSignInRecord,
   requireOwner,
   resetOwner,
   signOutEverywhere,
 } from "../scripts/ownerSetup.js";
-import { authEnv, emptyMemoryDb, NEW_PASSWORD, ORIGIN, OWNER_EMAIL, OWNER_PASSWORD, resetPrompts, totpCode } from "./authHarness.js";
+import {
+  authEnv,
+  emptyMemoryDb,
+  NEW_PASSWORD,
+  ORIGIN,
+  OWNER_EMAIL,
+  OWNER_PASSWORD,
+  ownerAnswers,
+  resetPrompts,
+  startLiveSite,
+  totpCode,
+} from "./authHarness.js";
 import { freshDatabase, skipPostgres } from "./postgresHarness.js";
 
 const MEMBERS = ["member@example.com", "another.member@example.com"];
@@ -115,14 +129,27 @@ const sendsNothing = { fetch: async () => assert.fail("sent a request") };
 const sessionsOf = async (auth: Auth, userId: string) =>
   (await auth.$context).adapter.count({ model: "session", where: [{ field: "userId", value: userId }] });
 
+/** The owner's stored TOTP secret, as `auth`'s BETTER_AUTH_SECRET reads it: undefined if it can't. */
+async function ownerTotpAs(auth: Auth) {
+  const context = await auth.$context;
+  const { user } = await requireOwner(auth, OWNER_EMAIL);
+  const row = await context.adapter.findOne<{ secret: string }>({ model: "twoFactor", where: [{ field: "userId", value: user.id }] });
+  return row ? decryptTotpSecret(context, row.secret) : undefined;
+}
+
+/** How many times `secret` shows in what the prompts said and asked. */
+const timesShown = (log: string[], secret: string) => log.join("\n").split(secret).length - 1;
+
 function ownerScopingTests(open: () => Promise<BetterAuthOptions["database"]>) {
   describe("with the owner and members", () => {
+    let database: BetterAuthOptions["database"];
     let auth: Auth;
     let config: ReturnType<typeof scriptAuth>["config"];
     let ownerId: string;
     let memberIds: string[];
     beforeEach(async () => {
-      ({ auth, config } = scriptAuth(await open()));
+      database = await open();
+      ({ auth, config } = scriptAuth(database));
       memberIds = await seedMembers(auth);
       ownerId = await setUpOwner(auth);
     });
@@ -187,6 +214,56 @@ function ownerScopingTests(open: () => Promise<BetterAuthOptions["database"]>) {
       const enrollment = await beginTotpEnrollment(auth, OWNER_EMAIL, NEW_PASSWORD);
       await finishTotpEnrollment(auth, enrollment, () => totpCode(enrollment.totpURI));
       assert.equal(await rowsOf(auth, memberIds), members);
+    });
+
+    test("owner:reset with a new secret names the members it locks out, shows the secret once, and sets up TOTP with it", async (t) => {
+      const members = await rowsOf(auth, memberIds);
+      const secret = makeSecret();
+      assert.match(secret, /^[A-Za-z0-9+/]{43}=$/);
+      const withNew = createAuth({ ...config, secret }, database, "script");
+      // Production after the redeploy, on this database.
+      const site = await startLiveSite(database, { BETTER_AUTH_SECRET: secret });
+      t.after(() => site.close());
+      const prompts = ownerAnswers(NEW_PASSWORD);
+
+      const password = await resetOwner(withNew, config, prompts, secret);
+      assert.equal(await finishSetup(withNew, { ...config, baseURL: site.baseUrl }, password, prompts, { newSecret: true }), true);
+      assert.equal(timesShown(prompts.log, secret), 1);
+      const shown = prompts.log.findIndex((line) => line.includes(secret));
+      assert.ok(prompts.log[shown]?.split("\n").includes(secret), "the secret is on a line of its own");
+      // After every question that can stop the reset, just before the delete; no rotated question.
+      assert.deepEqual(
+        prompts.log.slice(0, shown).filter((line) => /^(ask|hidden|new): /.test(line)),
+        [`ask: Type ${OWNER_EMAIL} to delete the account and set it up again: `, `new: New password for ${OWNER_EMAIL}`],
+      );
+      assert.match(prompts.log[shown + 1] ?? "", /^\nDeleting the account\./);
+      const warning = prompts.log.find((line) => line.startsWith("\nWith a new BETTER_AUTH_SECRET")) ?? "";
+      assert.match(warning, / 2 members can't sign in with it either, because their TOTP secrets need the old one/);
+      assert.ok(prompts.log.indexOf(warning) < shown);
+
+      assert.notEqual(await ownerTotpAs(withNew), undefined);
+      assert.equal(await ownerTotpAs(auth), undefined);
+      assert.equal(await rowsOf(auth, memberIds), members);
+    });
+
+    test("owner:reset with a new secret changes nothing and shows no secret if the owner stops before the delete", async () => {
+      const unchanged = await rowsOf(auth, [ownerId, ...memberIds]);
+      const secret = makeSecret();
+      const withNew = createAuth({ ...config, secret }, database, "script");
+      const stops: [ReturnType<typeof resetPrompts>, RegExp][] = [
+        [resetPrompts(async () => NEW_PASSWORD, async () => "someone@example.com"), /Not confirmed; nothing changed\./],
+        [resetPrompts(async () => "too short"), /must be 12/],
+        [resetPrompts(async () => OWNER_PASSWORD), /current password/],
+      ];
+      for (const [prompts, message] of stops) {
+        await assert.rejects(resetOwner(withNew, config, prompts, secret), message);
+        assert.equal(await rowsOf(auth, [ownerId, ...memberIds]), unchanged);
+        assert.equal(timesShown([...prompts.said, ...prompts.asked], secret), 0);
+        assert.deepEqual(prompts.asked, [`Type ${OWNER_EMAIL} to delete the account and set it up again: `]);
+      }
+      // An auth that would encrypt with another secret is refused before anything is said.
+      await assert.rejects(resetOwner(auth, config, silent, secret), /not the new secret\. Unset it; nothing changed\./);
+      assert.equal(await rowsOf(auth, [ownerId, ...memberIds]), unchanged);
     });
   });
 

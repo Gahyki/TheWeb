@@ -22,6 +22,7 @@ import {
   finishTotpEnrollment,
   resetOwner,
 } from "../scripts/ownerSetup.js";
+import { makeSecret } from "../scripts/ownerScript.js";
 import { serveAt } from "./apiServer.js";
 import {
   emptyMemoryDb,
@@ -188,6 +189,23 @@ describe("the live check", () => {
     // The site said why in its logs.
     assert.equal(errors.mock.calls.filter((call) => call.arguments[0] === UNREADABLE_TOTP_SECRET).length, 1);
     assert.equal(db.session.length, 0);
+  });
+
+  test("after a new secret, production with another one: says the redeploy may not be live, and how to check again", async (t) => {
+    const errors = t.mock.method(console, "error", () => {});
+    const url = await site(t, { BETTER_AUTH_SECRET: randomBytes(32).toString("hex") });
+    const { sent, fetch } = client();
+    assert.equal(
+      await check(url, { fetch, newSecret: true }),
+      "Production couldn't check the code. Most likely it doesn't run with the new BETTER_AUTH_SECRET yet: the redeploy" +
+        " may not be live, or Vercel's value isn't exactly the new one. Vercel's runtime logs then say" +
+        ` "Sign-in: BETTER_AUTH_SECRET can't read the owner's TOTP secret". Once the redeploy with the new value is Ready,` +
+        " load that value in this shell with read -rs BETTER_AUTH_SECRET && export BETTER_AUTH_SECRET, then run" +
+        " npm run owner:check. If the logs show a database error for this request instead, fix that, then run" +
+        " npm run owner:check.",
+    );
+    assert.deepEqual(sent, [signedIn[0], "POST /api/auth/two-factor/verify-totp 500"]);
+    assert.equal(errors.mock.calls.filter((call) => call.arguments[0] === UNREADABLE_TOTP_SECRET).length, 1);
   });
 
   test("production on another database: says DATABASE_URL must be this database", async (t) => {
@@ -681,6 +699,77 @@ describe("owner:create, owner:reset and owner:check, against production", () => 
     const backupCode = prompts.log[backupCodesEnd(prompts.log)]?.trim() ?? "";
     const { second } = await terminal.signIn({ path: "/two-factor/verify-backup-code", code: backupCode }, { password });
     assert.equal(second.status, 200);
+  });
+
+  /** owner:reset with a new secret, against production still on the terminal's: `deploy` answers the wait for the redeploy. */
+  const resetWithNewSecret = async (t: TestContext, deploy: (site: Awaited<ReturnType<typeof startLiveSite>>, secret: string) => string) => {
+    await startWith(OWNER_PASSWORD);
+    const live = await startLiveSite(memoryAdapter(db), { BETTER_AUTH_SECRET: terminal.config.secret });
+    t.after(() => live.close());
+    const secret = makeSecret();
+    const withNew = createAuth({ ...terminal.config, secret }, memoryAdapter(db), "script");
+    const owner = ownerAnswers(NEW_PASSWORD);
+    const prompts = {
+      ...owner,
+      ask: async (question: string, hidden?: boolean) => {
+        const answer = await owner.ask(question, hidden);
+        return question.startsWith("Type deployed") ? deploy(live, secret) : answer;
+      },
+    };
+    const password = await resetOwner(withNew, terminal.config, prompts, secret);
+    const { sent, fetch } = client();
+    const config = { ...terminal.config, baseURL: live.baseUrl };
+    const passed = await finishSetup(withNew, config, password, prompts, { fetch, newSecret: true });
+    // These tests have no members.
+    assert.match(owner.log.find((line) => line.startsWith("\nWith a new")) ?? "", / No members are registered, so no one else is locked out\. /);
+    return { passed, sent, log: owner.log.slice(backupCodesEnd(owner.log) + 1), host: new URL(live.baseUrl).host };
+  };
+  const redeploy = [
+    "\nPut the new secret in Vercel's BETTER_AUTH_SECRET (Production) and redeploy, if you haven't yet. The check below needs it there.",
+    "ask: Type deployed once the deployment is Ready: ",
+  ];
+  const loadInShell =
+    "\nThis shell still has the old BETTER_AUTH_SECRET, or none: a script can't change it. Before you run another owner" +
+    " script here, load the new one with read -rs BETTER_AUTH_SECRET && export BETTER_AUTH_SECRET (paste it, then press Enter).";
+
+  test("owner:reset with a new secret waits after the backup codes until production runs with it, then checks it", async (t) => {
+    const reset = await resetWithNewSecret(t, (live, secret) => {
+      live.redeploy({ BETTER_AUTH_SECRET: secret });
+      return "deployed";
+    });
+    assert.equal(reset.passed, true);
+    assert.deepEqual(reset.sent, signedIn);
+    assert.deepEqual(reset.log.slice(0, 2), redeploy);
+    assert.match(reset.log[2] ?? "", /^\nChecking that /);
+    assert.deepEqual(reset.log.slice(3), [
+      `ask: Type ${reset.host} to send them there: `,
+      "Production signed in with the password and a TOTP code, then signed out again.",
+      loadInShell,
+    ]);
+  });
+
+  test("owner:reset with a new secret, confirmed before the redeploy is live: says so, and how to check again", async (t) => {
+    t.mock.method(console, "error", () => {});
+    const reset = await resetWithNewSecret(t, () => "deployed");
+    assert.equal(reset.passed, false);
+    assert.deepEqual(reset.sent, [signedIn[0], "POST /api/auth/two-factor/verify-totp 500"]);
+    assert.match(reset.log[4] ?? "", /^\nThe check failed\. Production couldn't check the code\. Most likely it doesn't run with the new/);
+    assert.deepEqual(reset.log.slice(5), [
+      "Setup itself finished, so keep the backup codes above and the new authenticator entry.",
+      loadInShell,
+    ]);
+  });
+
+  test("owner:reset with a new secret sends nothing unless the owner types deployed", async (t) => {
+    const reset = await resetWithNewSecret(t, () => "");
+    assert.equal(reset.passed, false);
+    assert.deepEqual(reset.sent, []);
+    assert.deepEqual(reset.log, [
+      ...redeploy,
+      "\nNot confirmed, so nothing was sent. Once production runs with the new secret, run npm run owner:check.",
+      "Setup itself finished, so keep the backup codes above and the new authenticator entry.",
+      loadInShell,
+    ]);
   });
 
   test("owner:create on a database production doesn't use: says to delete this run's codes and entry if it is the wrong one", async (t) => {

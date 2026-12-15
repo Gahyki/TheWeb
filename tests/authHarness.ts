@@ -1,5 +1,6 @@
 import { createHmac, randomBytes } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
+import type { RequestListener } from "node:http";
 import type { BetterAuthOptions } from "better-auth";
 import { parseAuthConfig } from "../server/authConfig.js";
 import { createApp } from "../server/app.js";
@@ -144,20 +145,32 @@ export async function startAuthApi(
 /**
  * The API as production runs it, with BETTER_AUTH_URL at its own address:
  * what the owner scripts' live check signs in to. `env` overrides authEnv().
+ * `redeploy` serves it again at the same address with `changes` on top of `env`.
  */
-export function startLiveSite(
+export async function startLiveSite(
   database: BetterAuthOptions["database"],
   env: NodeJS.ProcessEnv = {},
   { signInBudget = TEST_BUDGET, sendAlert }: { signInBudget?: GlobalBudget; sendAlert?: SendAlert } = {},
 ) {
-  return serveAt((url) =>
-    createApp({ env: { ...authEnv(), BETTER_AUTH_URL: url, ...env }, authDatabase: database, signInBudget, sendAlert }),
-  );
+  let baseUrl = "";
+  const deploy = (settings: NodeJS.ProcessEnv) =>
+    createApp({ env: { ...authEnv(), BETTER_AUTH_URL: baseUrl, ...settings }, authDatabase: database, signInBudget, sendAlert });
+  let app: RequestListener = () => {};
+  const site = await serveAt((url) => {
+    baseUrl = url;
+    app = deploy(env);
+    return (request, response) => app(request, response);
+  });
+  const redeploy = (changes: NodeJS.ProcessEnv) => {
+    app = deploy({ ...env, ...changes });
+  };
+  return { ...site, redeploy };
 }
 
 /**
  * Prompts that answer like the owner: `password`, a code for the key shown, or
- * the host the live check names. `log` keeps what was said and asked.
+ * what a "Type ..." question asks for (the host, the email, deployed). `log`
+ * keeps what was said and asked.
  */
 export function ownerAnswers(password: string) {
   const log: string[] = [];
@@ -168,9 +181,9 @@ export function ownerAnswers(password: string) {
     },
     ask: async (question: string, hidden = false) => {
       log.push(`${hidden ? "hidden" : "ask"}: ${question}`);
-      const host = question.match(/^Type (\S+) to send them there: $/)?.[1];
-      if (host) {
-        return host;
+      const typed = question.match(/^Type (\S+) (?:to send them there|to delete the account|once the deployment)/)?.[1];
+      if (typed) {
+        return typed;
       }
       return /code/.test(question) ? totpCode(log.join("\n").match(/URI: (\S+)/)?.[1] ?? "") : password;
     },

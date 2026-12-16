@@ -32,7 +32,7 @@ import {
 /** For a URL change that waits out a transition: CI's software WebGL plays it about 6x slow. */
 const AFTER_TRANSITION = { timeout: 30_000 };
 
-/** The longest the app host holds /void's form for /api/me (SignInDialog's cap), in seconds of GSAP's clock. */
+/** The longest the app host holds /void's form for /api/me (SignInDialog's CHECK_WAIT_SECONDS), in seconds of GSAP's clock. */
 const HOLD_SECONDS = 5;
 
 const on = (frames: SunFrame[], origin: string) => frames.filter((frame) => frame.origin === origin);
@@ -336,6 +336,9 @@ test("while /api/me never answers, the app host's /void opened from the sun hold
   expect(held.filter(({ clock }) => clock >= voidFormSeconds(false)).length, "app frames past the way in's form time").toBeGreaterThan(0);
   expect(held.filter(({ form }) => form === "inert").length, "frames with the form held before the cap").toBeGreaterThan(1);
   expect(held.filter(({ form }) => form === "live"), "a live form before the cap").toEqual([]);
+  // The cap starts as the page opens, and one frame adds at most 0.1 s to GSAP's clock.
+  const firstLive = on(frames, APP).find(({ form }) => form === "live");
+  expect(firstLive?.clock, "the first live frame, on GSAP's clock").toBeLessThan(HOLD_SECONDS + 1);
   await me?.abort();
 });
 

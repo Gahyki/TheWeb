@@ -85,6 +85,12 @@ for (const path of ["/", "/void"]) {
     await expect(page.getByRole("navigation", { name: "Sections" })).toHaveCount(0);
     await expect(page.locator("[data-closer]")).toHaveCount(0);
     await expect(page).toHaveURL(`${APP}${path}`);
+    if (path === "/") {
+      // "/" is the landing's address, which Escape keeps, also while it checks.
+      await page.keyboard.press("Escape");
+      await expect(signInForm(page), "after Escape").toHaveAttribute("inert", "");
+      await expect(page.getByRole("navigation", { name: "Sections" }), "after Escape").toHaveCount(0);
+    }
 
     release();
     await expectLanding(page, member, "Member");
@@ -317,6 +323,44 @@ test("Escape while /void's check runs plays the way out, with the resume's chrom
   release();
 });
 
+test("signed in, back at /void in the same page after Escape during its check, the page holds the form and the resume's tabs again until /api/me answers, then the landing", async ({
+  page,
+}) => {
+  const member = await newMember();
+  await openVoid(page);
+  await signIn(page, member);
+  await expectLanding(page, member, "Member");
+
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route(`${APP}/api/me`, async (route) => {
+    await held;
+    // The first check ends with its dialog, so its request may be gone.
+    await route.continue().catch(() => {});
+  });
+  await openVoid(page);
+  await markDocument(page);
+  await expect(signInForm(page)).toHaveAttribute("inert", "");
+  const asked = await keep(page, `${SITE}/system`);
+  await page.keyboard.press("Escape");
+  await expect.poll(asked, { message: "the app host never went to the site", timeout: 30_000 }).toBe(true);
+  await expect(page.getByRole("navigation", { name: "Sections" })).toBeVisible();
+  await wordmark(page).click();
+  await waitForSunPhase(page, "formed");
+  await expect(page).toHaveURL(`${APP}/void`);
+  await expect(signInForm(page)).toHaveAttribute("inert", "");
+  await expect(page.getByRole("navigation", { name: "Sections" })).toHaveCount(0);
+  await page.waitForTimeout(1_000);
+  await expect(signInForm(page), "still held").toHaveAttribute("inert", "");
+  await expect(page.getByRole("navigation", { name: "Sections" }), "still no tabs").toHaveCount(0);
+
+  release();
+  await expectLanding(page, member, "Member");
+  expect(await sameDocument(page), "the same page").toBe(true);
+});
+
 test("under forced colors, the landing's menu link and wordmark keep a focus outline", async ({ page }) => {
   const member = await newMember();
   await openVoid(page);
@@ -327,7 +371,9 @@ test("under forced colors, the landing's menu link and wordmark keep a focus out
   await expectOutlineOnFocus(wordmark(page));
 });
 
-test("with a registration held on a resume page, the app host's wordmark reopens it at /void, not the site", async ({ page }) => {
+test("with a registration held on a resume page, the app host's wordmark reopens it at /void, not the site, with the resume's tabs", async ({
+  page,
+}) => {
   const invite = await newInvite();
   await page.goto(`${APP}/void#invite=${invite.token}`);
   await waitForSunPhase(page, "formed");
@@ -337,6 +383,7 @@ test("with a registration held on a resume page, the app host's wordmark reopens
   await expect(page).toHaveURL(`${APP}/void`);
   await waitForSunPhase(page, "formed");
   await expect(page.getByRole("dialog", { name: "Create account" }).getByLabel("Email")).toHaveValue(invite.email);
+  await expect(page.getByRole("navigation", { name: "Sections" })).toBeVisible();
 });
 
 test.describe("on a phone", () => {

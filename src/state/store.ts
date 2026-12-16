@@ -30,8 +30,8 @@ type SiteState = {
   degraded: boolean;
   blackHole: BlackHole;
   /**
-   * The app host's landing at "/", with the menu /api/me sent; while /api/me answers at load, at "/" or /void,
-   * with no menu. It keeps the black hole open, but /void's way out still plays.
+   * The app host's landing at "/", with the menu /api/me sent; with no menu, at "/" or /void as it opens,
+   * while /api/me answers. It keeps the black hole open, but /void's way out still plays.
    */
   landing: { at: "/" | "/void"; menu: readonly MenuItem[] } | null;
   /** Counts the times a landing the browser kept showed again; each mounts the sign-in afresh, which checks /api/me. */

@@ -12,10 +12,10 @@ const LANDING_TITLE = "Gahyki";
 const atLanding = () => useSiteStore.getState().landing?.at === LANDING_PATH;
 
 /**
- * The path main.tsx routes by. On the app host, "/" and /void, as the site's sun opens it too, show the
- * black hole with the landing's chrome (no menu yet) until /api/me answers (SignInDialog caps the wait),
- * so a signed-in account doesn't see the form or the resume's tabs first; an invite link's registration
- * ends that at once.
+ * The path main.tsx routes by. On the app host, "/" and /void, as the site's sun opens it too, and /void
+ * opened again in this page show the black hole with the landing's chrome (no menu yet) until /api/me
+ * answers (SignInDialog caps the wait), so a signed-in account doesn't see the form or the resume's tabs
+ * first; an invite link's registration ends that at once.
  */
 export function bootLanding(location: Location) {
   const landing = location.pathname === LANDING_PATH;
@@ -26,6 +26,11 @@ export function bootLanding(location: Location) {
   subscribeRegistration(() => {
     if (shownRegistration() !== null && useSiteStore.getState().landing) {
       leaveLanding();
+    }
+  });
+  useSiteStore.subscribe((state, previous) => {
+    if (previous.blackHole === "off" && state.blackHole !== "off" && !state.landing && shownRegistration() === null) {
+      useSiteStore.setState({ landing: { at: "/void", menu: [] } });
     }
   });
   // Capture, so they run before App's handlers.

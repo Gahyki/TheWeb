@@ -5,14 +5,16 @@ import {
   clickSun,
   expectNormalLetterSpacing,
   expectOutlineOnFocus,
+  expectPasswordShown,
   expectSeen,
   expectStacked,
   expectTouchSized,
   fillHints,
-  grayText,
   PASSWORD_STEP_HINTS,
   type Pose,
   readSun,
+  selection,
+  systemColor,
   tab,
   tabBarTop,
   tapSun,
@@ -69,7 +71,11 @@ async function scrolledBy(dialog: Locator) {
 }
 
 async function expectTabbedAboveBar(page: Page, dialog: Locator, bar: number) {
-  for (const control of [dialog.getByLabel("Password"), dialog.getByRole("button", { name: "Sign in" })]) {
+  for (const control of [
+    dialog.getByLabel("Password"),
+    dialog.getByRole("button", { name: "Show password" }),
+    dialog.getByRole("button", { name: "Sign in" }),
+  ]) {
     await page.keyboard.press("Tab");
     await expect(control).toBeFocused();
     expect(await bottomOf(control), "the focused control is above the tab bar").toBeLessThanOrEqual(bar);
@@ -397,7 +403,7 @@ test("an aria-disabled (busy) button dims, except under forced colors, where its
   await expect(submit).toHaveCSS("opacity", "0.4");
   await page.emulateMedia({ forcedColors: "active" });
   await expect(submit).toHaveCSS("opacity", "1");
-  const gray = await grayText(page);
+  const gray = await systemColor(page, "GrayText");
   await expect(submit).toHaveCSS("color", gray);
   await expect(submit).toHaveCSS("border-top-color", gray);
   await submit.evaluate((button) => button.setAttribute("aria-disabled", "false"));
@@ -444,8 +450,256 @@ test("fields, buttons, the pill, the wordmark it hands focus to, and a tab keep 
   await page.emulateMedia({ forcedColors: "active" });
   const dialog = await openSignIn(page);
   await expect(dialog.getByLabel("Email")).toHaveCSS("outline-style", "solid");
+  await expectOutlineOnFocus(dialog.getByLabel("Password"));
+  await expectOutlineOnFocus(dialog.getByRole("button", { name: "Show password" }));
   await expectOutlineOnFocus(dialog.getByRole("button", { name: "Sign in" }));
   await expectChromeOutlines(page, page.getByRole("button", { name: /to system/ }));
+});
+
+test("Show password is a plain button over the end of the Password field, clear of its typed text: a click, Enter or Space shows or hides the password, focus stays on it, and nothing is sent", async ({
+  page,
+}) => {
+  const dialog = await openSignIn(page);
+  const sent: string[] = [];
+  page.on("request", (request) => {
+    if (new URL(request.url()).pathname.startsWith("/api/auth")) {
+      sent.push(request.url());
+    }
+  });
+  await fillCredentials(dialog);
+  const password = dialog.getByLabel("Password");
+  const show = dialog.getByRole("button", { name: "Show password" });
+  await expect(show).toHaveAttribute("type", "button");
+  await expect(show).toHaveAttribute("aria-controls", (await password.getAttribute("id")) ?? "");
+  await expect(show.locator("svg")).toBeVisible();
+  const [field, button] = [await password.boundingBox(), await show.boundingBox()];
+  expect(button?.x ?? 0, "over the field's right end").toBeGreaterThan((field?.x ?? 0) + (field?.width ?? 0) / 2);
+  expect((button?.x ?? 0) + (button?.width ?? 0)).toBeCloseTo((field?.x ?? 0) + (field?.width ?? 0), 1);
+  const room = await password.evaluate((input) => Number.parseFloat(getComputedStyle(input).paddingRight));
+  expect(room, "the typed text stops short of it").toBeGreaterThanOrEqual(button?.width ?? Number.POSITIVE_INFINITY);
+  await expectPasswordShown(dialog, "Password", false);
+
+  await show.click();
+  await expectPasswordShown(dialog, "Password", true);
+  await expect(show).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expectPasswordShown(dialog, "Password", false);
+  await expect(show).toBeFocused();
+  await page.keyboard.press("Space");
+  await expectPasswordShown(dialog, "Password", true);
+  await expect(show).toBeFocused();
+  await expect(password).toHaveValue(PASSWORD);
+  await expect(dialog.getByRole("status")).toHaveText("");
+  await expect(dialog.getByRole("alert")).toHaveCount(0);
+  expect(sent, "nothing sent").toEqual([]);
+});
+
+test("Tab goes Email, Password, Show password, Sign in, and Shift+Tab back; Show password draws a ring from the keyboard", async ({
+  page,
+}) => {
+  const dialog = await openSignIn(page);
+  const show = dialog.getByRole("button", { name: "Show password" });
+  const order = [dialog.getByLabel("Email"), dialog.getByLabel("Password"), show, dialog.getByRole("button", { name: "Sign in" })];
+  await expect(show).toHaveCSS("box-shadow", "none");
+  for (const control of order.slice(1)) {
+    await page.keyboard.press("Tab");
+    await expect(control).toBeFocused();
+  }
+  for (const control of order.slice(0, -1).reverse()) {
+    await page.keyboard.press("Shift+Tab");
+    await expect(control).toBeFocused();
+  }
+  await dialog.getByLabel("Password").press("Tab");
+  await expect(show).toBeFocused();
+  await expect(show).not.toHaveCSS("box-shadow", "none");
+});
+
+test("shown, the password keeps its value, caret, name and fill hints, turns off spellcheck, autocorrect and autocapitalize, stays out of the markup, and the eye is struck through", async ({
+  page,
+}) => {
+  const dialog = await openSignIn(page);
+  const password = dialog.getByLabel("Password");
+  const show = dialog.getByRole("button", { name: "Show password" });
+  await password.fill(PASSWORD);
+  await password.evaluate((input: HTMLInputElement) => input.setSelectionRange(3, 7));
+  const strokes = show.locator("svg path");
+  await expect(strokes, "an open eye").toHaveCount(1);
+
+  await show.click();
+  await expect(password).toHaveAttribute("type", "text");
+  await expect(password).toHaveValue(PASSWORD);
+  expect(await selection(password), "the caret").toEqual([3, 7]);
+  const [form, email, field] = PASSWORD_STEP_HINTS;
+  expect(await fillHints(dialog)).toEqual([form, email, { ...field, type: "text" }]);
+  for (const [name, value] of [
+    ["spellcheck", "false"],
+    ["autocorrect", "off"],
+    ["autocapitalize", "none"],
+  ]) {
+    await expect(password, name).toHaveAttribute(name, value);
+  }
+  expect(await page.content(), "the password stays out of the markup").not.toContain(PASSWORD);
+  await expect(strokes, "struck through").toHaveCount(2);
+
+  await show.click();
+  await expect(password).toHaveAttribute("type", "password");
+  expect(await selection(password)).toEqual([3, 7]);
+  expect(await fillHints(dialog)).toEqual(PASSWORD_STEP_HINTS);
+  await expect(strokes).toHaveCount(1);
+  await show.click();
+  await password.focus();
+  await page.keyboard.type("X");
+  await expect(password, "typing goes on at the caret").toHaveValue(`${PASSWORD.slice(0, 3)}X${PASSWORD.slice(7)}`);
+});
+
+test("a send hides the password again, from Sign in, Enter in a field or a script, before the request is made, and the reply's error still describes it", async ({
+  page,
+}) => {
+  const dialog = await openSignIn(page);
+  const password = dialog.getByLabel("Password");
+  const sent: unknown[] = [];
+  await page.route("**/api/auth/sign-in/email", async (route) => {
+    sent.push(route.request().postDataJSON());
+    await route.fulfill({ status: 503, json: { error: "Sign-in is not configured." } });
+  });
+  // The field's type as fetch is called for each sign-in.
+  await page.evaluate(() => {
+    const send = window.fetch;
+    const types: unknown[] = [];
+    Object.assign(window, { typesAtSend: types });
+    window.fetch = (input, init) => {
+      if (String(input).startsWith("/api/auth/sign-in/")) {
+        types.push(document.querySelector<HTMLInputElement>("input[name=password]")?.type);
+      }
+      return send(input, init);
+    };
+  });
+  await fillCredentials(dialog);
+  const show = dialog.getByRole("button", { name: "Show password" });
+  const newReply = () => dialog.locator("[role=alert]:not([data-old])");
+  await show.click();
+  await dialog.getByRole("button", { name: "Sign in" }).click();
+  await expect(dialog.getByRole("alert")).toHaveText(UNAVAILABLE);
+  await expectPasswordShown(dialog, "Password", false);
+  await expect(password).toHaveAccessibleDescription(UNAVAILABLE);
+
+  await show.click();
+  await dialog.getByRole("alert").evaluate((alert) => alert.setAttribute("data-old", ""));
+  await password.press("Enter");
+  await expect(newReply(), "a new reply").toHaveText(UNAVAILABLE);
+  await expectPasswordShown(dialog, "Password", false);
+  await expect(password).toHaveValue(PASSWORD);
+  await expect(password).toBeFocused();
+
+  // From a script, as a password manager may send it, no microtasks run between the form's listeners.
+  await show.click();
+  await dialog.getByRole("alert").evaluate((alert) => alert.setAttribute("data-old", ""));
+  await password.evaluate((input: HTMLInputElement) => input.form?.requestSubmit());
+  await expect(newReply(), "a new reply").toHaveText(UNAVAILABLE);
+  await expectPasswordShown(dialog, "Password", false);
+  const credentials = { email: EMAIL, password: PASSWORD };
+  expect(sent).toEqual([credentials, credentials, credentials]);
+  expect(await page.evaluate(() => (window as unknown as { typesAtSend: unknown[] }).typesAtSend)).toEqual([
+    "password",
+    "password",
+    "password",
+  ]);
+});
+
+test("closing takes the shown password off the page, and Back reopens the sign-in with it hidden", async ({ page }) => {
+  const dialog = await openSignIn(page);
+  await fillCredentials(dialog);
+  await dialog.getByRole("button", { name: "Show password" }).click();
+  await expectPasswordShown(dialog, "Password", true);
+  await page.keyboard.press("Escape");
+  await expect(page).toHaveURL("/system");
+  await expect(dialog).toHaveCount(0);
+  await waitForSunPhase(page, "idle");
+
+  await page.goBack();
+  await waitForSunPhase(page, "formed");
+  await expect(dialog.getByLabel("Email")).toBeFocused();
+  await expectPasswordShown(dialog, "Password", false);
+});
+
+test("the shown password is kept nowhere: storage, the URL and history don't change, the page going away hides it, and a reload starts hidden", async ({
+  page,
+}) => {
+  const dialog = await openSignIn(page);
+  const kept = () =>
+    page.evaluate(() =>
+      JSON.stringify([location.href, history.length, history.state, { ...localStorage }, { ...sessionStorage }, document.cookie]),
+    );
+  await fillCredentials(dialog);
+  const before = await kept();
+  const show = dialog.getByRole("button", { name: "Show password" });
+  await show.click();
+  await expectPasswordShown(dialog, "Password", true);
+  expect(await kept()).toBe(before);
+
+  // As when the browser leaves the page or puts it in its back/forward cache, before it saves the form:
+  // hidden by the time the event returns, not in a later task that may never run.
+  const typeAfterPagehide = await page.evaluate(() => {
+    window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }));
+    return document.querySelector<HTMLInputElement>("input[name=password]")?.type;
+  });
+  expect(typeAfterPagehide).toBe("password");
+  await expectPasswordShown(dialog, "Password", false);
+  await show.click();
+  await page.reload();
+  await waitForSunPhase(page, "formed");
+  await expect(dialog.getByLabel("Email")).toBeFocused();
+  await expectPasswordShown(dialog, "Password", false);
+  await expect(dialog.getByLabel("Password")).toHaveValue("");
+});
+
+test("a shown password hides when the page is hidden, as when another tab or app comes to the front, and stays hidden back in view", async ({
+  page,
+}) => {
+  const dialog = await openSignIn(page);
+  await fillCredentials(dialog);
+  await dialog.getByRole("button", { name: "Show password" }).click();
+  // The field's type as the page's visibility changes to `state`, read as the event returns.
+  const typeOnChange = (state: DocumentVisibilityState) =>
+    page.evaluate((state) => {
+      Object.defineProperty(document, "visibilityState", { value: state, configurable: true });
+      document.dispatchEvent(new Event("visibilitychange", { bubbles: true }));
+      return document.querySelector<HTMLInputElement>("input[name=password]")?.type;
+    }, state);
+  expect(await typeOnChange("visible"), "still in view").toBe("text");
+  expect(await typeOnChange("hidden"), "hidden").toBe("password");
+  expect(await typeOnChange("visible"), "back in view").toBe("password");
+  await expectPasswordShown(dialog, "Password", false);
+});
+
+test("under forced colors, Show password draws its focus outline inside the field and its eye on a backplate", async ({
+  page,
+}) => {
+  await page.emulateMedia({ forcedColors: "active" });
+  const dialog = await openSignIn(page);
+  const show = dialog.getByRole("button", { name: "Show password" });
+  await expectOutlineOnFocus(show);
+  await expect(show).toHaveCSS("outline-offset", "-2px");
+  await expect(show).toHaveCSS("background-color", await systemColor(page, "ButtonFace"));
+  await page.emulateMedia({ forcedColors: "none" });
+  await expect(show).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+});
+
+test("Edge's own show button is hidden, so the Password field has one", async ({ page }) => {
+  const dialog = await openSignIn(page);
+  // Chromium drops ::-ms-reveal rules, so this reads the stylesheets' text.
+  const hidden = await dialog.getByLabel("Password").evaluate(async (input) => {
+    const links = [...document.querySelectorAll<HTMLLinkElement>("link[rel=stylesheet]")];
+    const css = [
+      ...[...document.querySelectorAll("style")].map((style) => style.textContent ?? ""),
+      ...(await Promise.all(links.map(async (link) => (await fetch(link.href)).text()))),
+    ].join("\n");
+    return [...input.classList].some((name) => {
+      const at = css.indexOf(`.${CSS.escape(name)}::-ms-reveal`);
+      return at >= 0 && /^[^{]*\{\s*display:\s*none/.test(css.slice(at));
+    });
+  });
+  expect(hidden, "a rule hides its ::-ms-reveal").toBe(true);
 });
 
 test.describe("phone", () => {
@@ -460,9 +714,10 @@ test.describe("phone", () => {
     const bar = await tabBarTop(page);
     const expectPhoneSized = async () => {
       await expectTouchSized(dialog);
-      const buttons = dialog.getByRole("button");
-      await expect(buttons).toHaveCount(1);
-      expect(await bottomOf(buttons), "the button is clear of the tab bar").toBeLessThanOrEqual(bar);
+      await expect(dialog.getByRole("button")).toHaveText(["Show password", "Sign in"]);
+      for (const button of await dialog.getByRole("button").all()) {
+        expect(await bottomOf(button), "the buttons are clear of the tab bar").toBeLessThanOrEqual(bar);
+      }
     };
     await expectPhoneSized();
 
@@ -548,7 +803,7 @@ test.describe("phone on its side", () => {
     const parts = await dialog
       .locator("label, input, button, [role=alert]")
       .evaluateAll((elements) => elements.map((element) => element.getBoundingClientRect().toJSON()));
-    expect(parts.length).toBe(6);
+    expect(parts.length).toBe(7);
     for (const part of parts as DOMRect[]) {
       expect(part.top, "below the top edge").toBeGreaterThanOrEqual(0);
       expect(part.bottom, "above the tab bar").toBeLessThanOrEqual(bar);
@@ -609,7 +864,7 @@ test.describe("phone on its side", () => {
   });
 
   // The typed-fit checks below depend on the test browser's font; this one doesn't.
-  test("the column pads 16px on the left and its fields 12px a side, and typed text has normal letter-spacing", async ({
+  test("the column pads 16px on the left and its fields 12px a side, the password's right side all the show button's, and typed text has normal letter-spacing", async ({
     page,
   }) => {
     const dialog = await openSignIn(page, { tap: true });
@@ -619,8 +874,10 @@ test.describe("phone on its side", () => {
     expect(fields.length).toBe(2);
     for (const field of fields) {
       await expect(field).toHaveCSS("padding-left", "12px");
-      await expect(field).toHaveCSS("padding-right", "12px");
     }
+    await expect(dialog.getByLabel("Email")).toHaveCSS("padding-right", "12px");
+    await expect(dialog.getByLabel("Password")).toHaveCSS("padding-right", "44px");
+    await expect(dialog.getByRole("button", { name: "Show password" })).toHaveCSS("width", "44px");
   });
 
   for (const viewport of [
@@ -638,24 +895,26 @@ test.describe("phone on its side", () => {
       const lefts = await dialog
         .locator("label, input, button")
         .evaluateAll((elements) => elements.map((element) => element.getBoundingClientRect().left));
-      expect(lefts.length).toBe(5);
+      expect(lefts.length).toBe(6);
       expect(Math.min(...lefts), "right of the disk").toBeGreaterThan(hole.x + hole.r * (3.2 / 2.3));
       await fillCredentials(dialog, LONGER_EMAIL);
       expect(await overflowing(dialog)).toEqual([]);
     });
   }
 
-  // At 568x320 each field's text box is 147px wide (the column is 46% of the screen, and its
-  // right 72px stay clear of the back button). The password fits; the 19-character email
-  // needs about 178px in the test browser's font, so it scrolls. This goes red if anything
-  // else scrolls, or once the email fits.
-  test("at 568x320 the password fits its field once typed, but a 19-character email still scrolls", async ({
+  // At 568x320 the Email field's text box is 147px wide (the column is 46% of the screen, and
+  // its right 72px stay clear of the back button), and the password's 115px, the rest under the
+  // show button. The 19-character email needs about 178px in the test browser's font, so it
+  // scrolls. 16 hidden characters fit 115px in some fonts, so the password here has 32, which
+  // scroll in each font tried. This goes red if anything else scrolls, or once the email fits.
+  test("at 568x320 a 19-character email and a 32-character password both scroll in their fields once typed", async ({
     page,
   }) => {
     await page.setViewportSize({ width: 568, height: 320 });
     const dialog = await openSignIn(page, { tap: true });
-    await fillCredentials(dialog, LONGER_EMAIL);
-    expect(await overflowing(dialog)).toEqual(["email"]);
+    await dialog.getByLabel("Email").fill(LONGER_EMAIL);
+    await dialog.getByLabel("Password").fill(PASSWORD.repeat(2));
+    expect(await overflowing(dialog)).toEqual(["email", "password"]);
   });
 });
 

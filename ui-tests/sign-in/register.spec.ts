@@ -4,10 +4,12 @@ import { test } from "../fixtures";
 import {
   clickSun,
   expectNormalLetterSpacing,
+  expectPasswordShown,
   expectStacked,
   expectTouchSized,
   fillHints,
   readQrShot,
+  selection,
   waitForArrival,
   waitForSunPhase,
 } from "../helpers";
@@ -182,10 +184,7 @@ test("a short, long or mismatched password sends nothing, says why, and selects 
     await expect(dialog.getByRole("alert")).toHaveText(LENGTH);
     await expect(password).toHaveAttribute("aria-invalid", "true");
     await expect(password).toBeFocused();
-    expect(await password.evaluate((input: HTMLInputElement) => [input.selectionStart, input.selectionEnd])).toEqual([
-      0,
-      typed.length,
-    ]);
+    expect(await selection(password)).toEqual([0, typed.length]);
   }
   await password.fill(PASSWORD);
   await repeat.fill(`${PASSWORD}!`);
@@ -195,6 +194,118 @@ test("a short, long or mismatched password sends nothing, says why, and selects 
   await expect(repeat).toBeFocused();
   await expect(password).not.toHaveAttribute("aria-invalid", "true");
   expect(paths(api.sent)).toEqual([`POST ${CHECK}`]);
+});
+
+test("each password field has its own show button, named for it, that shows only its field; Tab goes Password, its button, Repeat password, its button, Continue", async ({
+  page,
+}) => {
+  await stubApi(page);
+  const dialog = await openLink(page);
+  const password = dialog.getByLabel("Password", { exact: true });
+  const repeat = dialog.getByLabel("Repeat password");
+  const showPassword = dialog.getByRole("button", { name: "Show password", exact: true });
+  const showRepeat = dialog.getByRole("button", { name: "Show repeat password", exact: true });
+  await expect(password).toBeFocused();
+  for (const [show, field] of [
+    [showPassword, password],
+    [showRepeat, repeat],
+  ] as const) {
+    await expect(show).toHaveAttribute("type", "button");
+    await expect(show).toHaveAttribute("aria-controls", (await field.getAttribute("id")) ?? "");
+  }
+  for (const control of [showPassword, repeat, showRepeat, dialog.getByRole("button", { name: "Continue" })]) {
+    await page.keyboard.press("Tab");
+    await expect(control).toBeFocused();
+  }
+
+  await password.fill(PASSWORD);
+  await repeat.fill(`${PASSWORD}!`);
+  await showRepeat.click();
+  await expectPasswordShown(dialog, "Repeat password", true);
+  await expectPasswordShown(dialog, "Password", false);
+  await expect(showRepeat).toBeFocused();
+  await showPassword.press("Space");
+  await expectPasswordShown(dialog, "Password", true);
+  await expect(showPassword).toBeFocused();
+  await expect(password).toHaveValue(PASSWORD);
+  await expect(repeat).toHaveValue(`${PASSWORD}!`);
+  expect(await fillHints(dialog), "the fill hints, but for the type").toEqual([
+    {},
+    { name: "email", type: "text", autocomplete: "username" },
+    { name: "password", type: "text", autocomplete: "new-password" },
+    { name: "repeat", type: "text", autocomplete: "new-password" },
+  ]);
+  for (const field of [password, repeat]) {
+    await expect(field).toHaveAttribute("spellcheck", "false");
+    await expect(field).toHaveAttribute("autocorrect", "off");
+    await expect(field).toHaveAttribute("autocapitalize", "none");
+  }
+  await expect(password, "the length rule still describes it").toHaveAccessibleDescription(LENGTH);
+  expect(await pageHolds(page, PASSWORD), "shown passwords stay out of the markup").toBe(false);
+});
+
+test("Continue hides both passwords again; a mismatch still marks, focuses and selects the field to fix, and the next step starts hidden", async ({
+  page,
+}) => {
+  const api = await stubApi(page, { [FINISH]: refused(400, "SETUP_NOT_STARTED") });
+  const dialog = await openLink(page);
+  const password = dialog.getByLabel("Password", { exact: true });
+  const repeat = dialog.getByLabel("Repeat password");
+  const showBoth = async () => {
+    await dialog.getByRole("button", { name: "Show password", exact: true }).click();
+    await dialog.getByRole("button", { name: "Show repeat password", exact: true }).click();
+    await expectPasswordShown(dialog, "Password", true);
+    await expectPasswordShown(dialog, "Repeat password", true);
+  };
+  await password.fill(PASSWORD);
+  await repeat.fill(`${PASSWORD}!`);
+  await showBoth();
+  await dialog.getByRole("button", { name: "Continue" }).click();
+  await expect(dialog.getByRole("alert")).toHaveText("The passwords don't match.");
+  await expectPasswordShown(dialog, "Password", false);
+  await expectPasswordShown(dialog, "Repeat password", false);
+  await expect(repeat).toHaveAttribute("aria-invalid", "true");
+  await expect(repeat).toHaveAccessibleDescription("The passwords don't match.");
+  await expect(repeat).toBeFocused();
+  expect(await selection(repeat)).toEqual([0, PASSWORD.length + 1]);
+  await expect(password).toHaveAccessibleDescription(`The passwords don't match. ${LENGTH}`);
+
+  await repeat.fill(PASSWORD);
+  await showBoth();
+  await repeat.press("Enter");
+  await expect(dialog.getByLabel("Code", { exact: true })).toBeFocused();
+  await submitCode(dialog, "123456");
+  await expect(dialog.getByRole("alert")).toHaveText("Start the setup again.");
+  await expect(password).toBeFocused();
+  await expectPasswordShown(dialog, "Password", false);
+  await expectPasswordShown(dialog, "Repeat password", false);
+  expect(api.sent.find((request) => request.path === FINISH)?.body).toEqual({ token: TOKEN, password: PASSWORD, code: "123456" });
+});
+
+test("closed with the passwords shown, the registration reopens with them hidden, and so does a new link opened over it", async ({
+  page,
+}) => {
+  const api = await stubApi(page);
+  const dialog = await openLink(page);
+  const showPassword = dialog.getByRole("button", { name: "Show password", exact: true });
+  await showPassword.click();
+  await dialog.getByRole("button", { name: "Show repeat password", exact: true }).click();
+  await page.keyboard.press("Escape");
+  await expect(page).toHaveURL("/system");
+  await page.goBack();
+  await waitForSunPhase(page, "formed");
+  await expect(dialog.getByLabel("Password", { exact: true })).toBeFocused();
+  await expectPasswordShown(dialog, "Password", false);
+  await expectPasswordShown(dialog, "Repeat password", false);
+
+  await showPassword.click();
+  api.replies[CHECK] = { status: 200, json: { email: "second@example.com" } };
+  await page.evaluate(() => {
+    location.hash = "#invite=zY9xW7vU5tS3rQ1pO9nM7lK5jI3hG1fE";
+  });
+  await expect(dialog.getByLabel("Email")).toHaveValue("second@example.com");
+  await expectPasswordShown(dialog, "Password", false);
+  await expectPasswordShown(dialog, "Repeat password", false);
 });
 
 test("the code step shows the QR of the setup URI, the key in groups of 4, the note, and a numeric one-time Code field", async ({

@@ -11,6 +11,7 @@ import {
   subscribeRegistration,
 } from "./inviteToken";
 import { createMemberRegistration, REGISTER_MESSAGES, type RegistrationState } from "./memberRegistration";
+import { PasswordField } from "./PasswordField";
 import { QrCode } from "./QrCode";
 import { DialogColumn, StatusLines, useStepFocus, useStepRunner } from "./SignInDialog";
 
@@ -219,34 +220,28 @@ export default function RegisterDialog({
                 className={`${field} read-only:text-white/60`}
               />
             </label>
-            <label className={labelClasses(large)}>
-              Password
-              <input
-                name="password"
-                data-first
-                autoComplete="new-password"
-                type="password"
-                required
-                aria-invalid={invalid === "password" || undefined}
-                aria-describedby={describe(REGISTER_MESSAGES.PASSWORD_LENGTH)}
-                className={field}
-              />
-            </label>
+            <PasswordField
+              label="Password"
+              name="password"
+              first
+              autoComplete="new-password"
+              large={large}
+              field={field}
+              invalid={invalid === "password"}
+              describedBy={describe(REGISTER_MESSAGES.PASSWORD_LENGTH)}
+            />
             <p id={hintId} className={text}>
               {REGISTER_MESSAGES.PASSWORD_LENGTH}
             </p>
-            <label className={labelClasses(large)}>
-              Repeat password
-              <input
-                name="repeat"
-                autoComplete="new-password"
-                type="password"
-                required
-                aria-invalid={invalid === "repeat" || undefined}
-                aria-describedby={described}
-                className={field}
-              />
-            </label>
+            <PasswordField
+              label="Repeat password"
+              name="repeat"
+              autoComplete="new-password"
+              large={large}
+              field={field}
+              invalid={invalid === "repeat"}
+              describedBy={described}
+            />
             <button type="submit" aria-disabled={busy} aria-describedby={described} className={submitClasses(large)}>
               Continue
             </button>

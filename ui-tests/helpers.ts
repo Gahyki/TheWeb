@@ -229,7 +229,8 @@ export async function tabBarTop(page: Page) {
 
 /**
  * Asserts touch-sized form controls in `container`: 16px+ field text (iOS
- * Safari zooms into smaller fields on focus) and 44px+ tall fields and buttons.
+ * Safari zooms into smaller fields on focus), 44px+ tall fields, and buttons
+ * 44px+ each way.
  */
 export async function expectTouchSized(container: Locator) {
   const fields = await container.locator("input, textarea").all();
@@ -240,7 +241,9 @@ export async function expectTouchSized(container: Locator) {
     expect((await field.boundingBox())?.height ?? 0, "a 44px+ field").toBeGreaterThanOrEqual(44);
   }
   for (const button of await container.getByRole("button").all()) {
-    expect((await button.boundingBox())?.height ?? 0, "a 44px+ button").toBeGreaterThanOrEqual(44);
+    const box = await button.boundingBox();
+    expect(box?.height ?? 0, "a 44px+ tall button").toBeGreaterThanOrEqual(44);
+    expect(box?.width ?? 0, "a 44px+ wide button").toBeGreaterThanOrEqual(44);
   }
 }
 
@@ -257,7 +260,11 @@ export async function expectNormalLetterSpacing(container: Locator) {
   expect(fields.length, "fields").toBeGreaterThan(0);
   for (const field of fields) {
     expect(await spacingOf(field), "a field's letter-spacing").toBe(0);
-    expect(await spacingOf(field.locator("xpath=ancestor::label[1]")), "its label's tracking").toBeGreaterThan(0);
+    const labelTracking = await field.evaluate((element) => {
+      const label = (element as HTMLInputElement).labels?.[0];
+      return label ? Number.parseFloat(getComputedStyle(label).letterSpacing) || 0 : null;
+    });
+    expect(labelTracking, "its label's tracking").toBeGreaterThan(0);
   }
   expect(await spacingOf(container.locator('button[type="submit"]')), "the submit button's tracking").toBeGreaterThan(0);
 }
@@ -294,15 +301,29 @@ export const PASSWORD_STEP_HINTS = [
   { name: "password", type: "password", autocomplete: "current-password" },
 ];
 
-/** The page's GrayText system color, as computed: what a disabled control shows under forced colors. */
-export async function grayText(page: Page) {
-  return page.evaluate(() => {
+/** The page's system color `keyword` as computed, e.g. GrayText, what a disabled control shows under forced colors. */
+export async function systemColor(page: Page, keyword: "GrayText" | "ButtonFace") {
+  return page.evaluate((keyword) => {
     const probe = document.body.appendChild(document.createElement("span"));
-    probe.style.color = "GrayText";
+    probe.style.color = keyword;
     const { color } = getComputedStyle(probe);
     probe.remove();
     return color;
-  });
+  }, keyword);
+}
+
+/** A text field's selection, start and end. */
+export async function selection(field: Locator) {
+  return field.evaluate((input: HTMLInputElement) => [input.selectionStart, input.selectionEnd]);
+}
+
+/** Asserts the password field labelled `label` shows its text as typed, or hides it, and that its show button is pressed to match. */
+export async function expectPasswordShown(container: Locator, label: string, shown: boolean) {
+  await expect(container.getByLabel(label, { exact: true })).toHaveAttribute("type", shown ? "text" : "password");
+  await expect(container.getByRole("button", { name: `Show ${label.toLowerCase()}`, exact: true })).toHaveAttribute(
+    "aria-pressed",
+    String(shown),
+  );
 }
 
 /** Focuses `control` and asserts it draws a solid focus outline. */

@@ -23,6 +23,7 @@ import {
   readSignInRecord,
   resetOwner,
   signOutEverywhere,
+  UNREADABLE_SECRET_STOP,
 } from "../scripts/ownerSetup.js";
 import { createSignIn, MESSAGES } from "../src/ui/signIn/signIn.js";
 import { startApiServer } from "./apiServer.js";
@@ -725,6 +726,12 @@ describe("a reset whose secret can't read the TOTP secret", () => {
     const noTotp = resetPrompts(async () => NEW_PASSWORD);
     assert.equal(await resetOwner(otherSecret, harness.config, noTotp), NEW_PASSWORD);
     assert.deepEqual(noTotp.asked, [`Type ${OWNER_EMAIL} to delete the account and set it up again: `]);
+  });
+
+  test("the docs quote the first question and the stop message as the reset shows them", async () => {
+    const docs = await readFile(new URL("../docs/owner-sign-in.md", import.meta.url), "utf8");
+    assert.ok(docs.includes("`Make a new BETTER_AUTH_SECRET? (yes/no)`"));
+    assert.ok(docs.includes(`"${UNREADABLE_SECRET_STOP}"`));
   });
 });
 

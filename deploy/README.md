@@ -1,6 +1,6 @@
 # Deployment
 
-The backend is packaged as a standalone Node.js 26 container. The frontend remains a Vite application deployed to Vercel.
+The frontend and API deploy together on Vercel (see [Deploy](../README.md#deploy) in the README). This page covers the alternate: the API alone as a standalone Node.js 26 container, for a long-running backend, with the frontend still on Vercel.
 
 ## Local container
 
@@ -43,7 +43,7 @@ Required production settings are documented in `.env.example`. Set:
 - `PROFILE_BIRTH_YEAR`, `PROFILE_BIRTH_MONTH`, and `PROFILE_TIME_ZONE`.
 - The server-only SMTP settings and `CONTACT_TO`.
 
-The initial rate limiter is process-local. Run one API instance until a shared rate-limit store is added; multiple containers do not share counters.
+The contact form's rate limiter is process-local: multiple containers do not share its counters, so run one API instance until a shared store is added. Sign-in and registration limits are kept in Postgres, so containers on the same database share them.
 
 ## Render
 

@@ -12,7 +12,7 @@ services:
       # trusted without editing this file.
       TRUST_PROXY_HOPS: ${TRUST_PROXY_HOPS:-0}
       # In-container bind must accept the container network; the
-      # loopback-only published port above is the exposure boundary.
+      # loopback-only published port below is the exposure boundary.
       HOST: 0.0.0.0
     ports:
       - "127.0.0.1:3001:3001"

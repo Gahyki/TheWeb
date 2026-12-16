@@ -13,7 +13,7 @@ import { parseAuthConfig } from "../server/authConfig.js";
 import { createApp } from "../server/app.js";
 import { UNREADABLE_MEMBER_TOTP_SECRET, UNREADABLE_TOTP_SECRET } from "../server/authLog.js";
 import { createAuth } from "../server/betterAuth.js";
-import { ask, askNewPassword } from "../scripts/ownerScript.js";
+import { ask, askNewPassword, chooseResetSecret, openScriptAuth, type ScriptPrompts } from "../scripts/ownerScript.js";
 import {
   beginTotpEnrollment,
   createOwner,
@@ -707,34 +707,23 @@ describe("a reset whose secret can't read the TOTP secret", () => {
   });
   after(() => harness.api.close());
 
-  test("goes on only once the owner types rotated, and checks nothing once no TOTP is left", async () => {
-    const withNewSecret = { ...harness.config, secret: randomBytes(32).toString("hex") };
-    const rotated = createAuth(withNewSecret, memoryAdapter(db), "script");
+  test("stops before it says or asks anything, with nothing changed, and goes on once no TOTP is left", async () => {
+    const otherSecret = createAuth({ ...harness.config, secret: randomBytes(32).toString("hex") }, memoryAdapter(db), "script");
     const unchanged = rows();
-    // Enter, as the question says, or any other answer.
-    for (const typed of ["", OWNER_EMAIL]) {
-      const stopped = resetPrompts(async () => NEW_PASSWORD, async () => typed);
-      await assert.rejects(resetOwner(rotated, harness.config, stopped), /Check BETTER_AUTH_SECRET; nothing changed\./);
-      assert.equal(rows(), unchanged);
-      assert.deepEqual(stopped.asked, [
-        "This BETTER_AUTH_SECRET can't read the current TOTP secret. If an earlier owner:reset made a new one, press Enter" +
-          " to stop, load that one with read -rs BETTER_AUTH_SECRET && export BETTER_AUTH_SECRET (paste it, then press Enter)" +
-          " and run this again." +
-          " If you set this one yourself on purpose, type rotated: ",
-      ]);
-      assert.deepEqual(stopped.said, []);
-    }
+    const stopped = resetPrompts(async () => NEW_PASSWORD);
+    await assert.rejects(resetOwner(otherSecret, harness.config, stopped), {
+      message:
+        "This secret can't read your current authenticator key, so nothing changed. Run the script again with the" +
+        " secret it was set up with, or answer yes to make a new one.",
+    });
+    assert.equal(rows(), unchanged);
+    assert.deepEqual([stopped.said, stopped.asked], [[], []]);
 
-    const confirmed = resetPrompts(
-      async () => NEW_PASSWORD,
-      async (question) => (question.endsWith("type rotated: ") ? "rotated" : OWNER_EMAIL),
-    );
-    assert.equal(await resetOwner(rotated, harness.config, confirmed), NEW_PASSWORD);
-    assert.equal(confirmed.asked.length, 2);
+    // A reset with the right secret that stops after the delete leaves no TOTP, so any secret can set it up again.
+    await resetOwner(harness.scriptAuth, harness.config, resetPrompts(async () => "a third long passphrase"));
     assert.equal(db.twoFactor.length, 0);
-
-    const noTotp = resetPrompts(async () => "a third long passphrase");
-    await resetOwner(harness.scriptAuth, harness.config, noTotp);
+    const noTotp = resetPrompts(async () => NEW_PASSWORD);
+    assert.equal(await resetOwner(otherSecret, harness.config, noTotp), NEW_PASSWORD);
     assert.deepEqual(noTotp.asked, [`Type ${OWNER_EMAIL} to delete the account and set it up again: `]);
   });
 });
@@ -951,6 +940,38 @@ describe("owner script prompts", () => {
     assert.equal(
       stripVTControlCharacters(terminal.shown),
       "Email:   owner@example.com \r\nNew password: \nRepeat the password: \n",
+    );
+  });
+
+  test("on a terminal, the settings a script asks show what is typed except the database URL and the secret", async () => {
+    const secret = randomBytes(32).toString("hex");
+    const databaseUrl = "postgres://neondb_owner:a-database-password@127.0.0.1:5432/neondb";
+    const terminal = typist("", databaseUrl, " Owner@Example.com ", secret);
+    const prompts: ScriptPrompts = {
+      say: (text) => void terminal.output.write(`${text}\n`),
+      ask: (question, hidden) => ask(question, hidden, terminal),
+      askNewPassword: (label) => askNewPassword(label, terminal),
+      interactive: true,
+    };
+    const connect = () => ({ database: memoryAdapter(emptyMemoryDb()), end: async () => {} });
+    const { config } = await openScriptAuth(prompts, { owner: "ask", env: {}, connect });
+    assert.deepEqual([config.databaseUrl, config.ownerEmail, config.secret], [databaseUrl, "owner@example.com", secret]);
+    assert.equal(
+      stripVTControlCharacters(terminal.shown),
+      "BETTER_AUTH_URL (press Enter for https://www.gahyki.com): \r\nPaste the direct (unpooled) database URL (hidden): \n" +
+        "Owner email:  Owner@Example.com \r\nPaste BETTER_AUTH_SECRET (hidden): \n",
+    );
+  });
+
+  test("on a terminal, owner:reset's yes or no shows as typed and asks again until it is one of them; the pasted secret never shows", async () => {
+    const secret = randomBytes(32).toString("hex");
+    const terminal = typist("sure", "NO", secret);
+    const prompts = { ask: (question: string, hidden?: boolean) => ask(question, hidden, terminal), interactive: true } as ScriptPrompts;
+    assert.deepEqual(await chooseResetSecret(prompts, undefined), { secret, made: false });
+    assert.equal(
+      stripVTControlCharacters(terminal.shown),
+      "Make a new BETTER_AUTH_SECRET? (yes/no): sure\r\nMake a new BETTER_AUTH_SECRET? (yes/no): NO\r\n" +
+        "Paste BETTER_AUTH_SECRET (hidden): \n",
     );
   });
 

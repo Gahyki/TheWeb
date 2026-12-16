@@ -3,7 +3,7 @@ import type { AuthConfig } from "../server/authConfig.js";
 import type { Auth } from "../server/betterAuth.js";
 import { setupKeyOf } from "../server/registrationContract.js";
 import { decryptTotpSecret } from "../server/totpSecret.js";
-import { LOAD_SECRET, type LiveCheckOptions, reportLiveCheck, type SiteConfig } from "./liveCheck.js";
+import { type LiveCheckOptions, reportLiveCheck, type SiteConfig } from "./liveCheck.js";
 
 export type Enrollment = { userId: string; headers: Headers; totpURI: string; backupCodes: string[] };
 
@@ -60,6 +60,18 @@ const notOwnerMessage = (email: string, user: { name?: unknown }) =>
 /** Up to `limit` accounts with the owner role. */
 const listOwners = (context: Awaited<Auth["$context"]>, limit: number) =>
   context.internalAdapter.listUsers(limit, 0, undefined, [{ field: "role", value: "owner" }]);
+
+/** The one owner account's email, for a script run without AUTH_OWNER_EMAIL. */
+export async function ownerEmailOf(auth: Auth) {
+  const [only, another] = await listOwners(await checkedContext(auth), 2);
+  if (!only) {
+    throw new Error("No account has the owner role yet. Run npm run owner:create.");
+  }
+  if (another) {
+    throw new Error("More than one account has the owner role.");
+  }
+  return only.email;
+}
 
 /** Creates the owner with a password. Sign-ups are off, so this goes around the HTTP route. */
 export async function createOwner(auth: Auth, email: string, password: string) {
@@ -256,25 +268,37 @@ async function ownerTotpSecret(auth: Auth, email: string) {
   if (secret === undefined) {
     throw new Error(
       "This BETTER_AUTH_SECRET can't read the TOTP secret, so it isn't the secret used at setup." +
-        " Load that one (your password manager's copy) and run this again. If it's lost, follow Recovery in docs/owner-sign-in.md.",
+        " Run this again with that one (your password manager's copy). If it's lost, follow Recovery in docs/owner-sign-in.md.",
     );
   }
   return secret;
 }
 
+/** A BETTER_AUTH_SECRET owner:reset made, and whether this shell still exports the old one. */
+export type NewSecret = { value: string; oldInShell: boolean };
+
+export type SetupOptions = Omit<LiveCheckOptions, "madeNewSecret"> & { newSecret?: NewSecret };
+
+const OLD_IN_SHELL =
+  " This shell still has the old BETTER_AUTH_SECRET: run unset BETTER_AUTH_SECRET before the next owner script, so it" +
+  " asks for the new one.";
+const oldInShell = ({ oldInShell }: NewSecret) => (oldInShell ? OLD_IN_SHELL : "");
+const SAVE_NEW_SECRET = "in your password manager and as Vercel's BETTER_AUTH_SECRET (Production), if you haven't yet";
+
 /**
  * The end of owner:create and owner:reset: sets up TOTP, prints the backup
  * codes, then checks that production signs in with the password and the new
- * TOTP secret. With `madeNewSecret`, the check waits until the owner says
- * production runs with it. False if the check didn't pass. The closing
- * lines print however it ends, Ctrl-C at a prompt included.
+ * TOTP secret. With `newSecret`, the check waits until the owner says
+ * production runs with it, and the closing lines show that secret again.
+ * False if the check didn't pass. The closing lines print however it ends,
+ * Ctrl-C at a prompt included.
  */
 export async function finishSetup(
   auth: Auth,
   config: SiteConfig,
   password: string,
   prompts: Prompts,
-  options: LiveCheckOptions = {},
+  { newSecret, ...options }: SetupOptions = {},
 ) {
   let enrolled = false;
   let result: Awaited<ReturnType<typeof reportLiveCheck>> | undefined;
@@ -283,9 +307,9 @@ export async function finishSetup(
     enrolled = true;
     const secret = await ownerTotpSecret(auth, config.ownerEmail);
     result =
-      options.madeNewSecret && !(await redeployed(prompts))
+      newSecret && !(await redeployed(prompts))
         ? "failed"
-        : await reportLiveCheck(config, password, secret, prompts, options);
+        : await reportLiveCheck(config, password, secret, prompts, { ...options, madeNewSecret: newSecret !== undefined });
     return result === "passed";
   } finally {
     if (enrolled && result !== "passed") {
@@ -296,32 +320,33 @@ export async function finishSetup(
           : "Setup itself finished, so keep the backup codes above and the new authenticator entry.",
       );
     }
-    if (options.madeNewSecret) {
-      prompts.say(newSecretClosing(enrolled, result));
+    if (newSecret) {
+      prompts.say(newSecretClosing(newSecret, enrolled, result));
     }
   }
 }
 
-/** The last words of a run that made a new secret: the shell still has the old one. */
-function newSecretClosing(enrolled: boolean, result?: string) {
-  const shell = "\nThis shell still has the old BETTER_AUTH_SECRET, or none: a script can't change it.";
+/** The last words of a run that made a new secret: the secret again, and what to do with it. */
+function newSecretClosing(newSecret: NewSecret, enrolled: boolean, result?: string) {
+  const shown = `\n\n${newSecret.value}\n\n`;
   if (!enrolled) {
     return (
-      `${shell} Setup didn't finish: load the new one with ${LOAD_SECRET}, and once Vercel's redeploy with it is Ready,` +
-      " run npm run owner:create to finish."
+      `\nSetup didn't finish. The new BETTER_AUTH_SECRET:${shown}Save it ${SAVE_NEW_SECRET}. Once Vercel's redeploy` +
+      ` with it is Ready, run npm run owner:create to finish, and paste it when it asks.${oldInShell(newSecret)}`
     );
   }
   if (result === "other database") {
     return (
-      `\nThe new secret is for this terminal's database too. If it is the right one, load it in this shell with ${LOAD_SECRET}` +
-      " before you run another owner script. If it is the wrong one, production now runs with a secret its database" +
-      " can't use: put Vercel's earlier BETTER_AUTH_SECRET back and redeploy if you have it and it never leaked, or" +
-      " else run npm run owner:reset against the right database and type new."
+      `\nThe new BETTER_AUTH_SECRET is for this terminal's database:${shown}If that database is the right one, save the` +
+      ` secret ${SAVE_NEW_SECRET}; the next owner script asks for it.${oldInShell(newSecret)} If it is the wrong one,` +
+      " production now runs with a secret its database can't use: put Vercel's earlier BETTER_AUTH_SECRET back and" +
+      " redeploy if you have it and it never leaked, or else run npm run owner:reset against the right database and" +
+      " answer yes."
     );
   }
   return (
-    `${shell} Before you run another owner script here, load the new one with ${LOAD_SECRET}. Once it and the` +
-    " backup codes are saved, clear this terminal's scrollback."
+    `\nThe new BETTER_AUTH_SECRET again:${shown}Save it ${SAVE_NEW_SECRET}; the next owner script asks for it.` +
+    `${oldInShell(newSecret)} Once you have stored it and the backup codes, clear this terminal's scrollback.`
   );
 }
 
@@ -360,14 +385,23 @@ async function deleteOwner(auth: Auth, email: string) {
   await context.adapter.deleteMany({ model: "twoFactor", where: [{ field: "userId", value: user.id }] });
 }
 
-/** owner:reset's first question: whether to make a new BETTER_AUTH_SECRET rather than use the shell's. */
+/** owner:reset's first question: whether to make a new BETTER_AUTH_SECRET. Asks again until the answer is yes or no. */
 export async function wantsNewSecret({ ask }: Pick<Prompts, "ask">) {
-  const answer = await ask("Make a new BETTER_AUTH_SECRET? Type new, or press Enter to use the one in this shell: ");
-  if (answer !== "new" && answer !== "") {
-    throw new Error("Type new, or press Enter; nothing changed.");
+  for (;;) {
+    const answer = (await ask("Make a new BETTER_AUTH_SECRET? (yes/no): ")).trim().toLowerCase();
+    if (answer === "yes" || answer === "y") {
+      return true;
+    }
+    if (answer === "no" || answer === "n") {
+      return false;
+    }
   }
-  return answer === "new";
 }
+
+/** Why owner:reset stops when the secret the owner gave can't read the current TOTP secret. */
+export const UNREADABLE_SECRET_STOP =
+  "This secret can't read your current authenticator key, so nothing changed. Run the script again with the secret" +
+  " it was set up with, or answer yes to make a new one.";
 
 /** What a new secret does beyond the owner's account, before the owner confirms the reset. */
 function newSecretWarning(members: number) {
@@ -387,18 +421,17 @@ function newSecretWarning(members: number) {
  * Runs owner:reset up to TOTP setup on the owner and database of `config`.
  * Nothing is deleted until the secret, the email and the new password pass
  * every check. With `newSecret`, which `auth` must use, it prints that secret
- * once after the other checks, and deletes only once the owner says it is
- * saved. Returns the new password.
+ * after the other checks, before the delete. Returns the new password.
  */
 export async function resetOwner(
   auth: Auth,
   { ownerEmail: email, databaseUrl }: Pick<AuthConfig, "ownerEmail" | "databaseUrl">,
   prompts: Prompts,
-  newSecret?: string,
+  newSecret?: NewSecret,
 ) {
   const context = await checkedContext(auth);
   // Better Auth uses BETTER_AUTH_SECRETS ahead of the secret it is given.
-  if (newSecret !== undefined && context.secretConfig !== newSecret) {
+  if (newSecret !== undefined && context.secretConfig !== newSecret.value) {
     throw new Error(
       "Better Auth would use BETTER_AUTH_SECRETS from this shell, not the new secret. Unset it; nothing changed.",
     );
@@ -406,16 +439,8 @@ export async function resetOwner(
   if ((await listOwners(context, 2)).length > 1) {
     throw new Error("More than one account has the owner role; nothing changed.");
   }
-  if (
-    newSecret === undefined &&
-    !(await canReadTotpSecret(auth, email)) &&
-    (await prompts.ask(
-      "This BETTER_AUTH_SECRET can't read the current TOTP secret. If an earlier owner:reset made a new one, press Enter" +
-        ` to stop, load that one with ${LOAD_SECRET} and run this again. If you set this one yourself on purpose,` +
-        " type rotated: ",
-    )) !== "rotated"
-  ) {
-    throw new Error("Check BETTER_AUTH_SECRET; nothing changed.");
+  if (newSecret === undefined && !(await canReadTotpSecret(auth, email))) {
+    throw new Error(UNREADABLE_SECRET_STOP);
   }
   const record = await readSignInRecord(auth, email);
   prompts.say(`Sign-in record (save it: the reset deletes it):\n${JSON.stringify(record, null, 2)}`);
@@ -434,12 +459,9 @@ export async function resetOwner(
   }
   if (newSecret !== undefined) {
     prompts.say(
-      `\nThe new BETTER_AUTH_SECRET, shown only this once (nothing saves it):\n\n${newSecret}\n\n` +
+      `\nThe new BETTER_AUTH_SECRET (nothing saves it; it shows again at the end):\n\n${newSecret.value}\n\n` +
         "Save it in your password manager now.",
     );
-    if ((await prompts.ask("Type saved once it is in your password manager: ")) !== "saved") {
-      throw new Error("Not confirmed; nothing changed, and the secret above is never used.");
-    }
   }
   // After the last question, so the record shown last is the one deleted.
   const latest = await readSignInRecord(auth, email);
@@ -457,9 +479,9 @@ export async function resetOwner(
         " before it checks the live site.",
     );
     prompts.say(
-      "\nDeleting the account. If this stops before it prints the backup codes, load the new secret in this shell with" +
-        ` ${LOAD_SECRET}, and once Vercel's redeploy with it is Ready, run npm run owner:create to finish. If that` +
-        " fails, run npm run owner:reset again with another new password, and press Enter to keep that secret.",
+      "\nDeleting the account. If this stops before it prints the backup codes, run npm run owner:create once Vercel's" +
+        " redeploy with the new secret is Ready, and paste the new secret when it asks. If that fails, run npm run" +
+        ` owner:reset again with another new password, answer no, and paste the new secret.${oldInShell(newSecret)}`,
     );
   }
   await deleteOwner(auth, email);

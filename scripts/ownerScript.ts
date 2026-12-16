@@ -2,9 +2,10 @@
 import { randomBytes } from "node:crypto";
 import { createInterface } from "node:readline/promises";
 import { type Readable, Writable } from "node:stream";
-import { parseAuthConfig } from "../server/authConfig.js";
+import type { BetterAuthOptions } from "better-auth";
+import { parseAuthConfig, parseBaseUrl, parseDatabaseUrl, parseOwnerEmail } from "../server/authConfig.js";
 import { createAuth, createPool } from "../server/betterAuth.js";
-import type { Prompts } from "./ownerSetup.js";
+import { ownerEmailOf, type Prompts, wantsNewSecret } from "./ownerSetup.js";
 import { renderTerminalQr } from "./terminalQr.js";
 
 type Terminal = { input: Readable & { isTTY?: boolean }; output: Writable & { columns?: number } };
@@ -55,27 +56,114 @@ export async function askNewPassword(label: string, terminal?: Terminal) {
 /** A new BETTER_AUTH_SECRET: 32 random bytes in hex, as `openssl rand -hex 32` makes; a double-click selects all of it. */
 export const makeSecret = () => randomBytes(32).toString("hex");
 
+/** The site the owner scripts use when BETTER_AUTH_URL is unset and the owner presses Enter. */
+export const DEFAULT_SITE = "https://www.gahyki.com";
+
+export const PASTE_SECRET = "Paste BETTER_AUTH_SECRET (hidden): ";
+export const PASTE_OR_KEEP_SECRET = "Paste BETTER_AUTH_SECRET, or press Enter to use the one in this shell (hidden): ";
+
+/** The prompts, and whether stdin is a terminal: only then do the scripts ask for settings the shell doesn't export. */
+export type ScriptPrompts = Prompts & { interactive: boolean };
+
 /**
- * The settings and auth instance for a script; prefers the direct (unpooled) database URL.
- * A `secret` is used in place of BETTER_AUTH_SECRET.
+ * The direct (unpooled) database URL: DATABASE_URL_UNPOOLED or DATABASE_URL from the shell, else pasted on a
+ * terminal. Undefined off a terminal without one.
  */
-export function openScriptAuth(secret?: string) {
-  const env = {
-    ...process.env,
-    DATABASE_URL: process.env.DATABASE_URL_UNPOOLED || process.env.DATABASE_URL,
-    ...(secret === undefined ? {} : { BETTER_AUTH_SECRET: secret }),
-  };
-  const settings = parseAuthConfig(env, []);
-  if (!("config" in settings)) {
-    throw new Error(
-      "error" in settings
-        ? settings.error
-        : "Set BETTER_AUTH_URL, BETTER_AUTH_SECRET, DATABASE_URL and AUTH_OWNER_EMAIL.",
-    );
+export async function databaseUrlOf(env: NodeJS.ProcessEnv, { ask, interactive }: Pick<ScriptPrompts, "ask" | "interactive">) {
+  const shell = env.DATABASE_URL_UNPOOLED || env.DATABASE_URL;
+  if (shell || !interactive) {
+    return shell;
   }
-  const { config } = settings;
-  const pool = createPool(config.databaseUrl);
-  return { config, pool, auth: createAuth(config, pool, "script") };
+  const pasted = (await ask("Paste the direct (unpooled) database URL (hidden): ", true)).trim();
+  parseDatabaseUrl(pasted);
+  return pasted;
+}
+
+/** Opens a script's database; tests pass their own. */
+export type Connect = (databaseUrl: string) => { database: BetterAuthOptions["database"]; end: () => Promise<void> };
+
+const postgres: Connect = (databaseUrl) => {
+  const pool = createPool(databaseUrl);
+  return { database: pool, end: () => pool.end() };
+};
+
+export type ScriptOptions = {
+  /** Where the owner's email comes from when AUTH_OWNER_EMAIL is unset: asked (owner:create), or the owner account's. */
+  owner: "ask" | "database";
+  /** Decides BETTER_AUTH_SECRET in place of the shell's or a pasted one (owner:reset); it gets the shell's. */
+  secret?: (shell: string | undefined) => Promise<string | undefined>;
+  env?: NodeJS.ProcessEnv;
+  connect?: Connect;
+};
+
+/**
+ * The settings and auth instance for a script. Values exported in the shell are used as they are; on a
+ * terminal it asks for the others, in this order: BETTER_AUTH_URL, the database URL, the owner's email, then
+ * BETTER_AUTH_SECRET. Off a terminal, a missing one is an error. `end` closes the database.
+ */
+export async function openScriptAuth(
+  prompts: ScriptPrompts,
+  { owner, secret, env = process.env, connect = postgres }: ScriptOptions,
+) {
+  const { ask, say, interactive } = prompts;
+  const settings: NodeJS.ProcessEnv = {
+    BETTER_AUTH_URL: env.BETTER_AUTH_URL,
+    BETTER_AUTH_SECRET: env.BETTER_AUTH_SECRET,
+    AUTH_OWNER_EMAIL: env.AUTH_OWNER_EMAIL,
+  };
+  if (interactive && !settings.BETTER_AUTH_URL) {
+    settings.BETTER_AUTH_URL = (await ask(`BETTER_AUTH_URL (press Enter for ${DEFAULT_SITE}): `)) || DEFAULT_SITE;
+    parseBaseUrl(settings.BETTER_AUTH_URL);
+  }
+  // One direct URL serves as both.
+  settings.DATABASE_URL = await databaseUrlOf(env, prompts);
+  if (interactive && !settings.AUTH_OWNER_EMAIL && owner === "ask") {
+    settings.AUTH_OWNER_EMAIL = parseOwnerEmail(await ask("Owner email: "));
+  }
+  let opened: ReturnType<Connect> | undefined;
+  try {
+    if (interactive && !settings.AUTH_OWNER_EMAIL) {
+      const baseURL = parseBaseUrl(settings.BETTER_AUTH_URL as string);
+      const databaseUrl = parseDatabaseUrl(settings.DATABASE_URL as string);
+      opened = connect(databaseUrl);
+      // It only reads the owner's email, so its secret and owner email don't matter.
+      const reader = { baseURL, databaseUrl, secret: makeSecret(), ownerEmail: "", trustedOrigins: [] };
+      settings.AUTH_OWNER_EMAIL = await ownerEmailOf(createAuth(reader, opened.database, "script"));
+      say(`Owner: ${settings.AUTH_OWNER_EMAIL}`);
+    }
+    if (secret) {
+      settings.BETTER_AUTH_SECRET = await secret(env.BETTER_AUTH_SECRET);
+    } else if (interactive && !settings.BETTER_AUTH_SECRET) {
+      settings.BETTER_AUTH_SECRET = (await ask(PASTE_SECRET, true)).trim();
+    }
+    const parsed = parseAuthConfig(settings, []);
+    if (!("config" in parsed)) {
+      throw new Error(
+        "error" in parsed ? parsed.error : "Set BETTER_AUTH_URL, BETTER_AUTH_SECRET, DATABASE_URL and AUTH_OWNER_EMAIL.",
+      );
+    }
+    const { config } = parsed;
+    opened ??= connect(config.databaseUrl);
+    return { config, auth: createAuth(config, opened.database, "script"), end: opened.end };
+  } catch (error) {
+    await opened?.end();
+    throw error;
+  }
+}
+
+/**
+ * owner:reset's BETTER_AUTH_SECRET: a new one, or for "no" the one the owner pastes, where Enter keeps the
+ * shell's. Off a terminal, "no" takes only the shell's. `made` is whether it is a new one.
+ */
+export async function chooseResetSecret(prompts: ScriptPrompts, shell: string | undefined) {
+  if (await wantsNewSecret(prompts)) {
+    return { secret: makeSecret(), made: true };
+  }
+  if (!prompts.interactive && !shell) {
+    return { secret: undefined, made: false };
+  }
+  const pasted = (await prompts.ask(shell ? PASTE_OR_KEEP_SECRET : PASTE_SECRET, true)).trim();
+  return { secret: pasted || shell, made: false };
 }
 
 /** Prints `uri` as a QR code, only on a terminal: piped or saved output gets the key and URI alone. */
@@ -85,9 +173,10 @@ export function showQr(uri: string, output: Writable & { isTTY?: boolean } = pro
   }
 }
 
-export const terminalPrompts: Prompts = {
+export const terminalPrompts: ScriptPrompts = {
   say: (text) => console.log(text),
   ask,
   askNewPassword,
   showQr,
+  interactive: Boolean(process.stdin.isTTY),
 };

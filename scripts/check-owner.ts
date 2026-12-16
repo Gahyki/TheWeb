@@ -4,12 +4,12 @@
 import { openScriptAuth, terminalPrompts } from "./ownerScript.js";
 import { checkOwner } from "./ownerSetup.js";
 
-const { config, pool, auth } = openScriptAuth();
+const { config, auth, end } = await openScriptAuth(terminalPrompts, { owner: "database" });
 
 try {
   if (!(await checkOwner(auth, config, terminalPrompts))) {
     process.exitCode = 1;
   }
 } finally {
-  await pool.end();
+  await end();
 }

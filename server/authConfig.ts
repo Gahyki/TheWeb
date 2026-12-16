@@ -15,7 +15,7 @@ export type AuthConfigResult = { config: AuthConfig } | { error: string } | { un
 
 const REQUIRED = ["BETTER_AUTH_URL", "BETTER_AUTH_SECRET", "DATABASE_URL", "AUTH_OWNER_EMAIL"] as const;
 
-function parseBaseUrl(value: string): string {
+export function parseBaseUrl(value: string): string {
   let url: URL;
   try {
     url = new URL(value);
@@ -66,7 +66,7 @@ export function parseDatabaseUrl(value: string): string {
   return url.href;
 }
 
-function parseOwnerEmail(value: string): string {
+export function parseOwnerEmail(value: string): string {
   const email = value.trim().toLowerCase();
   if (!EMAIL.test(email)) {
     throw new Error("AUTH_OWNER_EMAIL must be an email address.");

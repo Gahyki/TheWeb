@@ -169,7 +169,7 @@ export async function startLiveSite(
 
 /**
  * Prompts that answer like the owner: `password`, a code for the key shown, or
- * what a "Type ..." question asks for (the host, the email, saved, deployed). `log`
+ * what a "Type ..." question asks for (the host, the email, deployed). `log`
  * keeps what was said and asked.
  */
 export function ownerAnswers(password: string) {

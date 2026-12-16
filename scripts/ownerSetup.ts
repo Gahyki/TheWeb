@@ -267,7 +267,7 @@ async function ownerTotpSecret(auth: Auth, email: string) {
  * codes, then checks that production signs in with the password and the new
  * TOTP secret. With `madeNewSecret`, the check waits until the owner says
  * production runs with it. False if the check didn't pass. The closing
- * lines print however it ends, Ctrl-C included.
+ * lines print however it ends, Ctrl-C at a prompt included.
  */
 export async function finishSetup(
   auth: Auth,

@@ -1,7 +1,15 @@
 import { routeOf } from "../../router";
 import { BODY_MAP, BODY_ORDER } from "../../scene/config";
 import { useSiteStore } from "../../state/store";
+import { TopBar } from "../TopBar";
 import { PlanetGlyph, SystemGlyph } from "./PlanetGlyph";
+
+/** The phone's bottom bar, which the landing's menu uses too. */
+export const TAB_BAR =
+  "fixed inset-x-0 bottom-0 z-40 border-t border-white/10 bg-black/75 pb-[env(safe-area-inset-bottom)] backdrop-blur-md";
+/** A tab in it: a full-height target whose focus ring, and forced-colors outline, stay on screen. */
+export const TAB =
+  "flex h-(--tab-bar) w-full items-center justify-center focus:outline-hidden focus:forced-colors:-outline-offset-2 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-white/60 active:bg-white/5";
 
 /**
  * Phone chrome: wordmark + back-to-system button up top, and the section
@@ -15,15 +23,7 @@ export function MobileChrome() {
 
   return (
     <>
-      <header className="pointer-events-none fixed inset-x-0 top-0 z-30 flex items-start justify-between px-4 pt-[env(safe-area-inset-top)]">
-        <button
-          type="button"
-          data-wordmark
-          onClick={() => navigate("overview")}
-          className="pointer-events-auto flex h-11 items-center font-mono text-xs uppercase tracking-[0.45em] text-white/80 focus:outline-hidden focus-visible:ring-1 focus-visible:ring-white/60"
-        >
-          gahyki
-        </button>
+      <TopBar>
         <button
           type="button"
           data-closer
@@ -36,11 +36,8 @@ export function MobileChrome() {
         >
           <SystemGlyph />
         </button>
-      </header>
-      <nav
-        aria-label="Sections"
-        className="fixed inset-x-0 bottom-0 z-40 border-t border-white/10 bg-black/75 pb-[env(safe-area-inset-bottom)] backdrop-blur-md"
-      >
+      </TopBar>
+      <nav aria-label="Sections" className={TAB_BAR}>
         <ul className="grid grid-cols-5">
           {BODY_ORDER.map((id) => {
             const active = view === id;
@@ -50,7 +47,7 @@ export function MobileChrome() {
                   type="button"
                   onClick={() => navigate(id)}
                   aria-current={active ? "page" : undefined}
-                  className="flex w-full flex-col items-center justify-center gap-1 focus:outline-hidden focus:forced-colors:-outline-offset-2 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-white/60 active:bg-white/5 h-(--tab-bar)"
+                  className={`${TAB} flex-col gap-1`}
                 >
                   <PlanetGlyph id={id} active={active} />
                   <span

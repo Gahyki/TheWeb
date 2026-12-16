@@ -51,7 +51,13 @@ button {
   cursor: pointer;
 }
 
-button:focus-visible {
+a {
+  align-self: flex-start;
+  color: #9a9aa8;
+}
+
+button:focus-visible,
+a:focus-visible {
   outline: 2px solid #8ab4ff;
   outline-offset: 2px;
 }

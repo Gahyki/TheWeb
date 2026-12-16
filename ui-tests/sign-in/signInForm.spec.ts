@@ -10,6 +10,7 @@ import {
   expectStacked,
   expectTouchSized,
   fillHints,
+  outlinesOffScreen,
   PASSWORD_STEP_HINTS,
   type Pose,
   readSun,
@@ -421,26 +422,6 @@ async function expectChromeOutlines(page: Page, closer: Locator) {
   await expect(wordmark).toHaveCSS("outline-style", "solid");
   await expectOutlineOnFocus(
     page.getByRole("navigation", { name: "Sections" }).getByRole("button", { name: "Experience", exact: true }),
-  );
-}
-
-/** The controls whose focus outline runs off the screen; each is focused in turn to measure it. */
-async function outlinesOffScreen(controls: Locator) {
-  return controls.evaluateAll((elements) =>
-    elements
-      .filter((element) => {
-        (element as HTMLElement).focus();
-        const { outlineOffset, outlineWidth } = getComputedStyle(element);
-        const reach = Number.parseFloat(outlineOffset) + Number.parseFloat(outlineWidth);
-        const box = element.getBoundingClientRect();
-        return (
-          box.left - reach < 0 ||
-          box.top - reach < 0 ||
-          box.right + reach > window.innerWidth ||
-          box.bottom + reach > window.innerHeight
-        );
-      })
-      .map((element) => element.textContent),
   );
 }
 

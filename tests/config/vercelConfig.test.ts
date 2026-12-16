@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import { readdir, readFile } from "node:fs/promises";
+import { resolve } from "node:path";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { resolveConfig } from "vite";
+import { APP_PAGES } from "../../server/appPages.js";
+import { BUILD_DIRS, SITE_CSP } from "../../server/appGate.js";
 import { HOST_PAIRS, vercelDestination, vercelSource } from "../../src/hosts.js";
 import { ROUTE_PATHS } from "../../src/router.js";
 import { cspDirectives } from "../helpers/csp.js";
@@ -8,6 +13,8 @@ import { cspDirectives } from "../helpers/csp.js";
 type Condition = { type: string; value: { eq: string } };
 type Conditional = { has?: Condition[]; missing?: Condition[] };
 type VercelConfig = {
+  buildCommand: string;
+  outputDirectory: string;
   functions: Record<string, { includeFiles?: string }>;
   routes: (Conditional & { src: string; dest: string })[];
   redirects: (Conditional & { source: string; destination: string; permanent: boolean })[];
@@ -125,8 +132,8 @@ test(`${SITE} sends /void to the app host; a preview keeps it, as the page does`
   assert.deepEqual(serve(PREVIEW, "/void").outcome, RESUME);
 });
 
-test(`${APP} sends every path but /void, the files /void needs and the API to the sandbox gate`, () => {
-  for (const path of ["/", "/index.html", ...ANY_OTHER]) {
+test(`${APP} sends every path but /void, the files /void needs and the API to the app host's gate`, () => {
+  for (const path of ["/", "/index.html", ...APP_PAGES.map((page) => page.path), ...ANY_OTHER]) {
     assert.deepEqual(serve(APP, path).outcome, GATE, path);
   }
   assert.deepEqual(serve(APP, "/void").outcome, RESUME);
@@ -172,8 +179,25 @@ test("every host rule names src/hosts.ts's production pair, by exact match", () 
   }
 });
 
-test("the sandbox build ships inside the function that answers the gate", () => {
-  assert.deepEqual(vercel.functions, { "api/index.ts": { includeFiles: "build/sandbox/**" } });
+test("the sandbox build and the site's page, the landing, ship inside the function that answers the gate", () => {
+  assert.deepEqual(vercel.functions, {
+    "api/index.ts": { includeFiles: `{${BUILD_DIRS.sandboxDir}/**,${BUILD_DIRS.appDir}/index.html}` },
+  });
+});
+
+test("vercel.json's build command writes the files the function bundles", async () => {
+  const root = fileURLToPath(new URL("../..", import.meta.url));
+  const { scripts } = JSON.parse(await readFile(new URL("../../package.json", import.meta.url), "utf8"));
+  assert.equal(vercel.buildCommand, "npm run build");
+  const steps: string[] = scripts.build.split(" && ");
+  assert.ok(steps.includes("npm run build:sandbox"), scripts.build);
+  assert.equal(scripts["build:sandbox"], "vite build --config vite.sandbox.config.ts");
+  assert.equal(steps.at(-1), "vite build");
+  const outDir = async (configFile?: string) =>
+    resolve(root, (await resolveConfig({ root, configFile, logLevel: "silent" }, "build")).build.outDir);
+  assert.equal(await outDir("vite.sandbox.config.ts"), resolve(root, BUILD_DIRS.sandboxDir));
+  assert.equal(await outDir(), resolve(root, BUILD_DIRS.appDir));
+  assert.equal(vercel.outputDirectory, BUILD_DIRS.appDir);
 });
 
 test("every app path gets a CSP that keeps code same-origin and pins fetch origins", () => {
@@ -189,6 +213,9 @@ test("every app path gets a CSP that keeps code same-origin and pins fetch origi
       }
     }
   }
+
+  // The gate sends the same CSP with the landing, which vercel.json's headers don't reach.
+  assert.equal(SITE_CSP, cspHeaders[0].value);
 
   const directives = cspDirectives(cspHeaders[0].value);
   assert.deepEqual(

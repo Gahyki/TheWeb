@@ -49,7 +49,7 @@ describe("registration on Postgres", { skip: skipPostgres }, () => {
     assert.deepEqual(await query('select "role" from "user" order by "role"'), [{ role: "member" }, { role: "owner" }]);
     assert.deepEqual(await query(`select "id" from "verification" where "value" like '{"kind":"invite",%'`), []);
     const signedIn = await harness.signIn(member.email, member.password, { path: "/two-factor/verify-totp", code: totpCode(member.totpURI) });
-    assert.deepEqual(await (await harness.me(signedIn.cookie)).json(), { email: MEMBER_EMAIL, role: "member" });
+    assert.deepEqual(await (await harness.me(signedIn.cookie)).json(), { email: MEMBER_EMAIL, role: "member", menu: [{ path: "/sandbox", label: "Sandbox" }] });
     const backup = await harness.signIn(member.email, member.password, { path: "/two-factor/verify-backup-code", code: member.backupCodes[0] });
     assert.equal((await harness.me(backup.cookie)).status, 200);
     const events = await query(`select "path", "status", "account" from "authEvent" where "path" like '/register/%' order by "createdAt"`);

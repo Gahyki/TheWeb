@@ -22,7 +22,8 @@ const refused = (status: number, code: string) => reply(status, { message: "Refu
 
 const CODE_STEP = reply(200, { twoFactorRedirect: true, twoFactorMethods: ["totp"] });
 const SIGNED_IN = reply(200, { token: "session-token", user: { id: "u1", email: EMAIL } });
-const OWNER = reply(200, { email: EMAIL, role: "owner" });
+const MENU = [{ path: "/sandbox", label: "Sandbox" }];
+const OWNER = reply(200, { email: EMAIL, role: "owner", menu: MENU });
 const RATE_LIMITED = { message: "Too many requests. Please try again later." };
 
 /** Answers "METHOD url" from `answers` (changeable mid-test); anything else fails like a network error. */
@@ -55,7 +56,7 @@ async function atCodeStep(answers: Record<string, Answer> = {}) {
 
 async function atSignedIn(answers: Record<string, Answer> = {}) {
   const api = await atCodeStep({ [`POST ${TOTP_URL}`]: SIGNED_IN, "GET /api/me": OWNER, ...answers });
-  assert.deepEqual(await api.flow.verify("123456"), { step: "signedIn", email: EMAIL, role: "owner" });
+  assert.deepEqual(await api.flow.verify("123456"), { step: "signedIn", email: EMAIL, role: "owner", menu: MENU });
   api.calls.length = 0;
   return api;
 }
@@ -118,7 +119,7 @@ describe("the password step", () => {
     );
 
     api.answers["GET /api/me"] = OWNER;
-    assert.deepEqual(await flow.signIn(EMAIL, PASSWORD), { step: "signedIn", email: EMAIL, role: "owner" });
+    assert.deepEqual(await flow.signIn(EMAIL, PASSWORD), { step: "signedIn", email: EMAIL, role: "owner", menu: MENU });
 
     const unconfirmed = createSignIn(
       fakeApi({ "POST /api/auth/sign-in/email": SIGNED_IN, "GET /api/me": refused(503, "unavailable") }).send,
@@ -186,8 +187,8 @@ describe("the code step", () => {
     });
     const flow = createSignIn(api.send);
     await flow.signIn(EMAIL, PASSWORD);
-    assert.deepEqual(await flow.verify("123456"), { step: "signedIn", email: EMAIL, role: "owner" });
-    assert.deepEqual(flow.state, { step: "signedIn", email: EMAIL, role: "owner" });
+    assert.deepEqual(await flow.verify("123456"), { step: "signedIn", email: EMAIL, role: "owner", menu: MENU });
+    assert.deepEqual(flow.state, { step: "signedIn", email: EMAIL, role: "owner", menu: MENU });
     assert.deepEqual(
       api.calls.map((call) => `${call.method} ${call.url}`),
       ["POST /api/auth/sign-in/email", `POST ${TOTP_URL}`, "GET /api/me"],
@@ -226,7 +227,7 @@ describe("the code step", () => {
 
   test("a second /api/me after a verified code counts like the first", async () => {
     for (const [label, second, expected] of [
-      ["the owner", OWNER, { step: "signedIn", email: EMAIL, role: "owner" }],
+      ["the owner", OWNER, { step: "signedIn", email: EMAIL, role: "owner", menu: MENU }],
       ["a refusal", refused(403, "not_allowed"), { step: "password", error: MESSAGES.NOT_ALLOWED }],
     ] as const) {
       let asked = 0;
@@ -300,8 +301,8 @@ describe("the check at load", () => {
   test("an owner's session is signed in", async () => {
     const api = fakeApi({ "GET /api/me": OWNER });
     const flow = createSignIn(api.send);
-    assert.deepEqual(await flow.check(), { step: "signedIn", email: EMAIL, role: "owner" });
-    assert.deepEqual(flow.state, { step: "signedIn", email: EMAIL, role: "owner" });
+    assert.deepEqual(await flow.check(), { step: "signedIn", email: EMAIL, role: "owner", menu: MENU });
+    assert.deepEqual(flow.state, { step: "signedIn", email: EMAIL, role: "owner", menu: MENU });
     assert.deepEqual(api.calls, [{ url: "/api/me", method: "GET", type: null, body: null }]);
   });
 
@@ -379,8 +380,8 @@ describe("the check at load", () => {
 
 test("a member signs in like the owner, and the signed-in state carries the role, at load and after a code", async () => {
   const MEMBER_EMAIL = "member@example.com";
-  const MEMBER = reply(200, { email: MEMBER_EMAIL, role: "member" });
-  const expected = { step: "signedIn", email: MEMBER_EMAIL, role: "member" };
+  const MEMBER = reply(200, { email: MEMBER_EMAIL, role: "member", menu: MENU });
+  const expected = { step: "signedIn", email: MEMBER_EMAIL, role: "member", menu: MENU };
 
   const atLoad = createSignIn(fakeApi({ "GET /api/me": MEMBER }).send);
   assert.deepEqual(await atLoad.check(), expected);
@@ -388,6 +389,31 @@ test("a member signs in like the owner, and the signed-in state carries the role
   const { flow } = await atCodeStep({ [`POST ${TOTP_URL}`]: SIGNED_IN, "GET /api/me": MEMBER });
   assert.deepEqual(await flow.verify("123456"), expected);
   assert.deepEqual(await flow.signOut(), { ...expected, error: MESSAGES.SIGN_OUT_FAILED }, "a failed sign-out keeps the role");
+});
+
+test("the signed-in state carries /api/me's menu in order, keeping only labelled paths on this host", async () => {
+  const sent = [
+    { path: "/sandbox", label: "Sandbox" },
+    { path: "//elsewhere.example/x", label: "Other host" },
+    { path: "/\\elsewhere.example", label: "Other host" },
+    // A URL drops tabs and newlines, so each of these is //elsewhere.example/x.
+    { path: "/\t/elsewhere.example/x", label: "Other host" },
+    { path: "/\n/elsewhere.example/x", label: "Other host" },
+    { path: "/\r\\elsewhere.example/x", label: "Other host" },
+    { path: "https://elsewhere.example/", label: "Other host" },
+    { path: "/no-label" },
+    null,
+    "/text",
+    { path: "/notes", label: "Notes", minimumRole: "member" },
+  ];
+  for (const [label, menu, expected] of [
+    ["a mixed menu", sent, [{ path: "/sandbox", label: "Sandbox" }, { path: "/notes", label: "Notes" }]],
+    ["no menu", undefined, []],
+    ["a menu that isn't a list", { path: "/sandbox", label: "Sandbox" }, []],
+  ] as const) {
+    const flow = createSignIn(fakeApi({ "GET /api/me": reply(200, { email: EMAIL, role: "owner", menu }) }).send);
+    assert.deepEqual(await flow.check(), { step: "signedIn", email: EMAIL, role: "owner", menu: expected }, label);
+  }
 });
 
 describe("sign-out", () => {
@@ -405,7 +431,7 @@ describe("sign-out", () => {
       ["a network failure", {}],
     ] as const) {
       const { flow } = await atSignedIn(answers);
-      const expected = { step: "signedIn", email: EMAIL, role: "owner", error: MESSAGES.SIGN_OUT_FAILED };
+      const expected = { step: "signedIn", email: EMAIL, role: "owner", menu: MENU, error: MESSAGES.SIGN_OUT_FAILED };
       assert.deepEqual(await flow.signOut(), expected, label);
       assert.deepEqual(flow.state, expected, label);
     }
@@ -414,7 +440,7 @@ describe("sign-out", () => {
   test("after a sign-out from a session found at load, a check sends nothing", async () => {
     const api = fakeApi({ "GET /api/me": OWNER, "POST /api/auth/sign-out": reply(200, { success: true }) });
     const flow = createSignIn(api.send);
-    assert.deepEqual(await flow.check(), { step: "signedIn", email: EMAIL, role: "owner" });
+    assert.deepEqual(await flow.check(), { step: "signedIn", email: EMAIL, role: "owner", menu: MENU });
     assert.deepEqual(await flow.signOut(), { step: "password", notice: MESSAGES.SIGNED_OUT });
     api.calls.length = 0;
     assert.equal(await flow.check(), null);
@@ -436,8 +462,8 @@ test("a call from the wrong step returns the current state and sends nothing", a
   assert.deepEqual(code.calls, []);
 
   const signedIn = await atSignedIn();
-  assert.deepEqual(await signedIn.flow.signIn(EMAIL, PASSWORD), { step: "signedIn", email: EMAIL, role: "owner" });
-  assert.deepEqual(await signedIn.flow.verify("123456"), { step: "signedIn", email: EMAIL, role: "owner" });
+  assert.deepEqual(await signedIn.flow.signIn(EMAIL, PASSWORD), { step: "signedIn", email: EMAIL, role: "owner", menu: MENU });
+  assert.deepEqual(await signedIn.flow.verify("123456"), { step: "signedIn", email: EMAIL, role: "owner", menu: MENU });
   assert.equal(await signedIn.flow.check(), null);
   assert.deepEqual(signedIn.calls, []);
 });
@@ -472,12 +498,12 @@ test("a call while another is out returns the current state and sends nothing, a
   answer(SIGNED_IN);
   assert.deepEqual(await again, { step: "code" });
   assert.deepEqual(await malformed, { step: "code" });
-  assert.deepEqual(await verified, { step: "signedIn", email: EMAIL, role: "owner" });
+  assert.deepEqual(await verified, { step: "signedIn", email: EMAIL, role: "owner", menu: MENU });
 
   const signedOut = flow.signOut();
   const twice = flow.signOut();
   answer(reply(200, { success: true }));
-  assert.deepEqual(await twice, { step: "signedIn", email: EMAIL, role: "owner" });
+  assert.deepEqual(await twice, { step: "signedIn", email: EMAIL, role: "owner", menu: MENU });
   assert.deepEqual(await signedOut, { step: "password", notice: MESSAGES.SIGNED_OUT });
 
   assert.deepEqual(

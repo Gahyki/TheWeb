@@ -58,6 +58,7 @@ function Sandbox() {
 
   return (
     <main>
+      <a href="/">gahyki</a>
       <h1>Sandbox</h1>
       {view.step === "signedIn" ? (
         <>

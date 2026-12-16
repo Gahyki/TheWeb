@@ -331,6 +331,26 @@ export async function expectPasswordShown(container: Locator, label: string, sho
   );
 }
 
+/** The controls whose focus outline runs off the screen; each is focused in turn to measure it. */
+export async function outlinesOffScreen(controls: Locator) {
+  return controls.evaluateAll((elements) =>
+    elements
+      .filter((element) => {
+        (element as HTMLElement).focus();
+        const { outlineOffset, outlineWidth } = getComputedStyle(element);
+        const reach = Number.parseFloat(outlineOffset) + Number.parseFloat(outlineWidth);
+        const box = element.getBoundingClientRect();
+        return (
+          box.left - reach < 0 ||
+          box.top - reach < 0 ||
+          box.right + reach > window.innerWidth ||
+          box.bottom + reach > window.innerHeight
+        );
+      })
+      .map((element) => element.textContent),
+  );
+}
+
 /** Focuses `control` and asserts it draws a solid focus outline. */
 export async function expectOutlineOnFocus(control: Locator) {
   await control.focus();

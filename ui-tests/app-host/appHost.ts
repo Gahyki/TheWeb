@@ -31,12 +31,53 @@ export async function signIn(page: Page, account: Account) {
   await form.getByRole("button", { name: "Verify" }).click();
 }
 
-/** The sandbox's home, showing `account`. */
-export async function expectSandbox(page: Page, account: Account, role: "Owner" | "Member") {
+/** The landing at "/": the signed-in panel for `account`, its menu where the resume's tabs go, and none of the resume's chrome. */
+export async function expectLanding(page: Page, account: Pick<Account, "email">, role: "Owner" | "Member") {
   await expect(page).toHaveURL(`${APP}/`);
+  const panel = page.getByRole("dialog", { name: "Account" });
+  await expect(panel.getByText("Signed in", { exact: true })).toBeVisible();
+  await expect(panel.getByText(account.email, { exact: true })).toBeVisible();
+  await expect(panel.getByText(role, { exact: true })).toBeVisible();
+  await expect(panel.getByRole("button", { name: "Sign out" })).toBeVisible();
+  await expect(page.getByRole("navigation", { name: "Menu" }).getByRole("link")).toHaveText(["Sandbox"]);
+  await expect(page.getByRole("navigation", { name: "Sections" })).toHaveCount(0);
+  await expect(page.locator("[data-closer]")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "gahyki" })).toHaveAttribute("aria-current", "page");
+  await expect(page).toHaveTitle("Gahyki");
+}
+
+/** The sandbox at /sandbox, showing `account`. */
+export async function expectSandbox(page: Page, account: Pick<Account, "email">, role: "Owner" | "Member") {
+  await expect(page).toHaveURL(`${APP}/sandbox`);
   await expect(page.getByRole("heading", { name: "Sandbox" })).toBeVisible();
   await expect(page.getByText(account.email, { exact: true })).toBeVisible();
   await expect(page.getByText(role, { exact: true })).toBeVisible();
+}
+
+/** Marks this document, so a later check tells whether the page was loaded again. */
+export const markDocument = (page: Page) => page.evaluate(() => Object.assign(window, { __sameDocument: true }));
+export const sameDocument = (page: Page) =>
+  page.evaluate(() => (window as unknown as { __sameDocument?: boolean }).__sameDocument === true);
+
+/** A 204 for `url` leaves the page in place, as if it went on and the back/forward cache kept it; returns whether it was asked for. */
+export async function keep(page: Page, url: string) {
+  let asked = false;
+  await page.route(url, (route) => {
+    asked = true;
+    return route.fulfill({ status: 204 });
+  });
+  return () => asked;
+}
+
+/** Every page the tab loads from now on. */
+export function documentLoads(page: Page) {
+  const loads: string[] = [];
+  page.on("request", (request) => {
+    if (request.resourceType() === "document" && request.frame() === page.mainFrame()) {
+      loads.push(request.url());
+    }
+  });
+  return loads;
 }
 
 /** Registers `invite` in its open "Create account" dialog, up to the backup codes; returns the setup key. */
@@ -52,3 +93,42 @@ export async function register(page: Page, invite: Invite, password: string) {
   await expect(dialog.getByRole("list", { name: "Backup codes" }).getByRole("listitem")).toHaveCount(10);
   return key;
 }
+
+/** What the app host's hold tells screen readers. */
+export const CHECKING = "Checking sign-in…";
+
+/** The text a screen reader can reach: Chromium's accessibility tree, which leaves out what is inert or hidden. */
+export async function readableText(page: Page) {
+  const cdp = await page.context().newCDPSession(page);
+  const { nodes } = await cdp.send("Accessibility.getFullAXTree");
+  await cdp.detach();
+  return nodes.filter((node) => !node.ignored && node.role?.value === "StaticText").map((node) => node.name?.value);
+}
+
+/**
+ * From the next page load on, notes each time CHECKING shows: "later" when set in a status line already
+ * on the page, which screen readers read out; "with" when it came with its line. checkingShown() reads them.
+ */
+export const recordChecking = (page: Page) =>
+  page.addInitScript((text) => {
+    const shown: string[] = [];
+    Object.assign(window, { __checking: shown });
+    const status = '[role="status"]';
+    const lines = (node: Node) =>
+      node instanceof Element ? [node, ...node.querySelectorAll(status)].filter((line) => line.matches(status)) : [];
+    new MutationObserver((records) => {
+      for (const { type, target, addedNodes } of records) {
+        const set =
+          type === "characterData" ? target.textContent === text : [...addedNodes].some((node) => node instanceof Text && node.data === text);
+        if (set) {
+          shown.push("later");
+        }
+        for (const node of addedNodes) {
+          if (lines(node).some((line) => line.textContent === text)) {
+            shown.push("with");
+          }
+        }
+      }
+    }).observe(document, { childList: true, characterData: true, subtree: true });
+  }, CHECKING);
+export const checkingShown = (page: Page) => page.evaluate(() => (window as unknown as { __checking: string[] }).__checking);

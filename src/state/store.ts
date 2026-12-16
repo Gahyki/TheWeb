@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import type { MenuItem } from "../../server/registrationContract.js";
 
 export type BodyId = "sun" | "saturn" | "jupiter" | "mars" | "earth";
 export type View = "overview" | BodyId;
@@ -28,6 +29,13 @@ type SiteState = {
   /** True when WebGL failed: no scene, overlay-only navigation. */
   degraded: boolean;
   blackHole: BlackHole;
+  /**
+   * The app host's landing at "/", with the menu /api/me sent; with no menu, at "/" or /void as it opens,
+   * while /api/me answers. It keeps the black hole open, but /void's way out still plays.
+   */
+  landing: { at: "/" | "/void"; menu: readonly MenuItem[] } | null;
+  /** Counts the times a landing the browser kept showed again; each mounts the sign-in afresh, which checks /api/me. */
+  landingRechecks: number;
   navigate: (view: View) => void;
   /** View change originated by the scroller crossing a section boundary. */
   setViewFromScroll: (view: BodyId) => void;
@@ -71,6 +79,8 @@ export const useSiteStore = create<SiteState>((set, get) => ({
   reducedMotion: false,
   degraded: false,
   blackHole: "off",
+  landing: null,
+  landingRechecks: 0,
   navigate: (view) => {
     const state = get();
     // Re-selecting the current destination only closes the black hole —
@@ -153,10 +163,10 @@ export const useSiteStore = create<SiteState>((set, get) => ({
   },
   closeBlackHole: () => {
     const state = get();
-    if (state.blackHole === "off") {
+    if (state.blackHole === "off" || state.landing?.at === "/") {
       return;
     }
-    set({ viewSource: "user", seq: state.seq + 1, moving: true, uiVisible: false, blackHole: "off" });
+    set({ viewSource: "user", seq: state.seq + 1, moving: true, uiVisible: false, blackHole: "off", landing: null });
   },
   arrived: (id) => {
     const visited = { ...get().visited };

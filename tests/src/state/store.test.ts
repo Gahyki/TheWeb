@@ -146,6 +146,30 @@ test("scrolling never changes the view under the black hole; closed, it does", (
   assert.equal(store().view, "saturn");
 });
 
+test("the app host's landing keeps the black hole open: closing it, or re-picking the overview, does nothing until the landing ends", () => {
+  resting();
+  store().openBlackHole("sun");
+  store().blackHoleFormed();
+  useSiteStore.setState({ landing: { at: "/", menu: [{ path: "/sandbox", label: "Sandbox" }] } });
+  const open = { view: "overview", blackHole: "formed", seq: 4 };
+  store().closeBlackHole();
+  assert.partialDeepStrictEqual(store(), open);
+  store().navigate("overview");
+  assert.partialDeepStrictEqual(store(), open);
+  useSiteStore.setState({ landing: null });
+  store().closeBlackHole();
+  assert.partialDeepStrictEqual(store(), { blackHole: "off", seq: 5 });
+});
+
+test("while /void's check holds the form, closing the black hole still plays the way out, and ends the hold", () => {
+  resting();
+  store().openBlackHole("sun");
+  store().blackHoleFormed();
+  useSiteStore.setState({ landing: { at: "/void", menu: [] } });
+  store().closeBlackHole();
+  assert.partialDeepStrictEqual(store(), { blackHole: "off", moving: true, seq: 5, landing: null });
+});
+
 test("the sign-in sits beside the black hole except on upright phones", () => {
   assert.equal(signInBeside({ isMobile: false, shortLandscape: false }), true);
   assert.equal(signInBeside({ isMobile: false, shortLandscape: true }), true);

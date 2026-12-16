@@ -12,12 +12,14 @@ import {
 import { ROUTE_PATHS, routeFromPath } from "./router";
 import { useSiteStore } from "./state/store";
 import "./style.css";
+import { bootLanding } from "./ui/landing/landing";
 import { holdInviteToken } from "./ui/signIn/inviteToken";
 
 // Resolve the deep-linked view and device flags before the first render so
 // the camera starts in the right place and geometry builds at the right
 // density.
-const route = routeFromPath(window.location.pathname);
+const path = bootLanding(window.location);
+const route = routeFromPath(path);
 
 // A GSAP frame gap over 100 ms (a stall: shader compiles, mount commits)
 // counts as 50 ms, the per-frame cap the glides and orbit clock use. With
@@ -61,7 +63,7 @@ function start() {
 
   // Canonicalize non-canonical deep links (e.g. trailing slash) so history
   // entries always carry the canonical path.
-  if (window.location.pathname !== ROUTE_PATHS[route]) {
+  if (path !== ROUTE_PATHS[route]) {
     window.history.replaceState({}, "", ROUTE_PATHS[route]);
   }
 

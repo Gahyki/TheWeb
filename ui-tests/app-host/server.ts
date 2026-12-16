@@ -1,9 +1,10 @@
-// The API for the app-host UI group: the real createApp, sandbox gate included, over an in-memory
+// The API for the app-host UI group: the real createApp, the app host's gate included, over an in-memory
 // database with an owner. Test only: never deployed, and bound to loopback. It writes the owner to
 // OWNER_FILE, then starts listening; NEW_MEMBER_PATH and NEW_INVITE_PATH make one for each test.
 import { randomBytes } from "node:crypto";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
+import { fileURLToPath } from "node:url";
 import { memoryAdapter } from "better-auth/adapters/memory";
 import { createApp } from "../../server/app.js";
 import { parseAuthConfig } from "../../server/authConfig.js";
@@ -16,7 +17,17 @@ import {
 } from "../../server/registrationContract.js";
 import { beginTotpEnrollment, createOwner, finishTotpEnrollment } from "../../scripts/ownerSetup.js";
 import { totpCode } from "../../tests/helpers/totp.js";
-import { type Account, API_PORT, APP, type Invite, NEW_INVITE_PATH, NEW_MEMBER_PATH, OWNER_FILE, SITE } from "./accounts.js";
+import {
+  type Account,
+  API_PORT,
+  APP,
+  APP_BUILD_DIR,
+  type Invite,
+  NEW_INVITE_PATH,
+  NEW_MEMBER_PATH,
+  OWNER_FILE,
+  SITE,
+} from "./accounts.js";
 
 const password = () => randomBytes(18).toString("base64url");
 const env: NodeJS.ProcessEnv = {
@@ -49,6 +60,8 @@ const app = createApp({
   registerBudget: plenty,
   // Never GitHub: the specs stub /api/github anyway.
   githubFetch: () => Promise.reject(new Error("No network in the app-host tests.")),
+  // The preview's build, as the landing, the same page it serves at /void.
+  appDir: fileURLToPath(new URL(`../../${APP_BUILD_DIR}`, import.meta.url)),
 });
 
 const owner = { email: settings.config.ownerEmail, password: password(), totpURI: "" };

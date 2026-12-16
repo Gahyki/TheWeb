@@ -16,11 +16,24 @@ import {
   waitForArrival,
   waitForSunPhase,
 } from "../helpers";
-import { APP, newInvite, SITE } from "./accounts";
-import { test } from "./appHost";
+import { APP, newInvite, newMember, SITE } from "./accounts";
+import {
+  CHECKING,
+  checkingShown,
+  documentLoads,
+  expectLanding,
+  keep,
+  readableText,
+  recordChecking,
+  signIn,
+  test,
+} from "./appHost";
 
 /** For a URL change that waits out a transition: CI's software WebGL plays it about 6x slow. */
 const AFTER_TRANSITION = { timeout: 30_000 };
+
+/** The longest the app host holds /void's form for /api/me (SignInDialog's CHECK_WAIT_SECONDS), in seconds of GSAP's clock. */
+const HOLD_SECONDS = 5;
 
 const on = (frames: SunFrame[], origin: string) => frames.filter((frame) => frame.origin === origin);
 const between = (value: number) => value > 0 && value < 1;
@@ -275,16 +288,6 @@ async function pill(page: Page, timeout: { timeout: number }) {
   expectContinued(frames, APP, SITE, sizeOf(page));
 }
 
-// A 204 leaves the page in place, as if it went on and the back/forward cache kept it.
-async function keep(page: Page, url: string) {
-  let asked = false;
-  await page.route(url, (route) => {
-    asked = true;
-    return route.fulfill({ status: 204 });
-  });
-  return () => asked;
-}
-
 test("the sun on the site collapses there, then the app host's /void opens where it ended", async ({ page }) => {
   const { frames, take } = await recordFrames(page);
   await page.goto(`${SITE}/system`);
@@ -305,9 +308,11 @@ test("the sun on the site collapses there, then the app host's /void opens where
   expectContinued(frames, SITE, APP, sizeOf(page));
 });
 
-test("while /api/me never answers, the app host's /void opened from the sun shows its form when the way in would have", async ({
+test("while /api/me never answers, the app host's /void opened from the sun holds its form and the resume's tabs past the way in's time, until the hold's cap on GSAP's clock", async ({
   page,
 }) => {
+  test.setTimeout(120_000);
+  const { frames, take } = await recordFrames(page);
   let me: Route | undefined;
   await page.route(`${APP}/api/me`, (route) => {
     me = route;
@@ -316,11 +321,79 @@ test("while /api/me never answers, the app host's /void opened from the sun show
   await waitForArrival(page, "overview");
   await clickSun(page);
   await expect(page).toHaveURL(`${APP}/void`, AFTER_TRANSITION);
-  const email = page.getByRole("dialog", { name: "Sign in" }).getByLabel("Email");
-  await expect(email).toBeFocused({ timeout: 10_000 });
+  await waitForSunPhase(page, "formed");
+  const form = page.getByRole("dialog", { name: "Sign in" });
+  await expect(form).toHaveAttribute("inert", "");
+  await expect(page.getByRole("navigation", { name: "Sections" })).toHaveCount(0);
+  const email = form.getByLabel("Email");
+  // A ceiling: the cap runs on GSAP's clock, which slow frames hold back.
+  await expect(email).toBeFocused({ timeout: 90_000 });
   expect(await email.evaluate((field) => field.closest("[inert]") === null), "the form takes input").toBe(true);
+  await expect(page.getByRole("navigation", { name: "Sections" })).toBeVisible();
   expect(me, "/api/me asked").toBeDefined();
+  await take();
+  const held = on(frames, APP).filter(({ clock }) => clock < HOLD_SECONDS);
+  expect(held.filter(({ clock }) => clock >= voidFormSeconds(false)).length, "app frames past the way in's form time").toBeGreaterThan(0);
+  expect(held.filter(({ form }) => form === "inert").length, "frames with the form held before the cap").toBeGreaterThan(1);
+  expect(held.filter(({ form }) => form === "live"), "a live form before the cap").toEqual([]);
+  // The cap starts as the page opens, and one frame adds at most 0.1 s to GSAP's clock.
+  const firstLive = on(frames, APP).find(({ form }) => form === "live");
+  expect(firstLive?.clock, "the first live frame, on GSAP's clock").toBeLessThan(HOLD_SECONDS + 1);
   await me?.abort();
+});
+
+test("signed in, the sun on the site collapses there, then the app host's /void shows neither the form nor the resume's tabs until /api/me answers, only that it checks, and goes on to the landing at / in the same page", async ({
+  page,
+}) => {
+  const member = await newMember();
+  await recordChecking(page);
+  await page.goto(`${APP}/void`);
+  await waitForSunPhase(page, "formed");
+  await signIn(page, member);
+  await expectLanding(page, member, "Member");
+
+  const { frames, take } = await recordFrames(page);
+  await page.goto(`${SITE}/system`);
+  await waitForArrival(page, "overview");
+  await holdForEnd(page, `${APP}/void`, SITE, take);
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route(`${APP}/api/me`, async (route) => {
+    await held;
+    await route.continue();
+  });
+  const loads = documentLoads(page);
+  await clickSun(page);
+  await expect(page).toHaveURL(`${APP}/void`, AFTER_TRANSITION);
+  await waitForSunPhase(page, "formed");
+  // Past the time the way in would show the form, on the page's GSAP clock: the hold lasts until the answer.
+  await until(async () => on(await take(), APP).some(({ clock }) => clock >= voidFormSeconds(false)));
+  const form = page.getByRole("dialog", { name: "Sign in" });
+  await expect(form).toHaveAttribute("inert", "");
+  await expect(page.getByRole("navigation", { name: "Sections" })).toHaveCount(0);
+  await expect(page.locator("[data-closer]")).toHaveCount(0);
+  await expect.poll(() => readableText(page), { message: "the hold's status, outside the inert form" }).toContain(CHECKING);
+  const unanswered = on(await take(), APP).length;
+
+  release();
+  await expectLanding(page, member, "Member");
+  await expect(page.locator("[data-account]")).toBeFocused();
+  expect(await readableText(page)).not.toContain(CHECKING);
+  expect(await checkingShown(page), "set once, in a line already on the page").toEqual(["later"]);
+  expect(
+    loads.map((url) => url.split("#")[0]),
+    "one page load, the app host's /void",
+  ).toEqual([`${APP}/void`]);
+  await take();
+  expectCollapseOnSite(frames);
+  expectAskedAtEnd(frames, SITE);
+  expectFormedOnApp(frames);
+  expectContinued(frames, SITE, APP, sizeOf(page));
+  const early = on(frames, APP).slice(0, unanswered);
+  expect(early.filter(({ clock }) => clock >= voidFormSeconds(false)).length, "app frames past the way in's form time before /api/me answered").toBeGreaterThan(0);
+  expect(early.filter(({ form }) => form === "live"), "a live form before /api/me answered").toEqual([]);
 });
 
 test("a tab on the app host's /void plays the way out there, then the site opens arrived at that section, where it ended", async ({
@@ -608,28 +681,6 @@ test.describe("full motion", () => {
   test("the pill on the app host's /void re-forms the sun there, then the site opens at /system where it ended", async ({ page }) => {
     test.setTimeout(150_000);
     await pill(page, { timeout: 90_000 });
-  });
-
-  test("the app host's /void opened from the site holds its form while /api/me is out, at least as long as the way in would", async ({
-    page,
-  }) => {
-    const { frames, take } = await recordFrames(page);
-    // The wait starts at 0 or later on the page's GSAP clock, so it holds the form to at least `cap` on that clock.
-    // On a slow machine the first frame can come after reduced motion's cap; full motion's leaves frames to check.
-    const cap = voidFormSeconds(false);
-    // /api/me answers once the page has drawn past `cap`, so every frame before it is drawn with /api/me out.
-    await page.route(`${APP}/api/me`, async (route) => {
-      await until(async () => on(await take(), APP).some(({ clock }) => clock >= cap));
-      await route.continue();
-    });
-    // Any scene the site could hand on will do.
-    await page.goto(`${APP}/void${writeMarker({ seed: 12345, t: 120, speed: 1, time: 0, disk: 0, azimuth: 0, compose: 0 })}`);
-    await expect(page.getByRole("dialog", { name: "Sign in" }).getByLabel("Email")).toBeFocused({ timeout: 15_000 });
-    await until(async () => on(await take(), APP).some(({ clock }) => clock >= cap));
-    expect(on(frames, APP)[0], "the first frame, formed from the marker").toMatchObject({ phase: "formed", infall: 1 });
-    const early = on(frames, APP).filter(({ clock }) => clock < cap);
-    expect(early.filter(({ form }) => form === "inert").length, "frames with the form held before the cap").toBeGreaterThan(1);
-    expect(early.filter(({ form }) => form === "live"), "a live form before the cap, with /api/me out").toEqual([]);
   });
 });
 

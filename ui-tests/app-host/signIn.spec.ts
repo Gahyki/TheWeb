@@ -1,10 +1,10 @@
 import { readdirSync } from "node:fs";
 import { expect, type Page } from "@playwright/test";
 import vercel from "../../vercel.json" with { type: "json" };
-import { SANDBOX_CSP } from "../../server/sandbox";
+import { SANDBOX_CSP } from "../../server/appGate";
 import { waitForSunPhase } from "../helpers";
 import { APP, newMember, PREVIEW_PORT, readOwner, SITE } from "./accounts";
-import { expectSandbox, signIn, test } from "./appHost";
+import { documentLoads, expectLanding, expectSandbox, signIn, test } from "./appHost";
 
 type Violation = { directive: string; blocked: string };
 
@@ -35,7 +35,7 @@ async function openVoid(page: Page) {
   return response;
 }
 
-test("signed out, every sandbox path ends at /void, and none of its files is sent", async ({ page, request }) => {
+test("signed out, the landing and every sandbox path end at /void, and none of their files is sent", async ({ page, request }) => {
   await page.goto(`${APP}/`);
   await expect(page).toHaveURL(`${APP}/void`);
   await expect(page.getByRole("dialog", { name: "Sign in" }).getByLabel("Email")).toBeVisible();
@@ -43,7 +43,7 @@ test("signed out, every sandbox path ends at /void, and none of its files is sen
   // Node may not resolve *.localhost, so these go to the preview's address with the app host named.
   const assets = readdirSync(new URL("../../build/sandbox/sandbox-assets/", import.meta.url));
   expect(assets.length).toBeGreaterThan(0);
-  for (const path of ["/", "/index.html", "/nope", ...assets.map((name) => `/sandbox-assets/${name}`)]) {
+  for (const path of ["/", "/index.html", "/sandbox", "/nope", ...assets.map((name) => `/sandbox-assets/${name}`)]) {
     const response = await request.get(`http://127.0.0.1:${PREVIEW_PORT}${path}`, {
       headers: { host: `app.localhost:${PREVIEW_PORT}` },
       maxRedirects: 0,
@@ -58,14 +58,28 @@ for (const [who, role] of [
   ["owner", "Owner"],
   ["member", "Member"],
 ] as const) {
-  test(`the ${who} signs in at /void, lands on the sandbox, and Sign out ends it`, async ({ page }) => {
+  test(`the ${who} signs in at /void, lands on the landing, opens the sandbox from its menu, and Sign out ends it`, async ({
+    page,
+  }) => {
     const account = who === "owner" ? readOwner() : await newMember();
     const { violations, origins } = await watch(page);
     const voidResponse = await openVoid(page);
     expect(voidResponse?.headers()["content-security-policy"]).toBe(DEPLOYED_CSP);
+    const voidPage = await voidResponse?.text();
 
-    const sandbox = page.waitForResponse(`${APP}/`);
     await signIn(page, account);
+    await expectLanding(page, account, role);
+
+    // Loaded through the gate, the landing is the same page as /void, under the same CSP.
+    const landing = await page.reload();
+    expect(await landing?.text()).toBe(voidPage);
+    expect(landing?.headers()["content-security-policy"]).toBe(DEPLOYED_CSP);
+    expect(landing?.headers()["cache-control"]).toBe("no-store");
+    expect(landing?.headers()["x-robots-tag"]).toBe("noindex");
+    await expectLanding(page, account, role);
+
+    const sandbox = page.waitForResponse(`${APP}/sandbox`);
+    await page.getByRole("navigation", { name: "Menu" }).getByRole("link", { name: "Sandbox" }).click();
     await expectSandbox(page, account, role);
     expect((await sandbox).headers()["content-security-policy"]).toBe(SANDBOX_CSP);
 
@@ -73,25 +87,29 @@ for (const [who, role] of [
     await expect(page).toHaveURL(`${APP}/void`);
     await waitForSunPhase(page, "formed");
     await expect(page.getByRole("dialog", { name: "Sign in" }).getByLabel("Email")).toBeVisible();
-    await page.goto(`${APP}/`);
-    await expect(page).toHaveURL(`${APP}/void`);
+    for (const path of ["/", "/sandbox"]) {
+      await page.goto(`${APP}${path}`);
+      await expect(page, path).toHaveURL(`${APP}/void`);
+    }
 
     expect(violations, "CSP violations").toEqual([]);
     expect([...origins], "requests stay on the app host").toEqual([APP]);
   });
 }
 
-test("signed in, /void goes on to the sandbox in its place, and the resume's pages to the site", async ({ page }) => {
+test("signed in, /void shows the landing in its place, in the same page, and the resume's pages go to the site", async ({ page }) => {
   const member = await newMember();
   await page.goto(`${SITE}/experience`);
   await openVoid(page);
   await signIn(page, member);
-  await expectSandbox(page, member, "Member");
-  // Sign-in takes /void's history entry; left behind, a signed-in /void would send Back on to the sandbox.
+  await expectLanding(page, member, "Member");
+  // The landing takes /void's history entry; left behind, a signed-in /void would send Back on to the landing.
   await page.goBack();
   await expect(page).toHaveURL(`${SITE}/experience`);
-  await page.goto(`${APP}/void`);
-  await expectSandbox(page, member, "Member");
+  const loads = documentLoads(page);
+  await openVoid(page);
+  await expectLanding(page, member, "Member");
+  expect(loads, "one page load").toEqual([`${APP}/void`]);
   await page.goto(`${APP}/system`);
   await expect(page).toHaveURL(`${SITE}/system`);
 });

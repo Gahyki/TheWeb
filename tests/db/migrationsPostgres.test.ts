@@ -112,7 +112,11 @@ describe("db/migrations on Postgres", { skip: skipPostgres }, () => {
       const uri = createOTP(secret, { digits: 6, period: 30 }).url("issuer", OWNER_EMAIL);
       const { second, cookies } = await harness.signIn({ path: "/two-factor/verify-totp", code: totpCode(uri) });
       assert.equal(second.status, 200);
-      assert.deepEqual(await (await harness.me(cookieHeader(cookies))).json(), { email: OWNER_EMAIL, role: "owner" });
+      assert.deepEqual(await (await harness.me(cookieHeader(cookies))).json(), {
+        email: OWNER_EMAIL,
+        role: "owner",
+        menu: [{ path: "/sandbox", label: "Sandbox" }],
+      });
     } finally {
       await harness.api.close();
     }

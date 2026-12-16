@@ -2,9 +2,9 @@ import { expect } from "@playwright/test";
 import { totpCode } from "../../tests/helpers/totp";
 import { waitForSunPhase } from "../helpers";
 import { APP, newInvite, SITE } from "./accounts";
-import { expectSandbox, register, test } from "./appHost";
+import { expectLanding, register, test } from "./appHost";
 
-test("a real invite registers, shows the backup codes until Sign in, then signs in to the sandbox", async ({ page }) => {
+test("a real invite registers, shows the backup codes until Sign in, then signs in to the landing", async ({ page }) => {
   const invite = await newInvite();
   const password = "a long passphrase for the app host";
   await page.goto(`${SITE}/void#invite=${invite.token}`);
@@ -25,5 +25,5 @@ test("a real invite registers, shows the backup codes until Sign in, then signs 
   await form.getByRole("button", { name: "Sign in" }).click();
   await form.getByLabel("Code", { exact: true }).fill(totpCode(key));
   await form.getByRole("button", { name: "Verify" }).click();
-  await expectSandbox(page, { email: invite.email, password, totpURI: "" }, "Member");
+  await expectLanding(page, invite, "Member");
 });

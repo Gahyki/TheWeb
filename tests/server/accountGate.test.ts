@@ -56,8 +56,8 @@ describe("/api/me", () => {
     t.mock.method(console, "warn", () => {});
     const other = "someone@example.com";
     for (const [account, expected] of [
-      [{ role: "owner", email: OWNER_EMAIL }, { email: OWNER_EMAIL, role: "owner" }],
-      [{ role: "member", email: MEMBER_EMAIL }, { email: MEMBER_EMAIL, role: "member" }],
+      [{ role: "owner", email: OWNER_EMAIL }, { email: OWNER_EMAIL, role: "owner", menu: [{ path: "/sandbox", label: "Sandbox" }] }],
+      [{ role: "member", email: MEMBER_EMAIL }, { email: MEMBER_EMAIL, role: "member", menu: [{ path: "/sandbox", label: "Sandbox" }] }],
       [{ role: "owner", email: other }, "not_allowed"],
       [{ role: "member", email: OWNER_EMAIL }, "not_allowed"],
       [{ role: "admin", email: other }, "not_allowed"],

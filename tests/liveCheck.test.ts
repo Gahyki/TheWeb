@@ -697,7 +697,10 @@ describe("owner:create, owner:reset and owner:check, against production", () => 
     const prompts = ownerAnswers(password);
     assert.equal(await finishSetup(terminal.scriptAuth, config, password, prompts, client()), false);
     const checking = backupCodesEnd(prompts.log) + 1;
-    assert.match(prompts.log[checking + 2] ?? "", /^\nThe check failed\. Production couldn't check the code\./);
+    assert.match(
+      prompts.log[checking + 2] ?? "",
+      /^\nThe check failed\. Production couldn't check the code\. Most likely its BETTER_AUTH_SECRET isn't this terminal's,/,
+    );
     assert.deepEqual(prompts.log.slice(checking + 3), [
       "Setup itself finished, so keep the backup codes above and the new authenticator entry.",
     ]);

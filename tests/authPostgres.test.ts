@@ -277,7 +277,7 @@ describe("owner sign-in on Postgres", { skip: !databaseUrl && !process.env.GITHU
     const code = (output: string) => totpCode(output.match(/URI: (\S+)/)?.[1] ?? "");
     const host = new URL(otherSecret.baseUrl).host;
     const failed =
-      /\n {2}\w{5}-\w{5}\n\nChecking that [^\n]*\nType [^\n]*: \nThe check failed\. Production couldn't check the code\.[^\n]*\nSetup itself finished, so keep the backup codes above and the new authenticator entry\.\n$/;
+      /\n {2}\w{5}-\w{5}\n\nChecking that [^\n]*\nType [^\n]*: \nThe check failed\. Production couldn't check the code\. Most likely its BETTER_AUTH_SECRET isn't this terminal's,[^\n]*\nSetup itself finished, so keep the backup codes above and the new authenticator entry\.\n$/;
 
     // The scripts send no client IP, so Better Auth puts their sign-ins in one shared bucket: 3 per 10 s.
     const freshLimits = () => pool?.query('delete from "rateLimit"');

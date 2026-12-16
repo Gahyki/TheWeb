@@ -1,5 +1,5 @@
 import { expect, type Page } from "@playwright/test";
-import { totpCode } from "../../tests/totp";
+import { totpCode } from "../../tests/helpers/totp";
 import { test as base } from "../fixtures";
 import { type Account, APP, type Invite } from "./accounts";
 

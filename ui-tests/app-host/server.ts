@@ -15,7 +15,7 @@ import {
   type RegisterStartResponse,
 } from "../../server/registrationContract.js";
 import { beginTotpEnrollment, createOwner, finishTotpEnrollment } from "../../scripts/ownerSetup.js";
-import { totpCode } from "../../tests/totp.js";
+import { totpCode } from "../../tests/helpers/totp.js";
 import { type Account, API_PORT, APP, type Invite, NEW_INVITE_PATH, NEW_MEMBER_PATH, OWNER_FILE, SITE } from "./accounts.js";
 
 const password = () => randomBytes(18).toString("base64url");

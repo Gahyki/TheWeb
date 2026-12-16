@@ -30,8 +30,8 @@ jobs:
       - run: npm run typecheck
       - run: npm run build
 
-  # Backend unit tests (API routes, contact/github/age services, router)
-  # and the Postgres suite: their own PR check, in parallel with the gate.
+  # The unit tests in tests/ and the Postgres suite: their own PR check, in
+  # parallel with the gate.
   backend-tests:
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -42,7 +42,7 @@ jobs:
           node-version: 26
           cache: npm
       - run: npm ci
-      # An empty database on loopback for tests/authPostgres.test.ts.
+      # An empty database on loopback for tests/server/authPostgres.test.ts.
       - name: Start Postgres
         timeout-minutes: 3
         run: |

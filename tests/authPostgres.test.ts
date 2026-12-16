@@ -7,7 +7,6 @@ import { createAuth, createPool } from "../server/betterAuth.js";
 import { createInvite } from "../server/inviteStore.js";
 import { REGISTER_START_PATH } from "../server/registrationContract.js";
 import { decryptTotpSecret } from "../server/totpSecret.js";
-import { PASTE_OR_KEEP_SECRET } from "../scripts/ownerScript.js";
 import { resetOwner, UNREADABLE_SECRET_STOP } from "../scripts/ownerSetup.js";
 import { takeBudget } from "../server/signInBudget.js";
 import {
@@ -69,6 +68,7 @@ const shownSecret = (output: string) => output.match(/\(nothing saves it; it sho
 // Opt-in locally, required in CI: TEST_DATABASE_URL must point at an EMPTY database on this machine.
 const databaseUrl = process.env.TEST_DATABASE_URL;
 
+// The tests run in order on one database, and each starts from the owner and members the one before left.
 describe("owner sign-in on Postgres", { skip: !databaseUrl && !process.env.GITHUB_ACTIONS && "TEST_DATABASE_URL is not set" }, () => {
   const pool = databaseUrl ? createPool(databaseUrl) : undefined;
   const twoFactorRow = async () =>
@@ -259,7 +259,10 @@ describe("owner sign-in on Postgres", { skip: !databaseUrl && !process.env.GITHU
 
     const unread = await runScript("check-owner", { ...env, BETTER_AUTH_SECRET: randomBytes(32).toString("hex") }, []);
     assert.equal(unread.code, 1, unread.output);
-    assert.match(unread.output, /Error: This BETTER_AUTH_SECRET can't read the TOTP secret, so it isn't the secret used at setup\./);
+    assert.match(
+      unread.output,
+      /Error: This BETTER_AUTH_SECRET can't read the TOTP secret, so it isn't the secret used at setup\. It came from this shell: run unset BETTER_AUTH_SECRET, then run this again and paste that one/,
+    );
     assert.doesNotMatch(unread.output, /Password for/);
     assert.deepEqual(await memberRows(), members);
   });
@@ -296,22 +299,21 @@ describe("owner sign-in on Postgres", { skip: !databaseUrl && !process.env.GITHU
 
     const fourth = "a fourth long passphrase";
     await freshLimits();
-    const reset = await runScript("reset-owner", env, ["no", "", OWNER_EMAIL, fourth, fourth, code, host]);
+    const reset = await runScript("reset-owner", env, ["no", OWNER_EMAIL, fourth, fourth, code, host]);
     assert.equal(reset.code, 1, reset.output);
     assert.match(reset.output, /\nDeleting the account\. If this stops before it prints the backup codes, run npm run owner:create to finish\./);
     assert.match(reset.output, failed);
-    // No, then Enter, keeps the run as it was: the shell's secret, the same questions, and nothing about a new secret.
+    // Piped, no keeps the run as it was: the shell's secret, the same questions, and nothing about a new secret.
     assert.deepEqual(reset.asked, [
       NEW_SECRET_QUESTION,
-      PASTE_OR_KEEP_SECRET,
       `Type ${OWNER_EMAIL} to delete the account and set it up again: `,
       `New password for ${OWNER_EMAIL}: `,
       "Repeat the password: ",
       "Enter the 6-digit code from the app: ",
       `Type ${host} to send them there: `,
     ]);
-    assert.ok(reset.output.startsWith(`${NEW_SECRET_QUESTION}${PASTE_OR_KEEP_SECRET}\nSign-in record (save it: the reset deletes it):\n`));
-    assert.doesNotMatch(reset.output, /With a new BETTER_AUTH_SECRET|shown only this once|Type deployed|This shell still has/);
+    assert.ok(reset.output.startsWith(`${NEW_SECRET_QUESTION}Sign-in record (save it: the reset deletes it):\n`));
+    assert.doesNotMatch(reset.output, /With a new BETTER_AUTH_SECRET|nothing saves it|Type deployed|This shell still has/);
     assert.notEqual(await ownerTotpAs(harness.config.secret), undefined);
     // Each refused code step was the owner's, and the members stay as they were.
     assert.deepEqual([lines(errors, UNREADABLE_TOTP_SECRET), lines(errors, UNREADABLE_MEMBER_TOTP_SECRET)], [2, 0]);
@@ -334,7 +336,7 @@ describe("owner sign-in on Postgres", { skip: !databaseUrl && !process.env.GITHU
   const inviteRows = async () =>
     (await pool?.query(`select * from "verification" where "value" like '{"kind":"invite",%' order by "id"`))?.rows;
 
-  test("npm run owner:reset with no and Enter keeps this shell's secret: production signs in with only the new password and TOTP, and members, their sessions and invites stay", async (t) => {
+  test("npm run owner:reset with no keeps this shell's secret: production signs in with only the new password and TOTP, and members, their sessions and invites stay", async (t) => {
     const live = await startLiveSite(pool, { BETTER_AUTH_SECRET: harness.config.secret });
     t.after(() => live.close());
     const oldPassword = "an old long passphrase";
@@ -359,15 +361,14 @@ describe("owner sign-in on Postgres", { skip: !databaseUrl && !process.env.GITHU
     };
     const code = (output: string) => totpCode(output.match(/URI: (\S+)/)?.[1] ?? "");
     const host = new URL(live.baseUrl).host;
-    const kept = "a long passphrase typed after Enter";
+    const kept = "a long passphrase typed after no";
 
     await pool?.query('delete from "rateLimit"');
-    const reset = await runScript("reset-owner", env, ["no", "", OWNER_EMAIL, kept, kept, code, host]);
+    const reset = await runScript("reset-owner", env, ["no", OWNER_EMAIL, kept, kept, code, host]);
     assert.equal(reset.code, 0, reset.output);
     // No deployed question.
     assert.deepEqual(reset.asked, [
       NEW_SECRET_QUESTION,
-      PASTE_OR_KEEP_SECRET,
       `Type ${OWNER_EMAIL} to delete the account and set it up again: `,
       `New password for ${OWNER_EMAIL}: `,
       "Repeat the password: ",
@@ -411,11 +412,11 @@ describe("owner sign-in on Postgres", { skip: !databaseUrl && !process.env.GITHU
     assert.deepEqual(again.asked.slice(0, 5), [...Array(4).fill(NEW_SECRET_QUESTION), `Type ${OWNER_EMAIL} to delete the account and set it up again: `]);
     assert.match(again.output, /With a new BETTER_AUTH_SECRET/);
     const shellSecret = { ...env, BETTER_AUTH_SECRET: harness.config.secret };
-    const upper = await runScript("reset-owner", shellSecret, [" NO ", "", "someone@example.com"]);
-    assert.deepEqual(upper.asked, [NEW_SECRET_QUESTION, PASTE_OR_KEEP_SECRET, `Type ${OWNER_EMAIL} to delete the account and set it up again: `]);
+    const upper = await runScript("reset-owner", shellSecret, [" NO ", "someone@example.com"]);
+    assert.deepEqual(upper.asked, [NEW_SECRET_QUESTION, `Type ${OWNER_EMAIL} to delete the account and set it up again: `]);
     assert.doesNotMatch(upper.output, /With a new BETTER_AUTH_SECRET/);
-    // A pasted secret that can't read the TOTP secret stops before anything is shown.
-    const wrong = await runScript("reset-owner", shellSecret, ["n", randomBytes(32).toString("hex")]);
+    // A secret that can't read the TOTP secret stops before anything is shown.
+    const wrong = await runScript("reset-owner", { ...env, BETTER_AUTH_SECRET: randomBytes(32).toString("hex") }, ["n"]);
     assert.ok(wrong.output.includes(`Error: ${UNREADABLE_SECRET_STOP}\n`), wrong.output);
     assert.doesNotMatch(wrong.output, /Sign-in record/);
     // Better Auth would encrypt with BETTER_AUTH_SECRETS instead, so the new secret would do nothing.
@@ -423,7 +424,7 @@ describe("owner sign-in on Postgres", { skip: !databaseUrl && !process.env.GITHU
     assert.match(secrets.output, /Error: Better Auth would use BETTER_AUTH_SECRETS from this shell, not the new secret\./);
     assert.doesNotMatch(secrets.output, /nothing saves it|Sign-in record/);
     assert.deepEqual([no.code, again.code, upper.code, wrong.code, secrets.code], [1, 1, 1, 1, 1]);
-    assert.deepEqual(wrong.asked, [NEW_SECRET_QUESTION, PASTE_OR_KEEP_SECRET]);
+    assert.deepEqual(wrong.asked, [NEW_SECRET_QUESTION]);
     assert.equal(secrets.asked.length, 1);
     assert.equal(await everyRow(), before);
   });

@@ -52,10 +52,10 @@ async function checkSchemaAndPassword(auth: Auth, password: string) {
 
 const isOwner = (user: object) => (user as { role?: unknown }).role === "owner";
 // Owner scripts name the account "Owner"; registration names members "Member".
-const notOwnerMessage = (email: string, user: { name?: unknown }) =>
+const notOwnerMessage = (email: string, user: { name?: unknown }, fix: string) =>
   user.name === "Owner"
     ? `${email} is a member account, made by an owner script from before invites. To make it the owner again, see Set up step 4 in docs/owner-sign-in.md.`
-    : `${email} is a member account, not the owner's. Set AUTH_OWNER_EMAIL to the owner's email.`;
+    : `${email} is a member account, not the owner's. ${fix}`;
 
 /** Up to `limit` accounts with the owner role. */
 const listOwners = (context: Awaited<Auth["$context"]>, limit: number) =>
@@ -105,13 +105,17 @@ export async function createOwner(auth: Auth, email: string, password: string) {
 
 /**
  * Runs owner:create up to TOTP setup: creates the owner, or asks the password
- * of one without TOTP yet. Returns the password.
+ * of one without TOTP yet. Returns the password. `emailFromShell` is false
+ * when the owner typed the email.
  */
-export async function createOwnerIfMissing(auth: Auth, email: string, prompts: Prompts) {
+export async function createOwnerIfMissing(auth: Auth, email: string, prompts: Prompts, emailFromShell = true) {
   const context = await checkedContext(auth);
   const existing = await context.internalAdapter.findUserByEmail(email);
   if (existing && !isOwner(existing.user)) {
-    throw new Error(notOwnerMessage(email, existing.user));
+    const fix = emailFromShell
+      ? "Run unset AUTH_OWNER_EMAIL, then run npm run owner:create again and type the owner's email."
+      : "Run npm run owner:create again and type the owner's email.";
+    throw new Error(notOwnerMessage(email, existing.user, fix));
   }
   if ((existing?.user as { twoFactorEnabled?: boolean | null } | undefined)?.twoFactorEnabled) {
     throw new Error(`Two-factor sign-in is already set up for ${email}. To start over, run npm run owner:reset.`);
@@ -197,19 +201,28 @@ type Row = Record<string, unknown>;
 const pick = (row: Row | null, fields: string[]) =>
   row ? Object.fromEntries(fields.map((field) => [field, row[field] ?? null])) : null;
 
-/** The owner's user: `email`'s account, with the owner role. Otherwise the error says what to fix. */
+/**
+ * The owner's user: `email`'s account, with the owner role. Otherwise the error says what to fix. The scripts
+ * get these errors only with AUTH_OWNER_EMAIL exported: otherwise they read the owner's own email, and
+ * owner:create checks a typed one first.
+ */
 export async function requireOwner(auth: Auth, email: string) {
   const context = await checkedContext(auth);
   const existing = await context.internalAdapter.findUserByEmail(email);
   if (existing) {
     if (!isOwner(existing.user)) {
-      throw new Error(notOwnerMessage(email, existing.user));
+      throw new Error(
+        notOwnerMessage(email, existing.user, "Run unset AUTH_OWNER_EMAIL, so the script reads the owner's email from the database."),
+      );
     }
     return { context, user: existing.user };
   }
   const [only, another] = await listOwners(context, 2);
   if (only && !another) {
-    throw new Error(`The owner account is for ${only.email}; set AUTH_OWNER_EMAIL to it, or change the owner's email.`);
+    throw new Error(
+      `The owner account is for ${only.email}; run unset AUTH_OWNER_EMAIL, so the script reads it from the database,` +
+        " or change the owner's email.",
+    );
   }
   throw new Error(`No account for ${email}.${only ? "" : " Run npm run owner:create."}`);
 }
@@ -258,8 +271,11 @@ async function canReadTotpSecret(auth: Auth, email: string) {
   return !row || (await decryptTotpSecret(context, row.secret)) !== undefined;
 }
 
-/** The owner's TOTP secret as this BETTER_AUTH_SECRET reads it; if it can't, the error says what to fix. */
-async function ownerTotpSecret(auth: Auth, email: string) {
+/**
+ * The owner's TOTP secret as this BETTER_AUTH_SECRET reads it; if it can't, the error says what to fix.
+ * `fromShell`: the secret came from the shell, which the next run would use again without asking.
+ */
+async function ownerTotpSecret(auth: Auth, email: string, fromShell = false) {
   const { context, user, row } = await ownerTotpRow(auth, email);
   if (!row || !(user as { twoFactorEnabled?: boolean | null }).twoFactorEnabled) {
     throw new Error(`Two-factor sign-in isn't set up for ${email}. Run npm run owner:create.`);
@@ -268,7 +284,8 @@ async function ownerTotpSecret(auth: Auth, email: string) {
   if (secret === undefined) {
     throw new Error(
       "This BETTER_AUTH_SECRET can't read the TOTP secret, so it isn't the secret used at setup." +
-        " Run this again with that one (your password manager's copy). If it's lost, follow Recovery in docs/owner-sign-in.md.",
+        `${fromShell ? " It came from this shell: run unset BETTER_AUTH_SECRET, then run" : " Run"} this again and paste` +
+        " that one (your password manager's copy). If it's lost, follow Recovery in docs/owner-sign-in.md.",
     );
   }
   return secret;
@@ -363,9 +380,17 @@ async function redeployed({ say, ask }: Prompts) {
   return false;
 }
 
-/** owner:check: signs in on the live site with the password and this terminal's setup. False if the check didn't pass. */
-export async function checkOwner(auth: Auth, config: SiteConfig, prompts: Prompts, options: LiveCheckOptions = {}) {
-  const secret = await ownerTotpSecret(auth, config.ownerEmail);
+/**
+ * owner:check: signs in on the live site with the password and this terminal's setup. False if the check didn't
+ * pass. `secretFromShell`: BETTER_AUTH_SECRET came from the shell.
+ */
+export async function checkOwner(
+  auth: Auth,
+  config: SiteConfig,
+  prompts: Prompts,
+  { secretFromShell, ...options }: LiveCheckOptions & { secretFromShell?: boolean } = {},
+) {
+  const secret = await ownerTotpSecret(auth, config.ownerEmail, secretFromShell);
   const password = await prompts.ask(`Password for ${config.ownerEmail}: `, true);
   // Checked here first, so a typo doesn't use up a production sign-in.
   if (!(await isCurrentPassword(auth, config.ownerEmail, password))) {

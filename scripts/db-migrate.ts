@@ -3,8 +3,9 @@
 import { readdir, readFile } from "node:fs/promises";
 import { parseDatabaseUrl } from "../server/authConfig.js";
 import { createPool } from "../server/betterAuth.js";
-import { databaseUrlOf, terminalPrompts } from "./ownerScript.js";
+import { databaseUrlOf, printStopsPlainly, terminalPrompts } from "./ownerScript.js";
 
+printStopsPlainly();
 const databaseUrl = await databaseUrlOf(process.env, terminalPrompts);
 if (!databaseUrl) {
   throw new Error("Set DATABASE_URL_UNPOOLED (or DATABASE_URL).");

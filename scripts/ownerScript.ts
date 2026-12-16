@@ -3,7 +3,7 @@ import { randomBytes } from "node:crypto";
 import { createInterface } from "node:readline/promises";
 import { type Readable, Writable } from "node:stream";
 import type { BetterAuthOptions } from "better-auth";
-import { parseAuthConfig, parseBaseUrl, parseDatabaseUrl, parseOwnerEmail } from "../server/authConfig.js";
+import { parseAuthConfig, parseBaseUrl, parseDatabaseUrl, parseOwnerEmail, parseSecret } from "../server/authConfig.js";
 import { createAuth, createPool } from "../server/betterAuth.js";
 import { ownerEmailOf, type Prompts, wantsNewSecret } from "./ownerSetup.js";
 import { renderTerminalQr } from "./terminalQr.js";
@@ -90,27 +90,46 @@ const postgres: Connect = (databaseUrl) => {
 export type ScriptOptions = {
   /** Where the owner's email comes from when AUTH_OWNER_EMAIL is unset: asked (owner:create), or the owner account's. */
   owner: "ask" | "database";
-  /** Decides BETTER_AUTH_SECRET in place of the shell's or a pasted one (owner:reset); it gets the shell's. */
+  /** Decides BETTER_AUTH_SECRET in place of the shell's or a pasted one (owner:reset), first; it gets the shell's. */
   secret?: (shell: string | undefined) => Promise<string | undefined>;
   env?: NodeJS.ProcessEnv;
   connect?: Connect;
 };
 
 /**
- * The settings and auth instance for a script. Values exported in the shell are used as they are; on a
- * terminal it asks for the others, in this order: BETTER_AUTH_URL, the database URL, the owner's email, then
- * BETTER_AUTH_SECRET. Off a terminal, a missing one is an error. `end` closes the database.
+ * The settings and auth instance for a script. Values exported in the shell are used without asking; on a
+ * terminal it checks them before any question, then asks for the others in this order: BETTER_AUTH_URL, the
+ * database URL, the owner's email, BETTER_AUTH_SECRET. A `secret` callback (owner:reset) runs first. Off a
+ * terminal, a missing one is an error. `end` closes the database; `fromShell` says whether the owner's email
+ * and the secret came from the shell.
  */
 export async function openScriptAuth(
   prompts: ScriptPrompts,
   { owner, secret, env = process.env, connect = postgres }: ScriptOptions,
 ) {
   const { ask, say, interactive } = prompts;
+  if (interactive) {
+    const exported: [string | undefined, (value: string) => string][] = [
+      [env.BETTER_AUTH_URL, parseBaseUrl],
+      [env.DATABASE_URL_UNPOOLED || env.DATABASE_URL, parseDatabaseUrl],
+      [env.AUTH_OWNER_EMAIL, parseOwnerEmail],
+      // owner:reset's yes path doesn't use it; its secret is checked once chosen.
+      [secret ? undefined : env.BETTER_AUTH_SECRET, parseSecret],
+    ];
+    for (const [value, parse] of exported) {
+      if (value) {
+        parse(value);
+      }
+    }
+  }
   const settings: NodeJS.ProcessEnv = {
     BETTER_AUTH_URL: env.BETTER_AUTH_URL,
-    BETTER_AUTH_SECRET: env.BETTER_AUTH_SECRET,
+    BETTER_AUTH_SECRET: secret ? await secret(env.BETTER_AUTH_SECRET) : env.BETTER_AUTH_SECRET,
     AUTH_OWNER_EMAIL: env.AUTH_OWNER_EMAIL,
   };
+  if (interactive && secret) {
+    parseSecret(settings.BETTER_AUTH_SECRET ?? "");
+  }
   if (interactive && !settings.BETTER_AUTH_URL) {
     settings.BETTER_AUTH_URL = (await ask(`BETTER_AUTH_URL (press Enter for ${DEFAULT_SITE}): `)) || DEFAULT_SITE;
     parseBaseUrl(settings.BETTER_AUTH_URL);
@@ -131,9 +150,7 @@ export async function openScriptAuth(
       settings.AUTH_OWNER_EMAIL = await ownerEmailOf(createAuth(reader, opened.database, "script"));
       say(`Owner: ${settings.AUTH_OWNER_EMAIL}`);
     }
-    if (secret) {
-      settings.BETTER_AUTH_SECRET = await secret(env.BETTER_AUTH_SECRET);
-    } else if (interactive && !settings.BETTER_AUTH_SECRET) {
+    if (!secret && interactive && !settings.BETTER_AUTH_SECRET) {
       settings.BETTER_AUTH_SECRET = (await ask(PASTE_SECRET, true)).trim();
     }
     const parsed = parseAuthConfig(settings, []);
@@ -144,7 +161,11 @@ export async function openScriptAuth(
     }
     const { config } = parsed;
     opened ??= connect(config.databaseUrl);
-    return { config, auth: createAuth(config, opened.database, "script"), end: opened.end };
+    const fromShell = {
+      ownerEmail: Boolean(env.AUTH_OWNER_EMAIL),
+      secret: Boolean(env.BETTER_AUTH_SECRET) && settings.BETTER_AUTH_SECRET === env.BETTER_AUTH_SECRET,
+    };
+    return { config, auth: createAuth(config, opened.database, "script"), end: opened.end, fromShell };
   } catch (error) {
     await opened?.end();
     throw error;
@@ -153,17 +174,34 @@ export async function openScriptAuth(
 
 /**
  * owner:reset's BETTER_AUTH_SECRET: a new one, or for "no" the one the owner pastes, where Enter keeps the
- * shell's. Off a terminal, "no" takes only the shell's. `made` is whether it is a new one.
+ * shell's. Off a terminal, "no" takes the shell's without asking. `made` is whether it is a new one.
  */
 export async function chooseResetSecret(prompts: ScriptPrompts, shell: string | undefined) {
   if (await wantsNewSecret(prompts)) {
     return { secret: makeSecret(), made: true };
   }
-  if (!prompts.interactive && !shell) {
-    return { secret: undefined, made: false };
+  if (!prompts.interactive) {
+    return { secret: shell, made: false };
   }
   const pasted = (await prompts.ask(shell ? PASTE_OR_KEEP_SECRET : PASTE_SECRET, true)).trim();
   return { secret: pasted || shell, made: false };
+}
+
+/**
+ * For a script's top level: a stop (a plain Error) prints its message alone, Ctrl-C prints "Stopped.", and
+ * anything else prints with its stack; each exits 1.
+ */
+export function printStopsPlainly() {
+  process.on("uncaughtException", (error) => {
+    if (error.name === "AbortError") {
+      console.error("Stopped.");
+    } else if (Object.getPrototypeOf(error) === Error.prototype) {
+      console.error(`Error: ${error.message}`);
+    } else {
+      console.error(error);
+    }
+    process.exit(1);
+  });
 }
 
 /** Prints `uri` as a QR code, only on a terminal: piped or saved output gets the key and URI alone. */

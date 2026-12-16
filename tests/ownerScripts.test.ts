@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { after, beforeEach, describe, test } from "node:test";
 import type { BetterAuthOptions } from "better-auth";
@@ -47,7 +48,11 @@ import { freshDatabase, skipPostgres } from "./postgresHarness.js";
 const MEMBERS = ["member@example.com", "another.member@example.com"];
 const MEMBER_PASSWORD = "a member's long passphrase";
 const notOwner = (email: string) => ({
-  message: `${email} is a member account, not the owner's. Set AUTH_OWNER_EMAIL to the owner's email.`,
+  message: `${email} is a member account, not the owner's. Run unset AUTH_OWNER_EMAIL, so the script reads the owner's email from the database.`,
+});
+/** owner:create's refusal of a member's email from the shell. */
+const notOwnerToCreate = (email: string) => ({
+  message: `${email} is a member account, not the owner's. Run unset AUTH_OWNER_EMAIL, then run npm run owner:create again and type the owner's email.`,
 });
 
 function scriptAuth(database: BetterAuthOptions["database"]) {
@@ -199,7 +204,11 @@ function ownerScopingTests(open: () => Promise<BetterAuthOptions["database"]>) {
       await assert.rejects(signOutEverywhere(auth, member), notOwner(member));
       await assert.rejects(readSignInRecord(auth, member), notOwner(member));
       await assert.rejects(beginTotpEnrollment(auth, member, MEMBER_PASSWORD), notOwner(member));
-      await assert.rejects(createOwnerIfMissing(auth, member, silent), notOwner(member));
+      await assert.rejects(createOwnerIfMissing(auth, member, silent), notOwnerToCreate(member));
+      // Typed at owner:create's prompt, there is nothing to unset.
+      await assert.rejects(createOwnerIfMissing(auth, member, silent, false), {
+        message: `${member} is a member account, not the owner's. Run npm run owner:create again and type the owner's email.`,
+      });
       await assert.rejects(resetOwner(auth, { ...config, ownerEmail: member }, silent), notOwner(member));
       await assert.rejects(checkOwner(auth, { ...config, ownerEmail: member }, silent, sendsNothing), notOwner(member));
       assert.equal(await rowsOf(auth, [ownerId, ...memberIds]), unchanged);
@@ -208,7 +217,7 @@ function ownerScopingTests(open: () => Promise<BetterAuthOptions["database"]>) {
     test("an email with no account is told about the owner alone, not the members", async () => {
       assert.equal((await requireOwner(auth, OWNER_EMAIL)).user.id, ownerId);
       await assert.rejects(requireOwner(auth, "nobody@example.com"), {
-        message: `The owner account is for ${OWNER_EMAIL}; set AUTH_OWNER_EMAIL to it, or change the owner's email.`,
+        message: `The owner account is for ${OWNER_EMAIL}; run unset AUTH_OWNER_EMAIL, so the script reads it from the database, or change the owner's email.`,
       });
     });
 
@@ -388,7 +397,8 @@ function ownerScopingTests(open: () => Promise<BetterAuthOptions["database"]>) {
     });
 
     test("on a terminal with nothing exported: BETTER_AUTH_URL (Enter takes the default), the database URL hidden, the owner from the database, then the secret hidden", async () => {
-      const prompts = typed(["", ` ${PASTED_DATABASE} `, config.secret]);
+      // Spaces around a pasted copy are dropped: kept, they would make the secret another key.
+      const prompts = typed(["", ` ${PASTED_DATABASE} `, ` ${config.secret} `]);
       const opened = await script(prompts, { owner: "database", env: {} });
       assert.deepEqual(prompts.log, [URL_QUESTION, DATABASE_QUESTION, `Owner: ${OWNER_EMAIL}`, SECRET_QUESTION]);
       assert.equal(opened.config.baseURL, "https://www.gahyki.com");
@@ -396,6 +406,7 @@ function ownerScopingTests(open: () => Promise<BetterAuthOptions["database"]>) {
       assert.equal(opened.config.databaseUrl, PASTED_DATABASE);
       assert.deepEqual(connected, [PASTED_DATABASE]);
       assert.deepEqual([opened.config.ownerEmail, opened.config.secret], [OWNER_EMAIL, config.secret]);
+      assert.deepEqual(opened.fromShell, { ownerEmail: false, secret: false });
       assert.notEqual(await ownerTotpAs(opened.auth), undefined);
       await opened.end();
       assert.equal(ended, 1);
@@ -428,6 +439,7 @@ function ownerScopingTests(open: () => Promise<BetterAuthOptions["database"]>) {
           [opened.config.baseURL, opened.config.secret, opened.config.databaseUrl, opened.config.ownerEmail],
           [ORIGIN, config.secret, PASTED_DATABASE, OWNER_EMAIL],
         );
+        assert.deepEqual(opened.fromShell, { ownerEmail: true, secret: true });
       }
       // Each one alone, too: only the others are asked.
       const { BETTER_AUTH_URL: _url, ...noUrl } = env;
@@ -437,6 +449,22 @@ function ownerScopingTests(open: () => Promise<BetterAuthOptions["database"]>) {
       const pooledOnly = typed([config.secret]);
       const pooled = await script(pooledOnly, { owner: "database", env: { ...env, DATABASE_URL_UNPOOLED: "", BETTER_AUTH_SECRET: "" } });
       assert.deepEqual([pooledOnly.log, pooled.config.databaseUrl], [[SECRET_QUESTION], env.DATABASE_URL]);
+    });
+
+    test("on a terminal, an exported value is checked before any question", async () => {
+      const wrong: [NodeJS.ProcessEnv, string][] = [
+        [{ BETTER_AUTH_URL: "http://example.com" }, "BETTER_AUTH_URL must use https (http is allowed only for localhost)."],
+        [{ DATABASE_URL_UNPOOLED: "mysql://root@db.example.com/site" }, "DATABASE_URL must be a postgres:// connection string."],
+        [{ DATABASE_URL: "mysql://root@db.example.com/site" }, "DATABASE_URL must be a postgres:// connection string."],
+        [{ AUTH_OWNER_EMAIL: "not an email" }, "AUTH_OWNER_EMAIL must be an email address."],
+        [{ BETTER_AUTH_SECRET: "too short" }, "BETTER_AUTH_SECRET must be a random value of at least 32 characters."],
+      ];
+      for (const [env, message] of wrong) {
+        const prompts = typed([]);
+        await assert.rejects(script(prompts, { owner: "ask", env }), { message });
+        assert.deepEqual(prompts.log, []);
+      }
+      assert.deepEqual(connected, []);
     });
 
     test("with AUTH_OWNER_EMAIL exported, it is used, and the owner checks stay", async () => {
@@ -485,11 +513,15 @@ function ownerScopingTests(open: () => Promise<BetterAuthOptions["database"]>) {
         await assert.rejects(script(prompts, { owner: "database", env: {} }), { message });
         assert.equal(prompts.log.filter((line) => /^(ask|hidden): /.test(line)).length, count);
       }
+      // owner:create asks the email next, so a wrong database URL stops before that.
+      const create = typed(["", "mysql://root@127.0.0.1/site"]);
+      await assert.rejects(script(create, { owner: "ask", env: {} }), { message: "DATABASE_URL must be a postgres:// connection string." });
+      assert.deepEqual(create.log, [URL_QUESTION, DATABASE_QUESTION]);
       // Every connection it made was closed.
       assert.equal(ended, connected.length);
     });
 
-    test("owner:reset asks the settings, shows the owner, then yes or no; no asks for the secret hidden, and Enter keeps the shell's", async () => {
+    test("owner:reset asks yes or no first; no asks for the secret hidden, where Enter keeps the shell's; then the settings and the owner", async () => {
       let made = false;
       const reset = (prompts: ReturnType<typeof typed>, env: NodeJS.ProcessEnv) =>
         script(prompts, {
@@ -502,38 +534,51 @@ function ownerScopingTests(open: () => Promise<BetterAuthOptions["database"]>) {
           },
         });
 
-      const yes = typed(["", PASTED_DATABASE, "yes"]);
+      const yes = typed(["yes", "", PASTED_DATABASE]);
       const fresh = await reset(yes, {});
-      assert.deepEqual(yes.log, [URL_QUESTION, DATABASE_QUESTION, `Owner: ${OWNER_EMAIL}`, YES_NO]);
+      assert.deepEqual(yes.log, [YES_NO, URL_QUESTION, DATABASE_QUESTION, `Owner: ${OWNER_EMAIL}`]);
       assert.equal(made, true);
       assert.match(fresh.config.secret, /^[0-9a-f]{64}$/);
       assert.notEqual(fresh.config.secret, config.secret);
+      assert.equal(fresh.fromShell.secret, false);
 
-      const no = typed(["", PASTED_DATABASE, "maybe", "", "No", config.secret]);
+      const no = typed(["maybe", "", "No", ` ${config.secret} `, "", PASTED_DATABASE]);
       const pasted = await reset(no, {});
-      assert.deepEqual(no.log, [URL_QUESTION, DATABASE_QUESTION, `Owner: ${OWNER_EMAIL}`, YES_NO, YES_NO, YES_NO, SECRET_QUESTION]);
+      assert.deepEqual(no.log, [YES_NO, YES_NO, YES_NO, SECRET_QUESTION, URL_QUESTION, DATABASE_QUESTION, `Owner: ${OWNER_EMAIL}`]);
       assert.deepEqual([made, pasted.config.secret], [false, config.secret]);
 
       const shell = { BETTER_AUTH_URL: ORIGIN, DATABASE_URL: PASTED_DATABASE, BETTER_AUTH_SECRET: config.secret };
       const enter = typed(["n", ""]);
-      assert.equal((await reset(enter, shell)).config.secret, config.secret);
-      assert.deepEqual(enter.log, [`Owner: ${OWNER_EMAIL}`, YES_NO, `hidden: ${PASTE_OR_KEEP_SECRET}`]);
+      const entered = await reset(enter, shell);
+      assert.deepEqual([entered.config.secret, entered.fromShell.secret], [config.secret, true]);
+      assert.deepEqual(enter.log, [YES_NO, `hidden: ${PASTE_OR_KEEP_SECRET}`, `Owner: ${OWNER_EMAIL}`]);
       const other = makeSecret();
-      assert.equal((await reset(typed([" N ", other]), shell)).config.secret, other);
-      // Yes needs no secret in the shell, and ignores one that is there.
-      assert.notEqual((await reset(typed(["Y"]), shell)).config.secret, config.secret);
+      const otherOne = await reset(typed([" N ", other]), shell);
+      assert.deepEqual([otherOne.config.secret, otherOne.fromShell.secret], [other, false]);
+      // Yes needs no secret in the shell, and ignores one that is there, even one that isn't valid.
+      const ignored = await reset(typed(["Y"]), { ...shell, BETTER_AUTH_SECRET: "too short" });
+      assert.match(ignored.config.secret, /^[0-9a-f]{64}$/);
+      // A wrong paste, or Enter with nothing exported, stops before the other settings.
+      const short = { message: "BETTER_AUTH_SECRET must be a random value of at least 32 characters." };
+      for (const answer of ["too short", ""]) {
+        const stopped = typed(["no", answer]);
+        await assert.rejects(reset(stopped, {}), short);
+        assert.deepEqual(stopped.log, [YES_NO, SECRET_QUESTION]);
+      }
+      await assert.rejects(reset(typed(["no", ""]), { ...shell, BETTER_AUTH_SECRET: "too short" }), short);
     });
 
-    test("owner:reset off a terminal: no takes only the shell's secret, after Enter at the paste, and is an error without one", async () => {
+    test("owner:reset off a terminal: no takes the shell's secret without asking for it, and is an error without one", async () => {
       const env = { BETTER_AUTH_URL: ORIGIN, DATABASE_URL_UNPOOLED: PASTED_DATABASE, AUTH_OWNER_EMAIL: OWNER_EMAIL };
       const choose = (prompts: ReturnType<typeof typed>, shell: NodeJS.ProcessEnv) =>
         script(prompts, { owner: "database", env: shell, secret: async (secret) => (await chooseResetSecret(prompts, secret)).secret });
       const none = typed(["no"], false);
       await assert.rejects(choose(none, env), { message: "Missing BETTER_AUTH_SECRET." });
       assert.deepEqual(none.log, [YES_NO]);
-      const kept = typed(["no", ""], false);
+      // typed fails on a question past its answers, so no piped line can stand in for the shell's.
+      const kept = typed(["no"], false);
       assert.equal((await choose(kept, { ...env, BETTER_AUTH_SECRET: config.secret })).config.secret, config.secret);
-      assert.deepEqual(kept.log, [YES_NO, `hidden: ${PASTE_OR_KEEP_SECRET}`]);
+      assert.deepEqual(kept.log, [YES_NO]);
       const yes = typed(["yes"], false);
       assert.match((await choose(yes, env)).config.secret, /^[0-9a-f]{64}$/);
       // Off a terminal the owner's email isn't read from the database.
@@ -570,7 +615,7 @@ function ownerScopingTests(open: () => Promise<BetterAuthOptions["database"]>) {
       await assert.rejects(createOwner(auth, MEMBERS[1], NEW_PASSWORD), {
         message: `An account already exists for ${MEMBERS[1]}.`,
       });
-      await assert.rejects(createOwnerIfMissing(auth, MEMBERS[1], silent), notOwner(MEMBERS[1]));
+      await assert.rejects(createOwnerIfMissing(auth, MEMBERS[1], silent), notOwnerToCreate(MEMBERS[1]));
       assert.equal(await rowsOf(auth, memberIds), unchanged);
     });
 
@@ -606,7 +651,21 @@ function ownerScopingTests(open: () => Promise<BetterAuthOptions["database"]>) {
 describe("owner scripts with members (memory)", () => {
   ownerScopingTests(async () => memoryAdapter(emptyMemoryDb()));
 
-  // Postgres's one-owner index rules this out; the memory adapter has no such index.
+  // Postgres's one-owner index rules these out; the memory adapter has no such index.
+  test("two owner-role accounts: a script that reads the owner from the database stops and asks nothing more", async () => {
+    const db = emptyMemoryDb();
+    const { auth } = scriptAuth(memoryAdapter(db));
+    const ownerId = await setUpOwner(auth);
+    const users = db.user as unknown as Record<string, unknown>[];
+    users.push({ ...users.find((user) => user.id === ownerId), id: "second-owner", email: "second@example.com" });
+    const two = { message: "More than one account has the owner role." };
+    await assert.rejects(ownerEmailOf(auth), two);
+    const prompts = typed(["", PASTED_DATABASE]);
+    const connect = () => ({ database: memoryAdapter(db), end: async () => {} });
+    await assert.rejects(openScriptAuth(prompts, { owner: "database", env: {}, connect }), two);
+    assert.deepEqual(prompts.log, [URL_QUESTION, DATABASE_QUESTION]);
+  });
+
   test("two owner-role accounts: reset refuses and names neither", async () => {
     const db = emptyMemoryDb();
     const { auth, config } = scriptAuth(memoryAdapter(db));
@@ -631,4 +690,26 @@ describe("owner scripts with members (Postgres)", { skip: skipPostgres }, () => 
     databases.push(database);
     return database.pool;
   });
+});
+
+test("a script's stop prints its message alone, Ctrl-C prints Stopped., and anything else its stack; each exits 1", () => {
+  const stop = (error: string) =>
+    spawnSync(
+      process.execPath,
+      [
+        "--import",
+        "tsx",
+        "--input-type=module",
+        "-e",
+        `const { printStopsPlainly } = await import("./scripts/ownerScript.ts"); printStopsPlainly(); throw ${error};`,
+      ],
+      { cwd: new URL("..", import.meta.url), env: { PATH: process.env.PATH ?? "" }, encoding: "utf8" },
+    );
+  const plain = stop('new Error("Not confirmed; nothing changed.")');
+  assert.deepEqual([plain.status, plain.stdout, plain.stderr], [1, "", "Error: Not confirmed; nothing changed.\n"]);
+  const ctrlC = stop('Object.assign(new Error("Aborted with Ctrl+C"), { name: "AbortError" })');
+  assert.deepEqual([ctrlC.status, ctrlC.stderr], [1, "Stopped.\n"]);
+  const bug = stop('new TypeError("a bug")');
+  assert.equal(bug.status, 1);
+  assert.match(bug.stderr, /^TypeError: a bug\n {4}at /);
 });

@@ -882,25 +882,27 @@ describe("owner:create, owner:reset and owner:check, against production", () => 
   });
 
   test("owner:reset with a new secret on a database production doesn't use: says how to put Vercel's secret back", async (t) => {
-    const reset = await resetWithNewSecret(
-      t,
-      (live, secret) => {
-        live.redeploy({ BETTER_AUTH_SECRET: secret });
-        return "deployed";
-      },
-      { production: memoryAdapter(emptyMemoryDb()) },
-    );
-    assert.equal(reset.passed, false);
-    assert.match(reset.log[4] ?? "", /^\nThe check failed\. Production refused the password for owner@example\.com,/);
-    assert.deepEqual(reset.log.slice(5), [
-      "Setup itself finished on this terminal's database. If it is the right one, keep the backup codes above and the" +
-        " new authenticator entry. If it is the wrong one, delete them: they are for that database.",
-      `\nThe new BETTER_AUTH_SECRET is for this terminal's database:\n\n${reset.secret}\n\nIf that database is the right` +
-        " one, save the secret in your password manager and as Vercel's BETTER_AUTH_SECRET (Production), if you haven't" +
-        " yet; the next owner script asks for it. If it is the wrong one, production now runs with a secret its database" +
-        " can't use: put Vercel's earlier BETTER_AUTH_SECRET back and redeploy if you have it and it never leaked, or" +
-        " else run npm run owner:reset against the right database and answer yes.",
-    ]);
+    for (const [oldInShell, old] of [[false, ""], [true, unset]] as const) {
+      const reset = await resetWithNewSecret(
+        t,
+        (live, secret) => {
+          live.redeploy({ BETTER_AUTH_SECRET: secret });
+          return "deployed";
+        },
+        { production: memoryAdapter(emptyMemoryDb()), oldInShell },
+      );
+      assert.equal(reset.passed, false);
+      assert.match(reset.log[4] ?? "", /^\nThe check failed\. Production refused the password for owner@example\.com,/);
+      assert.deepEqual(reset.log.slice(5), [
+        "Setup itself finished on this terminal's database. If it is the right one, keep the backup codes above and the" +
+          " new authenticator entry. If it is the wrong one, delete them: they are for that database.",
+        `\nThe new BETTER_AUTH_SECRET is for this terminal's database:\n\n${reset.secret}\n\nIf that database is the right` +
+          " one, save the secret in your password manager and as Vercel's BETTER_AUTH_SECRET (Production), if you haven't" +
+          ` yet; the next owner script asks for it.${old} If it is the wrong one, production now runs with a secret its` +
+          " database can't use: put Vercel's earlier BETTER_AUTH_SECRET back and redeploy if you have it and it never" +
+          " leaked, or else run npm run owner:reset against the right database and answer yes.",
+      ]);
+    }
   });
 
   test("owner:create on a database production doesn't use: says to delete this run's codes and entry if it is the wrong one", async (t) => {
@@ -961,7 +963,14 @@ describe("owner:create, owner:reset and owner:check, against production", () => 
     await assert.rejects(checkOwner(otherSecret, config, unread, { fetch }), {
       message:
         "This BETTER_AUTH_SECRET can't read the TOTP secret, so it isn't the secret used at setup. Run this again" +
-        " with that one (your password manager's copy). If it's lost, follow Recovery in docs/owner-sign-in.md.",
+        " and paste that one (your password manager's copy). If it's lost, follow Recovery in docs/owner-sign-in.md.",
+    });
+    // From the shell, the next run would use it again without asking.
+    await assert.rejects(checkOwner(otherSecret, config, unread, { fetch, secretFromShell: true }), {
+      message:
+        "This BETTER_AUTH_SECRET can't read the TOTP secret, so it isn't the secret used at setup. It came from this" +
+        " shell: run unset BETTER_AUTH_SECRET, then run this again and paste that one (your password manager's copy)." +
+        " If it's lost, follow Recovery in docs/owner-sign-in.md.",
     });
     assert.deepEqual(unread.log, []);
 

@@ -32,7 +32,7 @@ export function parseBaseUrl(value: string): string {
   return url.origin;
 }
 
-function parseSecret(value: string): string {
+export function parseSecret(value: string): string {
   if (value.length < MIN_SECRET_LENGTH || value === DEFAULT_LIBRARY_SECRET) {
     throw new Error(`BETTER_AUTH_SECRET must be a random value of at least ${MIN_SECRET_LENGTH} characters.`);
   }

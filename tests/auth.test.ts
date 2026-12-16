@@ -602,7 +602,7 @@ describe("resetting the owner", () => {
     const otherEmail = { ...harness.config, ownerEmail: "new@example.com" };
     await assert.rejects(
       resetOwner(harness.scriptAuth, otherEmail, resetPrompts(async () => NEW_PASSWORD)),
-      /The owner account is for owner@example\.com; set AUTH_OWNER_EMAIL to it, or change the owner's email\./,
+      /The owner account is for owner@example\.com; run unset AUTH_OWNER_EMAIL, so the script reads it from the database, or change the owner's email\./,
     );
     users().push({ ...users()[0], id: "second-user", email: "second@example.com" });
     const withSecond = rows();
@@ -905,7 +905,7 @@ describe("owner:create and the end of owner:reset", () => {
   });
 });
 
-/** A terminal that types each line once a prompt shows; `shown` is what it displays. */
+/** A terminal that types each line once a prompt shows; `shown` is what it displays. A prompt past the last line fails the test. */
 function typist(...lines: string[]) {
   let raw = false;
   const input = Object.assign(new PassThrough(), {
@@ -921,7 +921,7 @@ function typist(...lines: string[]) {
     // Typed in the same tick, a line would arrive before ask mutes the echo.
     if (String(chunk).endsWith(": ")) {
       setImmediate(() => {
-        const line = lines.shift() ?? "";
+        const line = lines.shift() ?? assert.fail(`asked ${String(chunk)} with no line left`);
         // Outside raw mode a real terminal shows what is typed by itself.
         if (!raw) {
           terminal.shown += line;

@@ -1018,7 +1018,7 @@ describe("owner script prompts", () => {
     assert.deepEqual([config.databaseUrl, config.ownerEmail, config.secret], [databaseUrl, "owner@example.com", secret]);
     assert.equal(
       stripVTControlCharacters(terminal.shown),
-      "BETTER_AUTH_URL (press Enter for https://www.gahyki.com): \r\nPaste the direct (unpooled) database URL (hidden): \n" +
+      "BETTER_AUTH_URL (press Enter for https://app.gahyki.com): \r\nPaste the direct (unpooled) database URL (hidden): \n" +
         "Owner email:  Owner@Example.com \r\nPaste BETTER_AUTH_SECRET (hidden): \n",
     );
   });

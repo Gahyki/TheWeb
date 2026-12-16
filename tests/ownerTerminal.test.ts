@@ -243,7 +243,7 @@ describe("the owner scripts on a terminal, with nothing exported", { skip: skipP
     );
     exited(invited, 0);
     assert.ok(invited.shown.startsWith(`${URL_PROMPT}\n${DATABASE_PROMPT}\nOwner: ${OWNER_EMAIL}\n${PASTE_SECRET}\nInvite for member@example.com:`));
-    assert.match(invited.shown, /\nInvite for member@example\.com: works until [^\n]*\n {2}https:\/\/www\.gahyki\.com\/void#invite=\w{32}\n/);
+    assert.match(invited.shown, /\nInvite for member@example\.com: works until [^\n]*\n {2}https:\/\/app\.gahyki\.com\/void#invite=\w{32}\n/);
     hidesAll(invited.shown, site.url, site.secret);
   });
 

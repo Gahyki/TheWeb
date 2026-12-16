@@ -56,8 +56,8 @@ export async function askNewPassword(label: string, terminal?: Terminal) {
 /** A new BETTER_AUTH_SECRET: 32 random bytes in hex, as `openssl rand -hex 32` makes; a double-click selects all of it. */
 export const makeSecret = () => randomBytes(32).toString("hex");
 
-/** The site the owner scripts use when BETTER_AUTH_URL is unset and the owner presses Enter. */
-export const DEFAULT_SITE = "https://www.gahyki.com";
+/** The sign-in host the owner scripts use when BETTER_AUTH_URL is unset and the owner presses Enter. */
+export const DEFAULT_SITE = "https://app.gahyki.com";
 
 export const PASTE_SECRET = "Paste BETTER_AUTH_SECRET (hidden): ";
 export const PASTE_OR_KEEP_SECRET = "Paste BETTER_AUTH_SECRET, or press Enter to use the one in this shell (hidden): ";

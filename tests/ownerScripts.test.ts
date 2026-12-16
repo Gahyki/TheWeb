@@ -9,6 +9,7 @@ import { symmetricEncrypt } from "better-auth/crypto";
 import { parseAuthConfig } from "../server/authConfig.js";
 import { type Auth, createAuth } from "../server/betterAuth.js";
 import { decryptTotpSecret } from "../server/totpSecret.js";
+import { vercelSource } from "../src/hosts.js";
 import {
   chooseResetSecret,
   type Connect,
@@ -402,7 +403,7 @@ function ownerScopingTests(open: () => Promise<BetterAuthOptions["database"]>) {
       const prompts = typed(["", ` ${PASTED_DATABASE} `, ` ${config.secret} `]);
       const opened = await script(prompts, { owner: "database", env: {} });
       assert.deepEqual(prompts.log, [URL_QUESTION, DATABASE_QUESTION, `Owner: ${OWNER_EMAIL}`, SECRET_QUESTION]);
-      assert.equal(opened.config.baseURL, "https://www.gahyki.com");
+      assert.equal(opened.config.baseURL, "https://app.gahyki.com");
       // One direct URL serves as DATABASE_URL_UNPOOLED and DATABASE_URL, and one connection reads the owner and runs the script.
       assert.equal(opened.config.databaseUrl, PASTED_DATABASE);
       assert.deepEqual(connected, [PASTED_DATABASE]);
@@ -454,7 +455,7 @@ function ownerScopingTests(open: () => Promise<BetterAuthOptions["database"]>) {
 
     test("on a terminal, an exported value is checked before any question, owner:reset's yes or no too", async () => {
       const wrong: [NodeJS.ProcessEnv, string][] = [
-        [{ BETTER_AUTH_URL: "http://example.com" }, "BETTER_AUTH_URL must use https (http is allowed only for localhost)."],
+        [{ BETTER_AUTH_URL: "http://example.com" }, "BETTER_AUTH_URL must use https (http is allowed only for localhost and *.localhost)."],
         [{ DATABASE_URL_UNPOOLED: "mysql://root@db.example.com/site" }, "DATABASE_URL must be a postgres:// connection string."],
         [{ DATABASE_URL: "mysql://root@db.example.com/site" }, "DATABASE_URL must be a postgres:// connection string."],
         [{ AUTH_OWNER_EMAIL: "not an email" }, "AUTH_OWNER_EMAIL must be an email address."],
@@ -515,8 +516,8 @@ function ownerScopingTests(open: () => Promise<BetterAuthOptions["database"]>) {
 
     test("typed settings are checked as exported ones are, and a wrong one stops before the next question", async () => {
       const wrong: [string[], string][] = [
-        [["http://example.com"], "BETTER_AUTH_URL must use https (http is allowed only for localhost)."],
-        [["https://www.gahyki.com/void"], "BETTER_AUTH_URL must be a bare origin, e.g. https://example.com."],
+        [["http://example.com"], "BETTER_AUTH_URL must use https (http is allowed only for localhost and *.localhost)."],
+        [["https://app.gahyki.com/void"], "BETTER_AUTH_URL must be a bare origin, e.g. https://example.com."],
         [["", "mysql://root@127.0.0.1/site"], "DATABASE_URL must be a postgres:// connection string."],
         [["", "postgres://owner:pw@ep-example.neon.tech/neondb"], "DATABASE_URL must set sslmode=verify-full (or require) for a remote database."],
         [["", PASTED_DATABASE, "too short"], "BETTER_AUTH_SECRET must be a random value of at least 32 characters."],
@@ -528,6 +529,10 @@ function ownerScopingTests(open: () => Promise<BetterAuthOptions["database"]>) {
         await assert.rejects(script(prompts, { owner: "database", env: {} }), { message });
         assert.equal(prompts.log.filter((line) => /^(ask|hidden): /.test(line)).length, count);
       }
+      // http is allowed for a *.localhost sign-in host, as the server allows it.
+      const local = await script(typed(["http://app.localhost:4176", PASTED_DATABASE, config.secret]), { owner: "database", env: {} });
+      assert.equal(local.config.baseURL, "http://app.localhost:4176");
+      await local.end();
       // owner:create asks the email next, so a wrong database URL stops before that.
       const create = typed(["", "mysql://root@127.0.0.1/site"]);
       await assert.rejects(script(create, { owner: "ask", env: {} }), { message: "DATABASE_URL must be a postgres:// connection string." });
@@ -603,7 +608,7 @@ function ownerScopingTests(open: () => Promise<BetterAuthOptions["database"]>) {
       await assert.rejects(choose(typed(["no"], false), short), { message });
       // A wrong exported setting stops before yes or no, as a missing one does.
       const wrong: [NodeJS.ProcessEnv, string][] = [
-        [{ ...env, BETTER_AUTH_URL: "http://example.com" }, "BETTER_AUTH_URL must use https (http is allowed only for localhost)."],
+        [{ ...env, BETTER_AUTH_URL: "http://example.com" }, "BETTER_AUTH_URL must use https (http is allowed only for localhost and *.localhost)."],
         [{ ...env, DATABASE_URL_UNPOOLED: "mysql://root@db.example.com/site" }, "DATABASE_URL must be a postgres:// connection string."],
         [{ ...env, AUTH_OWNER_EMAIL: "not an email" }, "AUTH_OWNER_EMAIL must be an email address."],
       ];
@@ -756,7 +761,7 @@ test("Enter at the BETTER_AUTH_URL prompt gives a host that vercel.json sends th
   // Vercel applies the first rewrite whose source matches and whose has and missing conditions hold.
   const rewrite = rewrites.find(
     (rule) =>
-      new RegExp(`^${rule.source}$`).test("/api/auth/sign-in/email") &&
+      vercelSource(rule.source).test("/api/auth/sign-in/email") &&
       (rule.has ?? []).every(isDefault) &&
       !(rule.missing ?? []).some(isDefault),
   );

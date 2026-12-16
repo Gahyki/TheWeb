@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { after, beforeEach, describe, test } from "node:test";
 import type { BetterAuthOptions } from "better-auth";
 import { memoryAdapter } from "better-auth/adapters/memory";
@@ -719,4 +720,22 @@ test("a script's stop prints its message alone, Ctrl-C prints Stopped., and anyt
   const bug = stop('new TypeError("a bug")');
   assert.equal(bug.status, 1);
   assert.match(bug.stderr, /^TypeError: a bug\n {4}at /);
+});
+
+// If sign-in moves to another host, this fails until the default moves with it.
+test("Enter at the BETTER_AUTH_URL prompt gives a host that vercel.json sends the sign-in API to, as the docs say", async () => {
+  type Condition = { type: string; value?: { eq?: string } };
+  type Rewrite = { source: string; destination: string; has?: Condition[]; missing?: Condition[] };
+  const { rewrites }: { rewrites: Rewrite[] } = JSON.parse(await readFile(new URL("../vercel.json", import.meta.url), "utf8"));
+  const isDefault = (condition: Condition) => condition.type === "host" && condition.value?.eq === new URL(DEFAULT_SITE).host;
+  // Vercel applies the first rewrite whose source matches and whose has and missing conditions hold.
+  const rewrite = rewrites.find(
+    (rule) =>
+      new RegExp(`^${rule.source}$`).test("/api/auth/sign-in/email") &&
+      (rule.has ?? []).every(isDefault) &&
+      !(rule.missing ?? []).some(isDefault),
+  );
+  assert.equal(rewrite?.destination, "/api");
+  const docs = await readFile(new URL("../docs/owner-sign-in.md", import.meta.url), "utf8");
+  assert.ok(docs.includes(`- \`BETTER_AUTH_URL\`: press Enter for \`${DEFAULT_SITE}\`.`));
 });

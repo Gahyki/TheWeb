@@ -97,62 +97,25 @@ export type ScriptOptions = {
 };
 
 /**
- * The settings and auth instance for a script. Values exported in the shell are used without asking; on a
- * terminal it checks them before any question, then asks for the others in this order: BETTER_AUTH_URL, the
- * database URL, the owner's email, BETTER_AUTH_SECRET. A `secret` callback (owner:reset) runs first. Off a
- * terminal, a missing one is an error. `end` closes the database; `fromShell` says whether the owner's email
- * and the secret came from the shell.
+ * The settings and auth instance for a script. Values exported in the shell are used without asking; off a
+ * terminal, a missing one is an error. `end` closes the database; `fromShell` says whether the owner's email and
+ * the secret came from the shell.
  */
 export async function openScriptAuth(
   prompts: ScriptPrompts,
   { owner, secret, env = process.env, connect = postgres }: ScriptOptions,
 ) {
-  const { ask, say, interactive } = prompts;
-  if (interactive) {
-    const exported: [string | undefined, (value: string) => string][] = [
-      [env.BETTER_AUTH_URL, parseBaseUrl],
-      [env.DATABASE_URL_UNPOOLED || env.DATABASE_URL, parseDatabaseUrl],
-      [env.AUTH_OWNER_EMAIL, parseOwnerEmail],
-      // owner:reset's yes path doesn't use it; its secret is checked once chosen.
-      [secret ? undefined : env.BETTER_AUTH_SECRET, parseSecret],
-    ];
-    for (const [value, parse] of exported) {
-      if (value) {
-        parse(value);
-      }
-    }
-  }
-  const settings: NodeJS.ProcessEnv = {
-    BETTER_AUTH_URL: env.BETTER_AUTH_URL,
-    BETTER_AUTH_SECRET: secret ? await secret(env.BETTER_AUTH_SECRET) : env.BETTER_AUTH_SECRET,
-    AUTH_OWNER_EMAIL: env.AUTH_OWNER_EMAIL,
-  };
-  if (interactive && secret) {
-    parseSecret(settings.BETTER_AUTH_SECRET ?? "");
-  }
-  if (interactive && !settings.BETTER_AUTH_URL) {
-    settings.BETTER_AUTH_URL = (await ask(`BETTER_AUTH_URL (press Enter for ${DEFAULT_SITE}): `)) || DEFAULT_SITE;
-    parseBaseUrl(settings.BETTER_AUTH_URL);
-  }
-  // One direct URL serves as both.
-  settings.DATABASE_URL = await databaseUrlOf(env, prompts);
-  if (interactive && !settings.AUTH_OWNER_EMAIL && owner === "ask") {
-    settings.AUTH_OWNER_EMAIL = parseOwnerEmail(await ask("Owner email: "));
-  }
   let opened: ReturnType<Connect> | undefined;
+  const openOnce: Connect = (databaseUrl) => (opened ??= connect(databaseUrl));
   try {
-    if (interactive && !settings.AUTH_OWNER_EMAIL) {
-      const baseURL = parseBaseUrl(settings.BETTER_AUTH_URL as string);
-      const databaseUrl = parseDatabaseUrl(settings.DATABASE_URL as string);
-      opened = connect(databaseUrl);
-      // It only reads the owner's email, so its secret and owner email don't matter.
-      const reader = { baseURL, databaseUrl, secret: makeSecret(), ownerEmail: "", trustedOrigins: [] };
-      settings.AUTH_OWNER_EMAIL = await ownerEmailOf(createAuth(reader, opened.database, "script"));
-      say(`Owner: ${settings.AUTH_OWNER_EMAIL}`);
-    }
-    if (!secret && interactive && !settings.BETTER_AUTH_SECRET) {
-      settings.BETTER_AUTH_SECRET = (await ask(PASTE_SECRET, true)).trim();
-    }
+    const settings = prompts.interactive
+      ? await askSettings(prompts, env, { owner, secret }, openOnce)
+      : {
+          BETTER_AUTH_URL: env.BETTER_AUTH_URL,
+          BETTER_AUTH_SECRET: secret ? await secret(env.BETTER_AUTH_SECRET) : env.BETTER_AUTH_SECRET,
+          DATABASE_URL: await databaseUrlOf(env, prompts),
+          AUTH_OWNER_EMAIL: env.AUTH_OWNER_EMAIL,
+        };
     const parsed = parseAuthConfig(settings, []);
     if (!("config" in parsed)) {
       throw new Error(
@@ -160,16 +123,68 @@ export async function openScriptAuth(
       );
     }
     const { config } = parsed;
-    opened ??= connect(config.databaseUrl);
+    const { database, end } = openOnce(config.databaseUrl);
     const fromShell = {
       ownerEmail: Boolean(env.AUTH_OWNER_EMAIL),
       secret: Boolean(env.BETTER_AUTH_SECRET) && settings.BETTER_AUTH_SECRET === env.BETTER_AUTH_SECRET,
     };
-    return { config, auth: createAuth(config, opened.database, "script"), end: opened.end, fromShell };
+    return { config, auth: createAuth(config, database, "script"), end, fromShell };
   } catch (error) {
     await opened?.end();
     throw error;
   }
+}
+
+/**
+ * On a terminal: checks the exported settings before any question, then asks for the others in this order:
+ * BETTER_AUTH_URL, the database URL, the owner's email, BETTER_AUTH_SECRET. A `secret` callback (owner:reset) runs
+ * before them.
+ */
+async function askSettings(
+  prompts: ScriptPrompts,
+  env: NodeJS.ProcessEnv,
+  { owner, secret }: ScriptOptions,
+  open: Connect,
+) {
+  const { ask, say } = prompts;
+  const exported: [string | undefined, (value: string) => string][] = [
+    [env.BETTER_AUTH_URL, parseBaseUrl],
+    [env.DATABASE_URL_UNPOOLED || env.DATABASE_URL, parseDatabaseUrl],
+    [env.AUTH_OWNER_EMAIL, parseOwnerEmail],
+    // owner:reset's yes path doesn't use it; its secret is checked once chosen.
+    [secret ? undefined : env.BETTER_AUTH_SECRET, parseSecret],
+  ];
+  for (const [value, parse] of exported) {
+    if (value) {
+      parse(value);
+    }
+  }
+  const settings: NodeJS.ProcessEnv = {
+    BETTER_AUTH_URL: env.BETTER_AUTH_URL,
+    BETTER_AUTH_SECRET: secret ? parseSecret((await secret(env.BETTER_AUTH_SECRET)) ?? "") : env.BETTER_AUTH_SECRET,
+    AUTH_OWNER_EMAIL: env.AUTH_OWNER_EMAIL,
+  };
+  if (!settings.BETTER_AUTH_URL) {
+    settings.BETTER_AUTH_URL = (await ask(`BETTER_AUTH_URL (press Enter for ${DEFAULT_SITE}): `)) || DEFAULT_SITE;
+    parseBaseUrl(settings.BETTER_AUTH_URL);
+  }
+  // One direct URL serves as both.
+  settings.DATABASE_URL = await databaseUrlOf(env, prompts);
+  if (!settings.AUTH_OWNER_EMAIL && owner === "ask") {
+    settings.AUTH_OWNER_EMAIL = parseOwnerEmail(await ask("Owner email: "));
+  }
+  if (!settings.AUTH_OWNER_EMAIL) {
+    const baseURL = parseBaseUrl(settings.BETTER_AUTH_URL as string);
+    const databaseUrl = parseDatabaseUrl(settings.DATABASE_URL as string);
+    // It only reads the owner's email, so its secret and owner email don't matter.
+    const reader = { baseURL, databaseUrl, secret: makeSecret(), ownerEmail: "", trustedOrigins: [] };
+    settings.AUTH_OWNER_EMAIL = await ownerEmailOf(createAuth(reader, open(databaseUrl).database, "script"));
+    say(`Owner: ${settings.AUTH_OWNER_EMAIL}`);
+  }
+  if (!settings.BETTER_AUTH_SECRET) {
+    settings.BETTER_AUTH_SECRET = (await ask(PASTE_SECRET, true)).trim();
+  }
+  return settings;
 }
 
 /**

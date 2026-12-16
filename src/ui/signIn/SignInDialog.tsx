@@ -1,3 +1,4 @@
+import gsap from "gsap";
 import {
   type FormEvent,
   type ReactNode,
@@ -9,6 +10,8 @@ import {
   useRef,
   useState,
 } from "react";
+import { openedFromHandOff } from "../../crossHost";
+import { voidFormSeconds } from "../../scene/infall";
 import { signInBeside, useSiteStore } from "../../state/store";
 import { fieldClasses, labelClasses, submitClasses } from "../fields";
 import { Reveal } from "../Reveal";
@@ -282,7 +285,7 @@ function firstControl(root: HTMLElement | null) {
 
 /** The sign-in, for the owner or a member. `email` is the Email field's starting text, from a registration; `onSignedIn` runs once an account is signed in. */
 export default function SignInDialog({
-  shown,
+  shown: formed,
   opener,
   email: startEmail = "",
   onSignedIn,
@@ -306,6 +309,9 @@ export default function SignInDialog({
     withoutMessages,
   );
   const [email, setEmail] = useState(startEmail);
+  // Opened formed from the site: hidden until /api/me answers, but no longer than the way in would have hidden it.
+  const [waiting, setWaiting] = useState(() => openedFromHandOff() && !startEmail);
+  const shown = formed && !waiting;
   const { error } = state;
   const invalid = state.step === "signedIn" ? undefined : state.invalid;
 
@@ -316,17 +322,33 @@ export default function SignInDialog({
     }
     const controller = new AbortController();
     checking.current = controller;
+    // In GSAP's time, as the way in's is.
+    const cap = gsap.delayedCall(voidFormSeconds(useSiteStore.getState().reducedMotion), () => setWaiting(false));
     void flow.check(controller.signal).then((next) => {
+      if (controller.signal.aborted) {
+        return;
+      }
+      cap.kill();
       if (next) {
         setState(next);
+      } else {
+        setWaiting(false);
       }
     });
-    return () => controller.abort();
+    return () => {
+      controller.abort();
+      cap.kill();
+    };
   }, [flow, setState, startEmail]);
 
   useEffect(() => {
     if (state.step === "signedIn") {
-      onSignedIn?.();
+      // Going on from here, the form need never show.
+      if (onSignedIn) {
+        onSignedIn();
+      } else {
+        setWaiting(false);
+      }
     }
   }, [state.step, onSignedIn]);
 

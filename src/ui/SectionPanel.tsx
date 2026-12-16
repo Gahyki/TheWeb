@@ -1,4 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ComponentType } from "react";
+import { useServedElsewhere } from "../crossHost";
+import { routeOf } from "../router";
 import { BODY_MAP, BODY_ORDER } from "../scene/config";
 import { scrollPose } from "../scene/scrollBridge";
 import type { BodyId } from "../state/store";
@@ -47,6 +49,8 @@ export function SectionPanel() {
   const degraded = useSiteStore((state) => state.degraded);
   const isMobile = useSiteStore((state) => state.isMobile);
   const reducedMotion = useSiteStore((state) => state.reducedMotion);
+  // On the way to the other host's page, which takes over: shown, but no input, so a swipe or scroll can't change where it goes.
+  const leaving = useServedElsewhere(useSiteStore(routeOf));
   // Reduced motion swaps content instantly, like Reveal does; a lingering
   // fade there raced its own short flights (content returned mid-fade).
   const fade = reducedMotion ? "" : "transition-opacity duration-500";
@@ -270,6 +274,7 @@ export function SectionPanel() {
         <div
           ref={containerRef}
           data-scroll-root
+          inert={leaving}
           onScroll={syncPose}
           className={`fixed inset-0 z-20 snap-y snap-mandatory overscroll-none ${fade} ${
             sheet ? "overflow-hidden" : "overflow-y-auto"
@@ -306,6 +311,7 @@ export function SectionPanel() {
     <div
       ref={containerRef}
       data-scroll-root
+      inert={leaving}
       onScroll={syncPose}
       className={`fixed inset-0 z-20 snap-y snap-mandatory overflow-y-auto ${fade} sm:snap-none ${
         uiVisible ? "opacity-100" : "pointer-events-none opacity-0"

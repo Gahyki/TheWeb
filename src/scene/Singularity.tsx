@@ -5,7 +5,7 @@ import { WebGLRenderTarget } from "three";
 import { bloomOn, useSiteStore } from "../state/store";
 import { ACCRETION_DISK_RADIUS, PHOTON_RING_RADIUS } from "./config";
 import { circleGeometry, spiralArmGeometry } from "./geometry";
-import { DETERMINISTIC, singularity } from "./registry";
+import { DETERMINISTIC, diskTurn, singularity } from "./registry";
 import { makeLineMaterial, makeTrailMaterial } from "./shaders";
 
 const noRaycast = () => null;
@@ -17,6 +17,8 @@ const DISK_RINGS = [
 ];
 
 const DISK_SPEED = 0.9;
+/** Each ring's moon starts this far round from the last. */
+const DISK_SPACING = 2.1;
 
 /** The black hole the sun collapses into; mount it last so det-mode shader phases keep their order. */
 export function Singularity({ density }: { density: number }) {
@@ -47,7 +49,7 @@ export function Singularity({ density }: { density: number }) {
       const material = makeTrailMaterial("#fff0c4", singularity.disk);
       material.uniforms.uBase.value = base;
       material.uniforms.uGlow.value = glow;
-      material.uniforms.uMoonAngle.value = index * 2.1;
+      material.uniforms.uMoonAngle.value = index * DISK_SPACING;
       return material;
     });
     const armGeometry = spiralArmGeometry(1.0, ACCRETION_DISK_RADIUS, Math.PI * 1.3, Math.round(96 * density));
@@ -138,14 +140,14 @@ export function Singularity({ density }: { density: number }) {
     if (disk <= 0.002 || DETERMINISTIC) {
       return;
     }
-    const step =
+    diskTurn.value +=
       Math.min(delta, 0.05) * DISK_SPEED * (useSiteStore.getState().reducedMotion ? 0.15 : 1);
     DISK_RINGS.forEach(({ radius }, index) => {
       const angle = assets.diskMaterials[index].uniforms.uMoonAngle;
-      angle.value = (angle.value + step * (DISK_RINGS[0].radius / radius) ** 1.5) % (Math.PI * 2);
+      angle.value = (index * DISK_SPACING + diskTurn.value * (DISK_RINGS[0].radius / radius) ** 1.5) % (Math.PI * 2);
     });
     if (armsRef.current) {
-      armsRef.current.rotation.y -= step * 0.5;
+      armsRef.current.rotation.y = -diskTurn.value * 0.5;
     }
   });
 

@@ -3,7 +3,7 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { INVITE_FRAGMENT, readInviteFragment } from "../server/registrationContract.js";
 import App from "./App";
-import { hostRole } from "./hosts";
+import { handOffStart, servedElsewhere, takeHandOff } from "./crossHost";
 import {
   MOBILE_MEDIA_QUERY,
   REDUCED_MOTION_MEDIA_QUERY,
@@ -44,19 +44,17 @@ function takeInvite() {
 
 /** Sign-in lives on the app host and the resume on the site host: the page for the other host, or null. vercel.json redirects these too. */
 function otherHostPage() {
-  const host = hostRole(window.location);
+  const origin = servedElsewhere(route);
+  if (origin === null) {
+    return null;
+  }
   const { pathname, search, hash } = window.location;
-  if (host.role === "site" && route === "blackHole") {
-    // The fragment carries an invite link's token.
-    return `${host.app}${ROUTE_PATHS.blackHole}${hash}`;
-  }
-  if (host.role === "app" && route !== "blackHole") {
-    return `${host.site}${pathname}${search}`;
-  }
-  return null;
+  // To /void, the fragment carries an invite link's token.
+  return route === "blackHole" ? `${origin}${ROUTE_PATHS.blackHole}${hash}` : `${origin}${pathname}${search}`;
 }
 
 function start() {
+  takeHandOff();
   takeInvite();
   // An invite link opened over this page only changes the fragment.
   window.addEventListener("hashchange", takeInvite);
@@ -73,6 +71,7 @@ function start() {
     isMobile: window.matchMedia(MOBILE_MEDIA_QUERY).matches,
     shortLandscape: window.matchMedia(SHORT_LANDSCAPE_MEDIA_QUERY).matches,
     reducedMotion: window.matchMedia(REDUCED_MOTION_MEDIA_QUERY).matches,
+    ...handOffStart(route),
   });
 
   const rootElement = document.getElementById("root");

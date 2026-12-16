@@ -1,5 +1,5 @@
 import { Component, useEffect, type ReactNode } from "react";
-import { hostRole } from "./hosts";
+import { handOff, signInHere } from "./crossHost";
 import {
   MOBILE_MEDIA_QUERY,
   REDUCED_MOTION_MEDIA_QUERY,
@@ -10,22 +10,19 @@ import { BODY_ORDER } from "./scene/config";
 import { Scene } from "./scene/Scene";
 import { useSiteStore } from "./state/store";
 import { Chrome } from "./ui/Chrome";
-import { shownRegistration } from "./ui/signIn/inviteToken";
 import { SignInLayer } from "./ui/signIn/SignInLayer";
 import { SectionPanel } from "./ui/SectionPanel";
 
 function useRouterSync() {
   useEffect(() => {
     let traversing = false;
-    const host = hostRole(window.location);
     const unsubscribe = useSiteStore.subscribe((state, previous) => {
       const route = routeOf(state);
       if (route !== routeOf(previous)) {
         // Scrolling, Back/Forward and the no-WebGL switch replace the entry; clicks and keys add one.
         const replace = state.viewSource === "scroll" || traversing || (state.degraded && !previous.degraded);
-        // The app host has only /void; the rest is the site's. A held registration closes in place, as leaving would lose it.
-        if (host.role === "app" && route !== "blackHole" && shownRegistration() === null) {
-          window.location[replace ? "replace" : "assign"](`${host.site}${ROUTE_PATHS[route]}`);
+        // The app host serves only /void, and the site the rest: the way to the other plays here first.
+        if (handOff(route, replace)) {
           return;
         }
         // Compare routes, not raw paths: a non-canonical URL (e.g. /contact/)
@@ -56,11 +53,19 @@ function useRouterSync() {
         window.history.replaceState({}, "", ROUTE_PATHS[shown]);
       }
     };
+    // Back or Forward to a page the browser kept: it can still show where it went to the other host.
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) {
+        onPopState();
+      }
+    };
     window.addEventListener("popstate", onPopState);
+    window.addEventListener("pageshow", onPageShow);
     document.title = ROUTE_TITLES[routeOf(useSiteStore.getState())];
     return () => {
       unsubscribe();
       window.removeEventListener("popstate", onPopState);
+      window.removeEventListener("pageshow", onPageShow);
     };
   }, []);
 }
@@ -198,7 +203,7 @@ export default function App() {
       </div>
       <SectionPanel />
       <Chrome />
-      <SignInLayer />
+      {signInHere() && <SignInLayer />}
     </div>
   );
 }

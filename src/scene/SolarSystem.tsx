@@ -3,8 +3,9 @@ import { useFrame } from "@react-three/fiber";
 import { useEffect, useMemo, useRef } from "react";
 import type { LineLoop } from "three";
 import { MathUtils } from "three";
+import { openedFromHandOff } from "../crossHost";
 import { bloomOn, useSiteStore } from "../state/store";
-import { Body, BYSTANDER_DIM, DIM_EASE_RATE } from "./Body";
+import { Body, BYSTANDER_DIM, DIM_EASE_RATE, dims } from "./Body";
 import { BODIES, SIM_RAMP_RATE } from "./config";
 import { circleGeometry } from "./geometry";
 import { DETERMINISTIC, infallNow, sim, uTime } from "./registry";
@@ -21,6 +22,8 @@ function OrbitPaths({ density }: { density: number }) {
   /** Shared brightness: full in the overview, receding like the
    * background planets while a section is focused. */
   const boost = useRef({ value: 1 }).current;
+  /** As Body's: a page opened from the other host's starts at this dim. */
+  const settled = useRef(openedFromHandOff());
   const lines = useRef<(LineLoop | null)[]>([]);
   const orbits = useMemo(() => {
     return BODIES.filter((def) => def.orbitRadius > 0).map((def) => {
@@ -36,7 +39,9 @@ function OrbitPaths({ density }: { density: number }) {
 
   useFrame((_, delta) => {
     const target = useSiteStore.getState().view === "overview" ? 1 : BYSTANDER_DIM;
-    boost.value = MathUtils.lerp(boost.value, target, Math.min(1, delta * DIM_EASE_RATE));
+    boost.value = MathUtils.lerp(boost.value, target, settled.current ? 1 : Math.min(1, delta * DIM_EASE_RATE));
+    settled.current = false;
+    dims.orbits = boost.value;
     orbits.forEach((orbit, index) => {
       const { radius, opacity } = infallNow(orbit.def);
       orbit.gain.value = boost.value * opacity;
@@ -108,12 +113,13 @@ export function SolarSystem() {
 
   return (
     <>
+      {/* First, so the bodies' focus dim reads the camera this frame places. */}
+      <CameraDirector />
       <Stars count={isMobile ? 1400 : 3200} />
       <OrbitPaths density={density} />
       {BODIES.map((def) => (
         <Body key={def.id} def={def} density={density} />
       ))}
-      <CameraDirector />
       <PlanetCaption />
       <SunGate />
       {bloom && (

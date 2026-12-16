@@ -2,6 +2,8 @@ import { useFrame, useThree } from "@react-three/fiber";
 import gsap from "gsap";
 import { useEffect, useRef } from "react";
 import { MathUtils, Vector3 } from "three";
+import { openedFromHandOff } from "../crossHost";
+import type { SceneState } from "../handOffMarker";
 import type { BodyId } from "../state/store";
 import { signInBeside, useSiteStore } from "../state/store";
 import {
@@ -18,8 +20,25 @@ import {
   shortestDelta,
 } from "./cameraMath";
 import { BODY_MAP, BODY_ORDER, OVERVIEW_CAMERA } from "./config";
-import { FADE_SHARE, FLIGHT_SECONDS, INFALL_SECONDS, RESTORE_DELAY, restoreSeconds } from "./infall";
-import { DETERMINISTIC, orbitPosition, revealOf, sim, singularity, singularityAtRest } from "./registry";
+import {
+  FADE_SHARE,
+  FLIGHT_SECONDS,
+  INFALL_SECONDS,
+  RESTORE_DELAY,
+  restoreSeconds,
+  voidFormSeconds,
+  voidIntroSeconds,
+} from "./infall";
+import {
+  cameraState,
+  DETERMINISTIC,
+  orbitPosition,
+  revealOf,
+  sceneState,
+  sim,
+  singularity,
+  singularityAtRest,
+} from "./registry";
 import { scrollPose } from "./scrollBridge";
 
 const ORIGIN = new Vector3(0, 0, 0);
@@ -83,15 +102,18 @@ export function CameraDirector() {
   const frozenAzimuth = useRef<{ body: BodyId; value: number } | null>(null);
   const holeFraming = useRef(false);
   const glideToHoleCompose = useRef(false);
+  const placed = useRef(false);
 
   // Initialize before the first paint so deep links start already framed.
   if (!proxyRef.current || !anchorRef.current) {
     const initial = useSiteStore.getState();
     const { view: initialView, isMobile, reducedMotion, blackHole } = initial;
+    // Opened where the other host's transition ended: start in its end pose, with no settle.
+    const landed = openedFromHandOff();
     const proxy: CameraProxy = {
-      azimuth: OVERVIEW_CAMERA.initialAzimuth,
+      azimuth: landed ? cameraState.azimuth : OVERVIEW_CAMERA.initialAzimuth,
       elevation: OVERVIEW_CAMERA.elevation,
-      radius: overviewRadius * 1.16,
+      radius: overviewRadius * (landed ? 1 : 1.16),
       travel: 0,
       off: 0,
       truck: 0,
@@ -106,25 +128,39 @@ export function CameraDirector() {
       anchor.toId = initialView;
       proxy.travel = 1;
       proxy.off = 1;
-      proxy.radius = fitDistance(initialView, isMobile) * 1.45;
-      proxy.elevation = focusElevationOf(initialView) + 0.22;
-      // The settle tween rotates this offset away; reduced motion skips the
-      // tween, so it must start already on the outward azimuth.
-      proxy.azimuth =
-        outwardAzimuth(initialView, sim.t, isMobile) - (reducedMotion ? 0 : Math.PI * 0.3);
+      proxy.radius = fitDistance(initialView, isMobile) * (landed ? 1 : 1.45);
+      proxy.elevation = focusElevationOf(initialView) + (landed ? 0 : 0.22);
       // Deep links start composed; gliding up from zero would pan on load.
       lastComposeDistance.current = BODY_MAP[initialView].focusDistance;
+      if (landed) {
+        const reveals = revealOf(initialView);
+        reveals.orbits.value = 1;
+        reveals.moons.value = 1;
+        lit.add(initialView);
+      } else {
+        // The settle tween rotates this offset away; reduced motion skips the
+        // tween, so it must start already on the outward azimuth.
+        proxy.azimuth =
+          outwardAzimuth(initialView, sim.t, isMobile) - (reducedMotion ? 0 : Math.PI * 0.3);
+      }
     } else if (blackHole !== "off") {
       const stacked = !signInBeside(initial);
-      proxy.radius = holeDistance(stacked) * 1.3;
+      proxy.radius = holeDistance(stacked) * (landed ? 1 : 1.3);
       proxy.off = 1;
       proxy.truck = 1;
       proxy.side = sideFor(initial, true);
       lastComposeDistance.current = holeComposeDistance(stacked);
       singularity.collapse.value = 1;
       singularity.infall.value = 1;
+      if (landed) {
+        singularity.horizon.value = 1;
+        singularity.disk.value = 1;
+      }
       holeFraming.current = true;
       glideToHoleCompose.current = true;
+    }
+    if (landed) {
+      lastComposeDistance.current = cameraState.compose;
     }
     proxyRef.current = proxy;
     anchorRef.current = anchor;
@@ -145,6 +181,13 @@ export function CameraDirector() {
     const firstLoad = seq === 0;
     const reduced = store.reducedMotion;
 
+    if (firstLoad && openedFromHandOff()) {
+      if (target) {
+        frozenAzimuth.current = { body: target, value: proxy.azimuth };
+      }
+      return;
+    }
+
     timeline.current?.kill();
     const tl = gsap.timeline({
       defaults: { ease: "power3.inOut" },
@@ -157,6 +200,9 @@ export function CameraDirector() {
         if (target) {
           frozenAzimuth.current = { body: target, value: proxy.azimuth };
         }
+        // The other host's page starts from here when this one leaves on arrival.
+        cameraState.azimuth = proxy.azimuth;
+        cameraState.compose = lastComposeDistance.current;
         useSiteStore.getState().arrived(target);
       },
     });
@@ -252,14 +298,14 @@ export function CameraDirector() {
 
     if (firstLoad) {
       if (hole) {
-        const duration = reduced ? 0.6 : 1.6;
+        const duration = voidIntroSeconds(reduced);
         tl.to(proxy, { radius: holeDistance(!signInBeside(store)), duration, ease: "power2.out" }, 0);
         tl.to([singularity.horizon, singularity.disk], {
           value: 1,
           duration: duration * 0.8,
           ease: "power2.out",
         }, 0);
-        tl.call(formed, [], duration * 0.4);
+        tl.call(formed, [], voidFormSeconds(reduced));
       } else if (!target) {
         // Gentle settle into the overview on first paint.
         tl.to(proxy, {
@@ -566,10 +612,11 @@ export function CameraDirector() {
       }
     } else if (!active) {
       // Idle drift keeps the overview alive between transitions; it would
-      // also move deterministic frames, so it stops there.
+      // also move deterministic frames, so it stops there. Its step is capped
+      // like the clocks': a stall (a first render's compiles) is a pause.
       if (!DETERMINISTIC) {
         const focusedDrift = holeFraming.current || (anchor.toId && proxy.travel > 0.5);
-        proxy.azimuth += delta * (focusedDrift ? 0.012 : 0.03) * (store.reducedMotion ? 0.15 : 1);
+        proxy.azimuth += Math.min(delta, 0.05) * (focusedDrift ? 0.012 : 0.03) * (store.reducedMotion ? 0.15 : 1);
       }
       // Track resize/rotation while idle at the overview so the framing
       // never goes stale waiting for the next navigation.
@@ -611,10 +658,20 @@ export function CameraDirector() {
       // and planets' focus distances differ enough to shift the frame.
       lastComposeDistance.current = glide(lastComposeDistance.current, composeTarget, delta);
     }
+    if (!placed.current) {
+      // The composition reads the camera's axes from its last frame: give the first frame some to settle from.
+      placed.current = true;
+      for (let i = 0; i < 3; i += 1) {
+        placeCamera(camera, vectors.center, proxy, lastComposeDistance.current, vectors);
+        camera.updateMatrix();
+      }
+    }
     placeCamera(camera, vectors.center, proxy, lastComposeDistance.current, vectors);
+    cameraState.azimuth = proxy.azimuth;
+    cameraState.compose = lastComposeDistance.current;
 
-    // Test hook: UI tests read this to assert the camera holds still after
-    // every flight (no sun pivot on arrival).
+    // Test hooks: UI tests read these to assert the camera holds still after
+    // every flight (no sun pivot on arrival), and what a hand-off carries.
     let moons = 0;
     for (const id of BODY_ORDER) {
       const reveals = revealOf(id);
@@ -622,17 +679,28 @@ export function CameraDirector() {
     }
     vectors.right.set(1, 0, 0).applyQuaternion(camera.quaternion);
     vectors.up.set(0, 1, 0).applyQuaternion(camera.quaternion);
-    (
-      window as unknown as {
-        __pose?: { azimuth: number; view: string; moving: boolean; moons: number; roll: number };
-      }
-    ).__pose = {
+    const hooks = window as unknown as {
+      __pose?: {
+        azimuth: number;
+        radius: number;
+        elevation: number;
+        view: string;
+        moving: boolean;
+        moons: number;
+        roll: number;
+      };
+      __scene?: SceneState;
+    };
+    hooks.__pose = {
       azimuth: proxy.azimuth,
+      radius: proxy.radius,
+      elevation: proxy.elevation,
       view: store.view,
       moving: store.moving,
       moons,
       roll: Math.atan2(vectors.up.x, vectors.right.x),
     };
+    hooks.__scene = sceneState();
   });
 
   return null;

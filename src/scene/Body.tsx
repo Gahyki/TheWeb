@@ -2,6 +2,7 @@ import { useFrame } from "@react-three/fiber";
 import { useEffect, useMemo, useRef } from "react";
 import type { Group, ShaderMaterial } from "three";
 import { MathUtils } from "three";
+import { openedFromHandOff } from "../crossHost";
 import { useSiteStore } from "../state/store";
 import type { BodyDef, MoonDef } from "./config";
 import { circleGeometry, gridSphereGeometry } from "./geometry";
@@ -25,6 +26,9 @@ export const BYSTANDER_DIM = 0.45;
 
 /** Rate (1/s) at which focus dimming eases in and out. */
 export const DIM_EASE_RATE = 3.5;
+
+/** Test hook (`window.__dim`): each body's focus dim, and the orbit lines' as `orbits`. */
+export const dims: Record<string, number> = {};
 
 function dimmed(reveal: RevealRef, gain: RevealRef): RevealRef {
   return {
@@ -191,8 +195,12 @@ function LocationMarker({
 export function Body({ def, density }: { def: BodyDef; density: number }) {
   const groupRef = useRef<Group>(null);
   const spinRef = useRef<Group>(null);
+  /** The sun's extra turn from its collapses. */
+  const collapseTurn = useRef(0);
   const highlightLift = useRef(1);
   const fadeSmooth = useRef(1);
+  /** A page opened where the other host's transition ended starts at its dim, which that page eased toward. */
+  const settled = useRef(openedFromHandOff());
   /** Shared brightness uniform: keyboard-highlight lift × proximity fade × collapse × infall. */
   const boost = useRef({ value: 1 }).current;
   const swallow = useRef({ value: 1 }).current;
@@ -261,8 +269,10 @@ export function Body({ def, density }: { def: BodyDef; density: number }) {
       }
     }
     // Real-time spin would make deterministic frames depend on run length.
+    // From the orbit clock, so a page that draws on another's scene has each body turned alike.
     if (spinRef.current && !DETERMINISTIC) {
-      spinRef.current.rotation.y += def.spinSpeed * delta * sim.speed * collapseSpin;
+      collapseTurn.current += def.spinSpeed * delta * sim.speed * (collapseSpin - 1);
+      spinRef.current.rotation.y = def.spinSpeed * sim.t + collapseTurn.current;
     }
     const lift = state.highlight === def.id ? 1.75 : 1;
     highlightLift.current = MathUtils.lerp(highlightLift.current, lift, Math.min(1, delta * 7));
@@ -286,7 +296,10 @@ export function Body({ def, density }: { def: BodyDef; density: number }) {
       }
     }
     // Ease toward the target so focus changes never pop brightness.
-    fadeSmooth.current = MathUtils.lerp(fadeSmooth.current, fade, Math.min(1, delta * DIM_EASE_RATE));
+    fadeSmooth.current = MathUtils.lerp(fadeSmooth.current, fade, settled.current ? 1 : Math.min(1, delta * DIM_EASE_RATE));
+    settled.current = false;
+    dims[def.id] = fadeSmooth.current;
+    (window as unknown as { __dim?: typeof dims }).__dim = dims;
     // A dissolved bystander still rasterizes a near-fullscreen wireframe at
     // alpha ~0; skip its draw calls entirely below the perception floor.
     if (group) {

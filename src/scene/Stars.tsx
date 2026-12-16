@@ -2,7 +2,7 @@ import { useFrame, useThree } from "@react-three/fiber";
 import { useEffect, useMemo } from "react";
 import { BufferAttribute, BufferGeometry, MathUtils } from "three";
 import { useSiteStore } from "../state/store";
-import { DETERMINISTIC, seededRandom } from "./registry";
+import { DETERMINISTIC, sceneSeed, seededRandom } from "./registry";
 import { makeStarMaterial } from "./shaders";
 
 const noRaycast = () => null;
@@ -13,9 +13,9 @@ export function Stars({ count }: { count: number }) {
   const assets = useMemo(() => {
     const positions = new Float32Array(count * 3);
     const seeds = new Float32Array(count);
-    // Own stream, not the shared one: the field must be identical in
-    // deterministic mode even if this component remounts (count changes).
-    const random = seededRandom(DETERMINISTIC ? 90001 : Math.random() * 2147483646 + 1);
+    // Own stream, not the shared one: the field stays the same when this
+    // remounts (count changes), and on a page that draws on another's scene.
+    const random = seededRandom(DETERMINISTIC ? 90001 : sceneSeed() + 90001);
     for (let i = 0; i < count; i += 1) {
       // Uniformly distributed shell far beyond the planets.
       const radius = MathUtils.lerp(70, 150, random());

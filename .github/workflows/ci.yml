@@ -42,7 +42,7 @@ jobs:
           node-version: 26
           cache: npm
       - run: npm ci
-      # An empty database on loopback for tests/server/authPostgres.test.ts.
+      # A local Postgres for the Postgres tests in tests/: tests/server/authPostgres.test.ts uses its empty database, and the others (tests/helpers/postgresHarness.ts) make their own on the same server.
       - name: Start Postgres
         timeout-minutes: 3
         run: |

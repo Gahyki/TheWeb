@@ -13,7 +13,6 @@ import {
   cookieHeader,
   migrationFiles,
   NEW_PASSWORD,
-  ORIGIN,
   OWNER_EMAIL,
   OWNER_PASSWORD,
   resetPrompts,
@@ -72,7 +71,7 @@ describe("db/migrations on Postgres", { skip: skipPostgres }, () => {
     const database = await migratedTo(2);
     const { pool } = database;
     const env = authEnv();
-    const settings = parseAuthConfig(env, [ORIGIN]);
+    const settings = parseAuthConfig(env);
     assert.ok("config" in settings);
     const unmigrated = createAuth(settings.config, pool, "script");
     const context = await unmigrated.$context;
@@ -136,7 +135,7 @@ describe("db/migrations on Postgres", { skip: skipPostgres }, () => {
 
   test("after 0003, an owner made by an owner script from before invites is a member; the docs' SQL makes it the owner again", async () => {
     const { pool } = await migratedTo((await migrationFiles()).length);
-    const settings = parseAuthConfig(authEnv(), [ORIGIN]);
+    const settings = parseAuthConfig(authEnv());
     assert.ok("config" in settings);
     const auth = createAuth(settings.config, pool, "script");
     // How those scripts write the account: no role.

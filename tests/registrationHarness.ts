@@ -98,7 +98,7 @@ export async function startRegistrationApi(
     sendAlert,
   }: { env?: NodeJS.ProcessEnv; registerBudget?: GlobalBudget; signInBudget?: GlobalBudget; sendAlert?: SendAlert } = {},
 ) {
-  const settings = parseAuthConfig(env, [ORIGIN]);
+  const settings = parseAuthConfig(env);
   assert.ok("config" in settings, "Test auth settings are invalid.");
   const { config } = settings;
   const scriptAuth = createAuth(config, database, "script");

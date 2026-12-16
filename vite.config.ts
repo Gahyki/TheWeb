@@ -1,18 +1,88 @@
+import type { IncomingMessage } from "node:http";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
-import { defineConfig } from "vite";
+import { defineConfig, type Plugin } from "vite";
+import { HOST_PAIRS, hostRole, vercelDestination, vercelSource } from "./src/hosts.ts";
 import vercel from "./vercel.json" with { type: "json" };
 
-/** vercel.json's site-wide response headers, so `vite preview` serves the deployed CSP. */
+const apiTarget = process.env.API_PROXY_TARGET ?? "http://127.0.0.1:3001";
+
+/** vercel.json's site-wide response headers (not its per-host ones), so `vite preview` serves the deployed CSP. */
 const deployedHeaders = Object.fromEntries(
   vercel.headers
-    .filter((rule) => rule.source === "/(.*)")
+    .filter((rule) => rule.source === "/(.*)" && !("has" in rule) && !("missing" in rule))
     .flatMap((rule) => rule.headers)
     .map(({ key, value }) => [key, value]),
 );
 
+/** The address the request was sent to, or null when its Host can't be read. */
+function addressOf(request: IncomingMessage) {
+  try {
+    return new URL(request.url ?? "/", `http://${request.headers.host ?? ""}`);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * vercel.json's host split, for `vite preview` on the local pair in src/hosts.ts: on an app host,
+ * only /void and the resume files it needs are Vite's; every other path goes to the API's sandbox gate.
+ */
+function servedByVite(request: IncomingMessage) {
+  const url = addressOf(request);
+  if (!url) {
+    return true;
+  }
+  const appHost = HOST_PAIRS.some((pair) => pair.app === url.hostname);
+  return !appHost || /^\/(?:void|favicon\.svg|robots\.txt|assets\/.+)$/.test(url.pathname);
+}
+
+/** vercel.json's rules for the app host alone. */
+const appHostRules = <Rule extends { has?: { value: { eq: string } }[] }>(rules: Rule[]) =>
+  rules.filter((rule) => rule.has?.some((condition) => condition.value.eq === HOST_PAIRS[0].app));
+const toSite = appHostRules(vercel.redirects);
+const signInApi = appHostRules(vercel.rewrites)
+  .filter((rule) => rule.source.startsWith("/api/"))
+  .map((rule) => vercelSource(rule.source));
+const PRODUCTION_SITE = `https://${HOST_PAIRS[0].site}`;
+
+/** The app host's redirect for `path`, with production's site swapped for the local `site`, or undefined. */
+function siteRedirect(path: string, site: string) {
+  for (const rule of toSite) {
+    const location = vercelDestination(rule, path);
+    if (location !== null) {
+      const target = URL.parse(location);
+      const local = target?.origin === PRODUCTION_SITE && `${site}${target.pathname}${target.search}${target.hash}`;
+      return { status: rule.permanent ? 308 : 307, location: local || location };
+    }
+  }
+}
+
+/**
+ * The rest of the split, ahead of the proxy: an app host sends the resume's pages to its site, and a
+ * site host has no sign-in API, as vercel.json's redirects and app-host-only rewrites have it.
+ */
+const hostRules: Plugin = {
+  name: "host-rules",
+  configurePreviewServer(server) {
+    server.middlewares.use((request, response, next) => {
+      const url = addressOf(request);
+      const host = url ? hostRole(url) : undefined;
+      const path = url?.pathname ?? "";
+      const redirect = host?.role === "app" ? siteRedirect(path, host.site) : undefined;
+      if (redirect) {
+        response.writeHead(redirect.status, { Location: redirect.location }).end();
+      } else if (host?.role === "site" && signInApi.some((pattern) => pattern.test(path))) {
+        response.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" }).end("Not found.");
+      } else {
+        next();
+      }
+    });
+  },
+};
+
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  plugins: [react(), tailwindcss(), hostRules],
   build: {
     // Library code ships in its own chunks, so a deploy that only changes
     // app code keeps their file names and browsers reuse them.
@@ -46,9 +116,21 @@ export default defineConfig({
         }
       : {}),
     proxy: {
-      "/api": "http://127.0.0.1:3001",
+      "/api": apiTarget,
     },
   },
-  // Inherits server.proxy, so /api still reaches the local API.
-  preview: { headers: deployedHeaders },
+  preview: {
+    // Vercel sends no CORS headers; these add Vary: Origin, which changes what the browser reuses from its cache.
+    cors: false,
+    headers: deployedHeaders,
+    // In order: the first key that matches wins.
+    proxy: {
+      "/api": apiTarget,
+      "^/": {
+        target: apiTarget,
+        changeOrigin: true,
+        bypass: (request) => (servedByVite(request) ? request.url : undefined),
+      },
+    },
+  },
 });

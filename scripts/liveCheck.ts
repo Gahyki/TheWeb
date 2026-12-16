@@ -1,7 +1,7 @@
 // Signs in to BETTER_AUTH_URL the way the browser does, to show that
 // production can use what the owner scripts wrote.
 import { createOTP } from "@better-auth/utils/otp";
-import type { AuthConfig } from "../server/authConfig.js";
+import { type AuthConfig, LOOPBACK_HOSTS } from "../server/authConfig.js";
 import { UNREADABLE_TOTP_SECRET } from "../server/authLog.js";
 import { SIGN_IN_BUDGET } from "../server/signInBudget.js";
 import type { Prompts } from "./ownerSetup.js";
@@ -60,7 +60,7 @@ class OtherDatabase extends LiveCheckError {
 class NoAnswer extends LiveCheckError {
   why: string;
   constructor(baseURL: string, why: string) {
-    super(`Can't reach ${baseURL} (${why}). Check BETTER_AUTH_URL here and that the site is up, ${RECHECK}.`);
+    super(`Can't reach ${baseURL} (${why}). Check BETTER_AUTH_URL here and that the sign-in host is up, ${RECHECK}.`);
     this.why = why;
   }
 }
@@ -103,7 +103,7 @@ function answered(step: string, answer: Answer) {
   const look =
     answer.status >= 500
       ? "Vercel's runtime logs may say why; fix that"
-      : "Check that BETTER_AUTH_URL here is the site, and that no Vercel Firewall rule refuses the check";
+      : "Check that BETTER_AUTH_URL here is the sign-in host, and that no Vercel Firewall rule refuses the check";
   return `The ${step} answered ${answer.key.trim()}${idOf(answer)}. ${look}, ${RECHECK}.`;
 }
 
@@ -132,7 +132,8 @@ function passwordStepProblem(answer: Answer, { ownerEmail: email, baseURL: url, 
   }
   if (answer.status === 404) {
     return new LiveCheckError(
-      `${url} answered 404 for sign-in. Check BETTER_AUTH_URL here, or deploy a version of the site with owner sign-in, ${RECHECK}.`,
+      `${url} answered 404 for sign-in. Check that BETTER_AUTH_URL here is the sign-in host, not the public site,` +
+        ` which has no sign-in API, ${RECHECK}.`,
     );
   }
   if (answer.status === 429) {
@@ -199,6 +200,22 @@ function ownerCheckProblem(answer: Answer, email: string) {
   return answered("/api/me check", answer);
 }
 
+/** Why the check can't send anything to `baseURL` from this shell, or undefined if it can. */
+export function cantSend(baseURL: string) {
+  if (process.env.NODE_TLS_REJECT_UNAUTHORIZED === "0") {
+    return `NODE_TLS_REJECT_UNAUTHORIZED=0 turns off certificate checks, so nothing was sent. Unset it, ${RECHECK}.`;
+  }
+  // The server allows http for *.localhost, which browsers keep on this computer, but Node may ask DNS for it.
+  const { protocol, hostname } = new URL(baseURL);
+  if (protocol === "http:" && !LOOPBACK_HOSTS.has(hostname)) {
+    return (
+      `This check would look ${hostname} up in DNS and send the password there over http, so nothing was sent.` +
+      ` Sign in at ${baseURL}/void in a browser instead.`
+    );
+  }
+  return undefined;
+}
+
 /**
  * Signs in to BETTER_AUTH_URL with the password and a code from the TOTP
  * secret, reads /api/me, then signs out and makes sure the session is gone.
@@ -212,10 +229,9 @@ export async function checkLiveSignIn(
   { fetch: send = fetch, now = () => Date.now(), answerWait = ANSWER_WAIT, madeNewSecret = false }: LiveCheckOptions = {},
 ) {
   const { baseURL, ownerEmail, databaseUrl } = config;
-  if (process.env.NODE_TLS_REJECT_UNAUTHORIZED === "0") {
-    throw new LiveCheckError(
-      `NODE_TLS_REJECT_UNAUTHORIZED=0 turns off certificate checks, so nothing was sent. Unset it, ${RECHECK}.`,
-    );
+  const refused = cantSend(baseURL);
+  if (refused) {
+    throw new LiveCheckError(refused);
   }
   const cookies = new Map<string, string>();
   const cookieHeader = () => [...cookies].map(([name, value]) => `${name}=${value}`).join("; ");
@@ -256,8 +272,8 @@ export async function checkLiveSignIn(
       const target = URL.canParse(location, baseURL) ? new URL(location, baseURL).origin : "null";
       throw new LiveCheckError(
         target === "null" || target === baseURL
-          ? `${baseURL} answered ${response.status}, a redirect the check doesn't follow. Check that BETTER_AUTH_URL here is the site, ${RECHECK}.`
-          : `${baseURL} redirects to ${target}. Set BETTER_AUTH_URL to the address the site answers at, here and in Vercel` +
+          ? `${baseURL} answered ${response.status}, a redirect the check doesn't follow. Check that BETTER_AUTH_URL here is the sign-in host, ${RECHECK}.`
+          : `${baseURL} redirects to ${target}. Set BETTER_AUTH_URL to the address the sign-in host answers at, here and in Vercel` +
               ` (redeploy if you change Vercel's), ${RECHECK}.`,
       );
     }
@@ -316,7 +332,7 @@ export async function checkLiveSignIn(
   if (Math.abs(offset) > MAX_OFFSET) {
     throw new LiveCheckError(
       `Production's clock and this computer's differ by ${Math.round(Math.abs(offset) / 1000)} s, so no TOTP code was sent.` +
-        ` Set this computer's clock to the real time, ${RECHECK}. If it is right, check that BETTER_AUTH_URL here is the site.`,
+        ` Set this computer's clock to the real time, ${RECHECK}. If it is right, check that BETTER_AUTH_URL here is the sign-in host.`,
     );
   }
   const code = await createOTP(totpSecret).hotp(Math.floor((now() + offset) / STEP));
@@ -352,6 +368,11 @@ export async function reportLiveCheck(
   { say, ask }: Pick<Prompts, "say" | "ask">,
   options: LiveCheckOptions = {},
 ): Promise<"passed" | "failed" | "other database"> {
+  const refused = cantSend(config.baseURL);
+  if (refused) {
+    say(`\nThe live check didn't run. ${refused}`);
+    return "failed";
+  }
   const host = new URL(config.baseURL).host;
   say(
     `\nChecking that ${config.baseURL} signs ${config.ownerEmail} in with this setup. It sends the password and a` +

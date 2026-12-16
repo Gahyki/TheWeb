@@ -18,7 +18,8 @@
     "owner:invite": "tsx scripts/invite.ts",
     "owner:sign-out": "tsx scripts/sign-out-owner.ts",
     "build:server": "tsc -p tsconfig.server.json --noEmit false --outDir build/server",
-    "build": "npm run typecheck && npm run build:server && vite build",
+    "build:sandbox": "vite build --config vite.sandbox.config.ts",
+    "build": "npm run typecheck && npm run build:server && npm run build:sandbox && vite build",
     "start:api": "node build/server/index.js",
     "preview": "vite preview"
   },

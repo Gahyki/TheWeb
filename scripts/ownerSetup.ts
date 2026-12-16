@@ -3,7 +3,7 @@ import type { AuthConfig } from "../server/authConfig.js";
 import type { Auth } from "../server/betterAuth.js";
 import { setupKeyOf } from "../server/registrationContract.js";
 import { decryptTotpSecret } from "../server/totpSecret.js";
-import { type LiveCheckOptions, reportLiveCheck, type SiteConfig } from "./liveCheck.js";
+import { cantSend, type LiveCheckOptions, reportLiveCheck, type SiteConfig } from "./liveCheck.js";
 
 export type Enrollment = { userId: string; headers: Headers; totpURI: string; backupCodes: string[] };
 
@@ -323,8 +323,9 @@ export async function finishSetup(
     await enrollTotp(auth, config.ownerEmail, password, prompts);
     enrolled = true;
     const secret = await ownerTotpSecret(auth, config.ownerEmail);
+    // No wait for the redeploy when the check can't send anyway.
     result =
-      newSecret && !(await redeployed(prompts))
+      newSecret && !cantSend(config.baseURL) && !(await redeployed(prompts))
         ? "failed"
         : await reportLiveCheck(config, password, secret, prompts, { ...options, madeNewSecret: newSecret !== undefined });
     return result === "passed";

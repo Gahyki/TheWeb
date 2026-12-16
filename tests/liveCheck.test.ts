@@ -130,6 +130,20 @@ describe("the live check", () => {
     "Vercel's DATABASE_URL must point at the same database as DATABASE_URL_UNPOOLED here (127.0.0.1:5432). Fix the wrong one." +
     " If it is Vercel's, redeploy, then run npm run owner:check; if it is this one, run this command again.";
 
+  /** reportLiveCheck from the terminal against `url`, typing the host back: what it said and asked, and its result. */
+  const report = async (url: string, options: LiveCheckOptions = {}) => {
+    const log: string[] = [];
+    const prompts = {
+      say: (text: string) => void log.push(text),
+      ask: async (question: string) => {
+        log.push(`ask: ${question}`);
+        return new URL(url).host;
+      },
+    };
+    const result = await reportLiveCheck({ ...terminal.config, baseURL: url }, OWNER_PASSWORD, secret, prompts, options);
+    return { result, log };
+  };
+
   /** Runs the check from the terminal against `url`: the problem it reports, or undefined. */
   const check = async (url: string, options: LiveCheckOptions = {}) => {
     try {
@@ -291,7 +305,7 @@ describe("the live check", () => {
     await gone.close();
     assert.equal(
       await check(gone.baseUrl),
-      `Can't reach ${gone.baseUrl} (ECONNREFUSED). Check BETTER_AUTH_URL here and that the site is up, then run npm run owner:check.`,
+      `Can't reach ${gone.baseUrl} (ECONNREFUSED). Check BETTER_AUTH_URL here and that the sign-in host is up, then run npm run owner:check.`,
     );
     let redirect: [number, Record<string, string>] = [308, {}];
     const bare = await serveAt(() => (_request, response) => void response.writeHead(...redirect).end());
@@ -301,7 +315,7 @@ describe("the live check", () => {
       redirect = [status, { location: `${gone.baseUrl}/api/auth/sign-in/email` }];
       assert.equal(
         await check(bare.baseUrl),
-        `${bare.baseUrl} redirects to ${gone.baseUrl}. Set BETTER_AUTH_URL to the address the site answers at, here and in Vercel` +
+        `${bare.baseUrl} redirects to ${gone.baseUrl}. Set BETTER_AUTH_URL to the address the sign-in host answers at, here and in Vercel` +
           " (redeploy if you change Vercel's), then run npm run owner:check.",
       );
     }
@@ -309,12 +323,12 @@ describe("the live check", () => {
       redirect = [307, headers];
       assert.equal(
         await check(bare.baseUrl),
-        `${bare.baseUrl} answered 307, a redirect the check doesn't follow. Check that BETTER_AUTH_URL here is the site, then run npm run owner:check.`,
+        `${bare.baseUrl} answered 307, a redirect the check doesn't follow. Check that BETTER_AUTH_URL here is the sign-in host, then run npm run owner:check.`,
       );
     }
   });
 
-  test("a site on an older version, another site, or one that doesn't answer: says so", { timeout: 10_000 }, async (t) => {
+  test("a host with no sign-in API, another site, or one that doesn't answer: says so", { timeout: 10_000 }, async (t) => {
     let answer = (response: ServerResponse) => void response.writeHead(404).end();
     const other = await serveAt(() => (_request, response) => answer(response));
     const waiting: ServerResponse[] = [];
@@ -326,13 +340,13 @@ describe("the live check", () => {
     });
     assert.equal(
       await check(other.baseUrl),
-      `${other.baseUrl} answered 404 for sign-in. Check BETTER_AUTH_URL here, or deploy a version of the site with owner sign-in,` +
-        " then run npm run owner:check.",
+      `${other.baseUrl} answered 404 for sign-in. Check that BETTER_AUTH_URL here is the sign-in host, not the public site,` +
+        " which has no sign-in API, then run npm run owner:check.",
     );
     answer = (response) => void response.writeHead(200, { "content-type": "text/html" }).end("<!doctype html>");
     assert.equal(
       await check(other.baseUrl),
-      "The password step answered 200. Check that BETTER_AUTH_URL here is the site, and that no Vercel Firewall rule" +
+      "The password step answered 200. Check that BETTER_AUTH_URL here is the sign-in host, and that no Vercel Firewall rule" +
         " refuses the check, then run npm run owner:check.",
     );
     // Silent, then silent after half an answer.
@@ -343,7 +357,7 @@ describe("the live check", () => {
       };
       assert.equal(
         await check(other.baseUrl, { answerWait: 100 }),
-        `Can't reach ${other.baseUrl} (no answer in 0.1 s). Check BETTER_AUTH_URL here and that the site is up, then run npm run owner:check.`,
+        `Can't reach ${other.baseUrl} (no answer in 0.1 s). Check BETTER_AUTH_URL here and that the sign-in host is up, then run npm run owner:check.`,
       );
     }
   });
@@ -353,7 +367,7 @@ describe("the live check", () => {
     const reset = client({ answer: atNth("/api/me", 1, connectionReset) });
     assert.equal(
       await check(url, reset),
-      `Can't reach ${url} (ECONNRESET). Check BETTER_AUTH_URL here and that the site is up, then run npm run owner:check.`,
+      `Can't reach ${url} (ECONNRESET). Check BETTER_AUTH_URL here and that the sign-in host is up, then run npm run owner:check.`,
     );
     assert.deepEqual(reset.sent, [...signedIn.slice(0, 2), ...signedIn.slice(3)]);
     assert.equal(db.session.length, 0);
@@ -375,7 +389,7 @@ describe("the live check", () => {
     const { sent, fetch } = client();
     assert.match(
       (await check(url, { fetch, now: () => Date.now() + 121_000 })) ?? "",
-      /^Production's clock and this computer's differ by \d+ s, so no TOTP code was sent\. Set this computer's clock to the real time, then run npm run owner:check\. If it is right, check that BETTER_AUTH_URL here is the site\.$/,
+      /^Production's clock and this computer's differ by \d+ s, so no TOTP code was sent\. Set this computer's clock to the real time, then run npm run owner:check\. If it is right, check that BETTER_AUTH_URL here is the sign-in host\.$/,
     );
     assert.deepEqual(sent, [signedIn[0]]);
     // A host that answers 6 hours ahead gets the password, but no code that works then.
@@ -389,7 +403,7 @@ describe("the live check", () => {
     assert.equal(
       await check(url, { fetch: ahead.fetch, now: () => at }),
       "Production's clock and this computer's differ by 21600 s, so no TOTP code was sent. Set this computer's clock to" +
-        " the real time, then run npm run owner:check. If it is right, check that BETTER_AUTH_URL here is the site.",
+        " the real time, then run npm run owner:check. If it is right, check that BETTER_AUTH_URL here is the sign-in host.",
     );
     assert.deepEqual(ahead.sent, [signedIn[0]]);
     assert.equal(twoFactor().failedVerificationCount, 0);
@@ -444,7 +458,7 @@ describe("the live check", () => {
     const empty = (status: number, headers: Record<string, string> = {}) => () => new Response(null, { status, headers });
     const coded = (status: number, code: string) => () => Response.json({ code }, { status });
     const after = "then run npm run owner:check.";
-    const look = `Check that BETTER_AUTH_URL here is the site, and that no Vercel Firewall rule refuses the check, ${after}`;
+    const look = `Check that BETTER_AUTH_URL here is the sign-in host, and that no Vercel Firewall rule refuses the check, ${after}`;
     const logs = `Vercel's runtime logs may say why; fix that, ${after}`;
     const start =
       ' In those logs, "Sign-in failed to start." or "Unhandled API error." means a start-up or database problem,' +
@@ -489,7 +503,7 @@ describe("the live check", () => {
       [
         verifyPath,
         empty(308, { location: "https://elsewhere.example/api/auth/two-factor/verify-totp" }),
-        `${url} redirects to https://elsewhere.example. Set BETTER_AUTH_URL to the address the site answers at, here and in` +
+        `${url} redirects to https://elsewhere.example. Set BETTER_AUTH_URL to the address the sign-in host answers at, here and in` +
           ` Vercel (redeploy if you change Vercel's), ${after}`,
       ],
       [verifyPath, coded(401, "INVALID_TWO_FACTOR_COOKIE"), `The code step answered 401 INVALID_TWO_FACTOR_COOKIE. ${look}`],
@@ -614,11 +628,31 @@ describe("the live check", () => {
     });
     // Answered here, so a broken guard fails the test without reaching example.com.
     const { sent, fetch } = client({ answer: () => new Response(null, { status: 500 }) });
-    assert.equal(
-      await check("https://www.example.com", { fetch }),
-      "NODE_TLS_REJECT_UNAUTHORIZED=0 turns off certificate checks, so nothing was sent. Unset it, then run npm run owner:check.",
-    );
+    const refused = "NODE_TLS_REJECT_UNAUTHORIZED=0 turns off certificate checks, so nothing was sent. Unset it, then run npm run owner:check.";
+    assert.equal(await check("https://www.example.com", { fetch }), refused);
+    // Says so before it asks anything.
+    assert.deepEqual(await report("https://www.example.com", { fetch }), {
+      result: "failed",
+      log: [`\nThe live check didn't run. ${refused}`],
+    });
     assert.deepEqual(sent, []);
+  });
+
+  test("over http, sends nothing to a host DNS may answer for; over https, it does", async () => {
+    // Answered here, so nothing reaches example.com.
+    const { sent, fetch } = client({ answer: () => new Response(null, { status: 404 }) });
+    const refused =
+      "This check would look app.localhost up in DNS and send the password there over http, so nothing was sent." +
+      " Sign in at http://app.localhost:4176/void in a browser instead.";
+    assert.equal(await check("http://app.localhost:4176", { fetch }), refused);
+    // Says so before it asks anything.
+    assert.deepEqual(await report("http://app.localhost:4176", { fetch }), {
+      result: "failed",
+      log: [`\nThe live check didn't run. ${refused}`],
+    });
+    assert.deepEqual(sent, []);
+    assert.match((await check("https://app.example.com", { fetch })) ?? "", /^https:\/\/app\.example\.com answered 404 /);
+    assert.deepEqual(sent, ["POST /api/auth/sign-in/email 404"]);
   });
 
 });
@@ -758,12 +792,12 @@ describe("owner:create, owner:reset and owner:check, against production", () => 
   /**
    * owner:reset with a new secret, against production still on the terminal's: `deploy` answers the wait for the
    * redeploy. Production uses this database unless `production` says otherwise; `owner` answers the other questions,
-   * and `oldInShell` says this shell still exports the old secret.
+   * `oldInShell` says this shell still exports the old secret, and `baseURL` stands in for production's address.
    */
   const resetWithNewSecret = async (
     t: TestContext,
     deploy: (site: Awaited<ReturnType<typeof startLiveSite>>, secret: string) => string,
-    { production = memoryAdapter(db), owner = ownerAnswers(NEW_PASSWORD), oldInShell = false } = {},
+    { production = memoryAdapter(db), owner = ownerAnswers(NEW_PASSWORD), oldInShell = false, baseURL = "" } = {},
   ) => {
     await startWith(OWNER_PASSWORD);
     const live = await startLiveSite(production, { BETTER_AUTH_SECRET: terminal.config.secret });
@@ -778,7 +812,7 @@ describe("owner:create, owner:reset and owner:check, against production", () => 
         return question.startsWith("Type deployed") ? deploy(live, secret) : answer;
       },
     };
-    const config = { ...terminal.config, baseURL: live.baseUrl };
+    const config = { ...terminal.config, baseURL: baseURL || live.baseUrl };
     const { sent, fetch } = client();
     const run = async () => finishSetup(withNew, config, await resetOwner(withNew, terminal.config, prompts, newSecret), prompts, { fetch, newSecret });
     const passed = await run().catch((error: unknown) => error);
@@ -841,6 +875,18 @@ describe("owner:create, owner:reset and owner:check, against production", () => 
         closing(reset.secret),
       ]);
     }
+  });
+
+  test("owner:reset with a new secret and a BETTER_AUTH_URL the check can't send to: no wait, and nothing sent", async (t) => {
+    const reset = await resetWithNewSecret(t, () => assert.fail("no wait"), { baseURL: "http://app.localhost:4176" });
+    assert.equal(reset.passed, false);
+    assert.deepEqual(reset.sent, []);
+    assert.deepEqual(reset.log, [
+      "\nThe live check didn't run. This check would look app.localhost up in DNS and send the password there over http," +
+        " so nothing was sent. Sign in at http://app.localhost:4176/void in a browser instead.",
+      "Setup itself finished, so keep the backup codes above and the new authenticator entry.",
+      closing(reset.secret),
+    ]);
   });
 
   test("owner:reset with a new secret stopped at the wait (Ctrl-C) still says setup finished and shows the secret", async (t) => {

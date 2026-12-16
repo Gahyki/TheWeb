@@ -20,7 +20,7 @@ const printed = (time: number) => `${new Date(time).toISOString().slice(0, 10)}T
 
 function openAuth() {
   const db = emptyMemoryDb();
-  const settings = parseAuthConfig(authEnv(), [ORIGIN]);
+  const settings = parseAuthConfig(authEnv());
   assert.ok("config" in settings);
   return { db, config: settings.config, auth: createAuth(settings.config, memoryAdapter(db), "script") };
 }

@@ -280,15 +280,17 @@ function firstControl(root: HTMLElement | null) {
   return root?.querySelector<HTMLElement>('[name="code"], [data-sign-out]');
 }
 
-/** The sign-in, for the owner or a member. `email` is the Email field's starting text, from a registration. */
+/** The sign-in, for the owner or a member. `email` is the Email field's starting text, from a registration; `onSignedIn` runs once an account is signed in. */
 export default function SignInDialog({
   shown,
   opener,
   email: startEmail = "",
+  onSignedIn,
 }: {
   shown: boolean;
   opener: Element | null;
   email?: string;
+  onSignedIn?: () => void;
 }) {
   const large = useSiteStore((state) => state.isMobile);
   const beside = useSiteStore(signInBeside);
@@ -321,6 +323,12 @@ export default function SignInDialog({
     });
     return () => controller.abort();
   }, [flow, setState, startEmail]);
+
+  useEffect(() => {
+    if (state.step === "signedIn") {
+      onSignedIn?.();
+    }
+  }, [state.step, onSignedIn]);
 
   const unfollowed = useStepFocus({
     rootRef,

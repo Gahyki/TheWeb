@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, test } from "node:test";
 import { parseAuthConfig } from "../server/authConfig.js";
 import { type Auth, createAuth } from "../server/betterAuth.js";
 import { createOwner, requireOwner } from "../scripts/ownerSetup.js";
-import { authEnv, NEW_PASSWORD, ORIGIN, OWNER_EMAIL, OWNER_PASSWORD } from "./authHarness.js";
+import { authEnv, NEW_PASSWORD, OWNER_EMAIL, OWNER_PASSWORD } from "./authHarness.js";
 import { freshDatabase, skipPostgres } from "./postgresHarness.js";
 
 const MEMBER = "member@example.com";
@@ -17,7 +17,7 @@ describe("one owner, held by Postgres", { skip: skipPostgres }, () => {
     (await database.pool.query('select "email", "role" from "user" order by "email"')).rows;
   beforeEach(async () => {
     database = await freshDatabase();
-    const settings = parseAuthConfig(authEnv(), [ORIGIN]);
+    const settings = parseAuthConfig(authEnv());
     assert.ok("config" in settings);
     auth = createAuth(settings.config, database.pool, "script");
     const { internalAdapter } = await auth.$context;

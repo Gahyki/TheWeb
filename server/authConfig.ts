@@ -1,6 +1,6 @@
 const DEFAULT_LIBRARY_SECRET = "better-auth-secret-12345678901234567890";
 const MIN_SECRET_LENGTH = 32;
-const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
+export const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export type AuthConfig = {
@@ -22,9 +22,10 @@ export function parseBaseUrl(value: string): string {
   } catch {
     throw new Error("BETTER_AUTH_URL must be an absolute URL.");
   }
-  const loopback = LOOPBACK_HOSTS.has(url.hostname);
-  if (url.protocol !== "https:" && !(url.protocol === "http:" && loopback)) {
-    throw new Error("BETTER_AUTH_URL must use https (http is allowed only for localhost).");
+  // Browsers send *.localhost to this machine too, which local two-host runs use.
+  const local = LOOPBACK_HOSTS.has(url.hostname) || url.hostname.endsWith(".localhost");
+  if (url.protocol !== "https:" && !(url.protocol === "http:" && local)) {
+    throw new Error("BETTER_AUTH_URL must use https (http is allowed only for localhost and *.localhost).");
   }
   if (url.pathname !== "/" || url.search || url.hash || url.username || url.password) {
     throw new Error("BETTER_AUTH_URL must be a bare origin, e.g. https://example.com.");
@@ -78,7 +79,7 @@ export function parseOwnerEmail(value: string): string {
  * Reads the sign-in settings. All four unset means sign-in is simply off;
  * any of them set but incomplete or invalid is an error, and sign-in stays off.
  */
-export function parseAuthConfig(env: NodeJS.ProcessEnv, trustedOrigins: Iterable<string>): AuthConfigResult {
+export function parseAuthConfig(env: NodeJS.ProcessEnv): AuthConfigResult {
   const present = REQUIRED.filter((name) => env[name]);
   if (present.length === 0) {
     return { unset: true };
@@ -95,7 +96,7 @@ export function parseAuthConfig(env: NodeJS.ProcessEnv, trustedOrigins: Iterable
         secret: parseSecret(env.BETTER_AUTH_SECRET as string),
         databaseUrl: parseDatabaseUrl(env.DATABASE_URL as string),
         ownerEmail: parseOwnerEmail(env.AUTH_OWNER_EMAIL as string),
-        trustedOrigins: [...new Set([baseURL, ...trustedOrigins])],
+        trustedOrigins: [baseURL],
       },
     };
   } catch (error) {

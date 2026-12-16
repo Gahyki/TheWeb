@@ -308,7 +308,7 @@ describe("working out a code check's user", () => {
       }
       return call();
     });
-    const settings = parseAuthConfig(authEnv(), [ORIGIN]);
+    const settings = parseAuthConfig(authEnv());
     assert.ok("config" in settings);
     const auth = createAuth(settings.config, database);
     await createOwner(createAuth(settings.config, database, "script"), OWNER_EMAIL, OWNER_PASSWORD);

@@ -1,3 +1,4 @@
+import { join } from "node:path";
 import type { BetterAuthOptions } from "better-auth";
 import { toNodeHandler } from "better-auth/node";
 import { TWO_FACTOR_ERROR_CODES } from "better-auth/plugins/two-factor";
@@ -26,6 +27,7 @@ import { createSignInLog, type SendAlert } from "./authLog.js";
 import { createRequireAccount } from "./accountGate.js";
 import { getProfileAge, parseProfileBirthMonth } from "./profileAge.js";
 import { type MeResponse, REGISTER_PATHS } from "./registrationContract.js";
+import { createSandbox } from "./sandbox.js";
 import { type GlobalBudget, REGISTER_BUDGET, SIGN_IN_BUDGET, takeBudget } from "./signInBudget.js";
 
 // Better Auth's default basePath, which createAuthOptions keeps.
@@ -43,6 +45,8 @@ type AppOptions = {
   githubFetch?: typeof fetch;
   /** Replaces the Postgres pool, e.g. with an in-memory adapter in tests. */
   authDatabase?: BetterAuthOptions["database"];
+  /** The sandbox build; defaults to build/sandbox, which Vercel bundles into api/index.ts. */
+  sandboxDir?: string;
 };
 
 function parseInteger(
@@ -99,7 +103,8 @@ export function createApp(options: AppOptions = {}) {
       .filter(Boolean),
   );
 
-  const authSettings = parseAuthConfig(env, allowedOrigins);
+  // Sign-in trusts only BETTER_AUTH_URL's origin; APP_ORIGIN is the contact form's.
+  const authSettings = parseAuthConfig(env);
   if ("error" in authSettings) {
     console.error("Sign-in is not configured.", authSettings.error);
   }
@@ -278,6 +283,8 @@ export function createApp(options: AppOptions = {}) {
       }
     },
   );
+
+  app.use(createSandbox(getAuth, authConfig?.ownerEmail, options.sandboxDir ?? join(process.cwd(), "build/sandbox")));
 
   app.use((_request, response) => {
     response.status(404).json({ error: "Not found." });

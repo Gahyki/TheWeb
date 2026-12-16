@@ -3,13 +3,112 @@
   "buildCommand": "npm run build",
   "outputDirectory": "dist",
   "framework": "vite",
+  "functions": {
+    "api/index.ts": {
+      "includeFiles": "build/sandbox/**"
+    }
+  },
+  "routes": [
+    {
+      "src": "^/(?:index\\.html)?$",
+      "has": [
+        {
+          "type": "host",
+          "value": {
+            "eq": "app.gahyki.com"
+          }
+        }
+      ],
+      "dest": "/api"
+    }
+  ],
+  "redirects": [
+    {
+      "source": "/void",
+      "has": [
+        {
+          "type": "host",
+          "value": {
+            "eq": "www.gahyki.com"
+          }
+        }
+      ],
+      "destination": "https://app.gahyki.com/void",
+      "permanent": false
+    },
+    {
+      "source": "/:page(system|experience|thinking|github|contact|home)",
+      "has": [
+        {
+          "type": "host",
+          "value": {
+            "eq": "app.gahyki.com"
+          }
+        }
+      ],
+      "destination": "https://www.gahyki.com/:page",
+      "permanent": false
+    }
+  ],
   "rewrites": [
     {
       "source": "/api/auth/(.*)",
+      "has": [
+        {
+          "type": "host",
+          "value": {
+            "eq": "app.gahyki.com"
+          }
+        }
+      ],
+      "destination": "/api"
+    },
+    {
+      "source": "/api/me",
+      "has": [
+        {
+          "type": "host",
+          "value": {
+            "eq": "app.gahyki.com"
+          }
+        }
+      ],
+      "destination": "/api"
+    },
+    {
+      "source": "/void",
+      "has": [
+        {
+          "type": "host",
+          "value": {
+            "eq": "app.gahyki.com"
+          }
+        }
+      ],
+      "destination": "/index.html"
+    },
+    {
+      "source": "/((?!api(?:/|$)).*)",
+      "has": [
+        {
+          "type": "host",
+          "value": {
+            "eq": "app.gahyki.com"
+          }
+        }
+      ],
       "destination": "/api"
     },
     {
       "source": "/((?!api(?:/|$)).*)",
+      "missing": [
+        {
+          "type": "host",
+          "value": {
+            "eq": "app.gahyki.com"
+          }
+        }
+      ],
       "destination": "/index.html"
     }
   ],
@@ -32,6 +131,23 @@
         {
           "key": "Permissions-Policy",
           "value": "camera=(), microphone=(), geolocation=()"
+        }
+      ]
+    },
+    {
+      "source": "/(.*)",
+      "has": [
+        {
+          "type": "host",
+          "value": {
+            "eq": "app.gahyki.com"
+          }
+        }
+      ],
+      "headers": [
+        {
+          "key": "X-Robots-Tag",
+          "value": "noindex"
         }
       ]
     }

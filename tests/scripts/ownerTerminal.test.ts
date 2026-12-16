@@ -3,6 +3,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { stripVTControlCharacters } from "node:util";
 import { after, describe, type TestContext, test } from "node:test";
+import { fileURLToPath } from "node:url";
 import { parseAuthConfig } from "../../server/authConfig.js";
 import { createAuth } from "../../server/betterAuth.js";
 import { decryptTotpSecret } from "../../server/totpSecret.js";
@@ -29,7 +30,7 @@ function onTerminal(script: string, steps: Step[], { env = {}, args = [], throug
   const node = [process.execPath, "--import", "tsx", `scripts/${script}.ts`, ...args];
   const command = through ? ["sh", "-c", `"$@" ${through}`, "sh", ...node] : node;
   const settings = { PATH: process.env.PATH, ...(process.env.TSX_DISABLE_CACHE ? { TSX_DISABLE_CACHE: "1" } : {}), ...env };
-  const child = spawn("python3", ["-I", "tests/scripts/pty.py", ...command], {
+  const child = spawn("python3", ["-I", fileURLToPath(new URL("pty.py", import.meta.url)), ...command], {
     cwd: new URL("../..", import.meta.url),
     // python3 may be a shim that needs this environment; the script gets only PTY_ENV.
     env: { ...process.env, PTY_ENV: JSON.stringify(settings) },

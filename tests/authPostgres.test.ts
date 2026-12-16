@@ -4,6 +4,8 @@ import { randomBytes } from "node:crypto";
 import { after, before, describe, type TestContext, test } from "node:test";
 import { UNREADABLE_MEMBER_TOTP_SECRET, UNREADABLE_TOTP_SECRET } from "../server/authLog.js";
 import { createAuth, createPool } from "../server/betterAuth.js";
+import { createInvite } from "../server/inviteStore.js";
+import { REGISTER_START_PATH } from "../server/registrationContract.js";
 import { decryptTotpSecret } from "../server/totpSecret.js";
 import { resetOwner } from "../scripts/ownerSetup.js";
 import { takeBudget } from "../server/signInBudget.js";
@@ -22,6 +24,7 @@ import {
   startLiveSite,
   totpCode,
 } from "./authHarness.js";
+import { entryOf } from "./qrRead.js";
 
 /**
  * Runs scripts/<name>.ts as npm would, typing `answers` at its prompts (a
@@ -326,6 +329,64 @@ describe("owner sign-in on Postgres", { skip: !databaseUrl && !process.env.GITHU
     );
     return JSON.stringify(tables);
   };
+  const inviteRows = async () =>
+    (await pool?.query(`select * from "verification" where "value" like '{"kind":"invite",%' order by "id"`))?.rows;
+
+  test("npm run owner:reset with Enter keeps this shell's secret: production signs in with only the new password and TOTP, and members, their sessions and invites stay", async (t) => {
+    const live = await startLiveSite(pool, { BETTER_AUTH_SECRET: harness.config.secret });
+    t.after(() => live.close());
+    const oldPassword = "an old long passphrase";
+    await resetOwner(harness.scriptAuth, harness.config, resetPrompts(async () => oldPassword));
+    const old = await harness.enrollOwner(oldPassword);
+    const context = await harness.scriptAuth.$context;
+    for (const member of (await memberRows()) ?? []) {
+      await context.internalAdapter.createSession(member.id);
+    }
+    await createInvite(context, OWNER_EMAIL, "waiting.invitee@example.com");
+    const { token } = await createInvite(context, OWNER_EMAIL, "started.invitee@example.com");
+    assert.equal((await harness.post(REGISTER_START_PATH, { token })).status, 200);
+    const members = await memberRows();
+    assert.deepEqual(members?.map((member) => member.sessions), [1, 1]);
+    const invites = await inviteRows();
+    assert.equal(invites?.length, 2);
+    const env = {
+      BETTER_AUTH_URL: live.baseUrl,
+      BETTER_AUTH_SECRET: harness.config.secret,
+      DATABASE_URL_UNPOOLED: databaseUrl,
+      AUTH_OWNER_EMAIL: OWNER_EMAIL,
+    };
+    const code = (output: string) => totpCode(output.match(/URI: (\S+)/)?.[1] ?? "");
+    const host = new URL(live.baseUrl).host;
+    const kept = "a long passphrase typed after Enter";
+
+    await pool?.query('delete from "rateLimit"');
+    const reset = await runScript("reset-owner", env, ["", OWNER_EMAIL, kept, kept, code, host]);
+    assert.equal(reset.code, 0, reset.output);
+    // No rotated, saved or deployed question.
+    assert.deepEqual(reset.asked, [
+      NEW_SECRET_QUESTION,
+      `Type ${OWNER_EMAIL} to delete the account and set it up again: `,
+      `New password for ${OWNER_EMAIL}: `,
+      "Repeat the password: ",
+      "Enter the 6-digit code from the app: ",
+      `Type ${host} to send them there: `,
+    ]);
+    assert.ok(reset.output.endsWith(": Production signed in with the password and a TOTP code, then signed out again.\n"));
+    assert.doesNotMatch(reset.output.replace(NEW_SECRET_QUESTION, ""), /new secret|new BETTER_AUTH_SECRET|This shell still has|[0-9a-f]{64}/i);
+    const uri = reset.output.match(/URI: (\S+)/)?.[1] ?? "";
+    assert.deepEqual(entryOf(uri), { label: `Gahyki:${OWNER_EMAIL}`, issuer: "Gahyki" });
+    assert.notEqual(await ownerTotpAs(harness.config.secret), undefined);
+    assert.deepEqual(await memberRows(), members);
+    assert.deepEqual(await inviteRows(), invites);
+
+    assert.equal((await harness.post("/sign-in/email", { email: OWNER_EMAIL, password: oldPassword })).status, 401);
+    const oldCode = await harness.signIn({ path: "/two-factor/verify-totp", code: totpCode(old.totpURI) }, { password: kept });
+    assert.equal((await oldCode.second.json()).code, "INVALID_CODE");
+    const oldBackup = await harness.signIn({ path: "/two-factor/verify-backup-code", code: old.backupCodes[0] }, { password: kept });
+    assert.equal(oldBackup.second.status, 401);
+    const { cookies } = await harness.signIn({ path: "/two-factor/verify-totp", code: totpCode(uri) }, { password: kept });
+    assert.equal((await harness.me(cookieHeader(cookies))).status, 200);
+  });
 
   test("npm run owner:reset with new needs no BETTER_AUTH_SECRET here, and changes and shows nothing if the owner stops before the delete", async () => {
     const before = await everyRow();

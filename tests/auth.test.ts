@@ -711,15 +711,19 @@ describe("a reset whose secret can't read the TOTP secret", () => {
     const withNewSecret = { ...harness.config, secret: randomBytes(32).toString("hex") };
     const rotated = createAuth(withNewSecret, memoryAdapter(db), "script");
     const unchanged = rows();
-    const stopped = resetPrompts(async () => NEW_PASSWORD, async () => OWNER_EMAIL);
-    await assert.rejects(resetOwner(rotated, harness.config, stopped), /Check BETTER_AUTH_SECRET; nothing changed\./);
-    assert.equal(rows(), unchanged);
-    assert.deepEqual(stopped.asked, [
-      "This BETTER_AUTH_SECRET can't read the current TOTP secret. If an earlier owner:reset made a new one, press Enter" +
-        " to stop, load that one with read -rs BETTER_AUTH_SECRET && export BETTER_AUTH_SECRET (paste it, then press Enter)" +
-        " and run this again." +
-        " If you set this one yourself on purpose, type rotated: ",
-    ]);
+    // Enter, as the question says, or any other answer.
+    for (const typed of ["", OWNER_EMAIL]) {
+      const stopped = resetPrompts(async () => NEW_PASSWORD, async () => typed);
+      await assert.rejects(resetOwner(rotated, harness.config, stopped), /Check BETTER_AUTH_SECRET; nothing changed\./);
+      assert.equal(rows(), unchanged);
+      assert.deepEqual(stopped.asked, [
+        "This BETTER_AUTH_SECRET can't read the current TOTP secret. If an earlier owner:reset made a new one, press Enter" +
+          " to stop, load that one with read -rs BETTER_AUTH_SECRET && export BETTER_AUTH_SECRET (paste it, then press Enter)" +
+          " and run this again." +
+          " If you set this one yourself on purpose, type rotated: ",
+      ]);
+      assert.deepEqual(stopped.said, []);
+    }
 
     const confirmed = resetPrompts(
       async () => NEW_PASSWORD,

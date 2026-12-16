@@ -707,6 +707,56 @@ describe("owner:create, owner:reset and owner:check, against production", () => 
     assert.equal(second.status, 200);
   });
 
+  test("owner:reset with Enter that stops after the delete says nothing about a new secret", async (t) => {
+    const config = await site(t);
+    const host = new URL(config.baseURL).host;
+    /** Runs the reset with the shell's secret, then finishSetup with `answer` in place of the owner's code and host. */
+    const stopAt = async (question: RegExp, answer: () => string) => {
+      await startWith(OWNER_PASSWORD);
+      const password = await resetOwner(terminal.scriptAuth, terminal.config, resetPrompts(async () => NEW_PASSWORD));
+      const owner = ownerAnswers(password);
+      const prompts = {
+        ...owner,
+        ask: async (text: string, hidden?: boolean) => {
+          const typed = await owner.ask(text, hidden);
+          return question.test(text) ? answer() : typed;
+        },
+      };
+      const { sent, fetch } = client();
+      const finished = await finishSetup(terminal.scriptAuth, config, password, prompts, { fetch }).catch((error: Error) => error);
+      return { finished, sent, log: owner.log };
+    };
+    const ctrlC = () => {
+      throw new Error("Aborted with Ctrl+C");
+    };
+
+    // Before the backup codes: the reset already said to run owner:create.
+    for (const [answer, last] of [
+      [() => "000000", "ask: That code is wrong; try again: "],
+      [ctrlC, "ask: Enter the 6-digit code from the app: "],
+    ] as const) {
+      const stopped = await stopAt(/code/, answer);
+      assert.ok(stopped.finished instanceof Error);
+      assert.equal(stopped.log.at(-1), last);
+    }
+    // After them: keep the codes; nothing was sent.
+    const notTyped = await stopAt(/^Type /, () => "");
+    assert.equal(notTyped.finished, false);
+    const ctrlCAtHost = await stopAt(/^Type /, ctrlC);
+    assert.match(String(ctrlCAtHost.finished), /Aborted with Ctrl\+C/);
+    for (const [stopped, lines] of [
+      [notTyped, ["\nNot confirmed, so nothing was sent. If BETTER_AUTH_URL here is wrong, fix it, then run npm run owner:check."]],
+      [ctrlCAtHost, []],
+    ] as const) {
+      assert.deepEqual(stopped.sent, []);
+      assert.deepEqual(stopped.log.slice(backupCodesEnd(stopped.log) + 2), [
+        `ask: Type ${host} to send them there: `,
+        ...lines,
+        "Setup itself finished, so keep the backup codes above and the new authenticator entry.",
+      ]);
+    }
+  });
+
   /**
    * owner:reset with a new secret, against production still on the terminal's: `deploy` answers the wait for the
    * redeploy. Production uses this database unless `production` says otherwise; `owner` answers the other questions.

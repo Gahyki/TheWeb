@@ -1,16 +1,7 @@
 import { expect } from "@playwright/test";
-import { clickSun, type Pose, type Sun, tab, waitForArrival, waitForSunPhase } from "../helpers";
+import { type Pose, recordSunFrames, type Sun, tab, waitForArrival, waitForSunPhase } from "../helpers";
 import { APP, newInvite, PREVIEW_PORT, SITE } from "./accounts";
 import { register, test } from "./appHost";
-
-test("the sun on the site opens the sign-in on the app host", async ({ page }) => {
-  await page.goto(`${SITE}/system`);
-  await waitForArrival(page, "overview");
-  await clickSun(page);
-  await expect(page).toHaveURL(`${APP}/void`);
-  await waitForSunPhase(page, "formed");
-  await expect(page.getByRole("dialog", { name: "Sign in" }).getByLabel("Email")).toBeVisible();
-});
 
 test("the sun on the site does nothing while the camera flies", async ({ page }) => {
   await page.goto(`${SITE}/system`);
@@ -43,16 +34,20 @@ test("the sun on the site does nothing while the camera flies", async ({ page })
   await expect(page).toHaveURL(`${SITE}/experience`);
 });
 
-test("an invite link to the site's /void opens the registration on the app host, and the invite leaves the address bar", async ({
+test("an invite link to the site's /void opens the registration on the app host, which plays its own way in, and the invite leaves the address bar", async ({
   page,
 }) => {
   const invite = await newInvite();
+  const frames = await recordSunFrames(page, { acrossPages: true });
   await page.goto(`${SITE}/void#invite=${invite.token}`);
   await expect(page).toHaveURL(`${APP}/void`);
   await waitForSunPhase(page, "formed");
   const dialog = page.getByRole("dialog", { name: "Create account" });
   await expect(dialog.getByLabel("Email")).toHaveValue(invite.email);
   expect(new URL(page.url()).hash).toBe("");
+  const drawn = await frames();
+  expect(drawn.filter(({ origin }) => origin !== APP), "frames off the app host").toEqual([]);
+  expect(drawn.filter(({ phase }) => phase === "collapsing").length, "the app host's own way in").toBeGreaterThan(0);
 });
 
 test("vercel.json's 307 from the site's /void keeps an invite link's fragment, though its Location has none", async ({
@@ -70,7 +65,8 @@ test("closing the sign-in on the app host goes back to the site", async ({ page 
   await page.goto(`${APP}/void`);
   await waitForSunPhase(page, "formed");
   await page.keyboard.press("Escape");
-  await expect(page).toHaveURL(`${SITE}/system`);
+  // The sun re-forms on the app host first (transitions.spec.ts).
+  await expect(page).toHaveURL(`${SITE}/system`, { timeout: 30_000 });
   await waitForArrival(page, "overview");
 });
 
@@ -118,7 +114,7 @@ test("after a registration's Sign in, Forward to a site page takes over that ent
   await expect(page.getByRole("dialog", { name: "Sign in" }).getByLabel("Email")).toHaveValue(invite.email);
 
   await page.goForward();
-  await expect(page).toHaveURL(`${SITE}/system`);
+  await expect(page).toHaveURL(`${SITE}/system`, { timeout: 30_000 });
   await page.goBack();
   await expect(page).toHaveURL(`${APP}/void`);
 });

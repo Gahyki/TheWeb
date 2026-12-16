@@ -1,8 +1,7 @@
 import { useFrame, useThree } from "@react-three/fiber";
+import gsap from "gsap";
 import { useEffect, useRef } from "react";
 import { PerspectiveCamera, Vector3 } from "three";
-import { hostRole } from "../hosts";
-import { ROUTE_PATHS } from "../router";
 import { sunArmed, useSiteStore } from "../state/store";
 import { projectedRadiusPx, sunHitRadiusPx } from "./cameraMath";
 import { BODY_MAP } from "./config";
@@ -46,14 +45,7 @@ export function SunGate() {
         Math.hypot(at.x - start.x, at.y - start.y) <= CLICK_SLOP_PX &&
         Math.hypot(at.x - sun.x, at.y - sun.y) <= sun.hitR
       ) {
-        const state = useSiteStore.getState();
-        const host = hostRole(window.location);
-        if (host.role !== "site") {
-          state.openBlackHole("sun");
-        } else if (sunArmed(state)) {
-          // Sign-in is on the app host, whose /void plays the collapse itself.
-          window.location.assign(`${host.app}${ROUTE_PATHS.blackHole}`);
-        }
+        useSiteStore.getState().openBlackHole("sun");
       }
     };
     const onCancel = () => {
@@ -117,6 +109,7 @@ export function SunGate() {
         x: ((earth.x + 1) / 2) * size.width + size.left,
         y: ((1 - earth.y) / 2) * size.height + size.top,
       },
+      clock: gsap.globalTimeline.time(),
     };
   });
 

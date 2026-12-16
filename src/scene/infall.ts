@@ -18,6 +18,12 @@ export const FLIGHT_SECONDS = {
   arrival: 2.9,
 };
 
+/** A direct load of /void's way in, in seconds. */
+export const voidIntroSeconds = (reduced: boolean) => (reduced ? 0.6 : 1.6);
+
+/** When that way in shows its form, in seconds. */
+export const voidFormSeconds = (reduced: boolean) => voidIntroSeconds(reduced) * 0.4;
+
 /** Share of a flight the singularity takes to fade; the close fades for all of it. */
 export const FADE_SHARE = 0.6;
 

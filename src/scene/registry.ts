@@ -1,4 +1,5 @@
 import type { Vector3 } from "three";
+import type { SceneState } from "../handOffMarker.js";
 import { useSiteStore } from "../state/store.js";
 import type { BodyDef, SceneBodyId } from "./config.js";
 import { BODY_MAP } from "./config.js";
@@ -23,18 +24,52 @@ export function seededRandom(initialSeed: number): () => number {
   };
 }
 
-const sharedRandom = seededRandom(DETERMINISTIC ? 12345 : Math.random() * 2147483646 + 1);
+let seed = DETERMINISTIC ? 12345 : Math.floor(Math.random() * 2147483646) + 1;
+let sharedRandom = seededRandom(seed);
 
 /** Shared scene stream — material phases and the orbital epoch. */
 export function sceneRandom(): number {
   return sharedRandom();
 }
 
+/** This page's seed for the scene's random streams. */
+export const sceneSeed = () => seed;
+
 /** Simulation clock. `speed` drops near zero under reduced motion. */
 export const sim = { t: DETERMINISTIC ? 120 : sceneRandom() * 400, speed: 1 };
 
 /** Shader clock shared by every scene material (one uniform object). */
 export const uTime = { value: 0 };
+
+/** How far the accretion disk has turned. */
+export const diskTurn = { value: 0 };
+
+/** Where CameraDirector last placed the camera: its angle around the system and its off-center composition's distance. */
+export const cameraState = { azimuth: 0, compose: 0 };
+
+export const sceneState = (): SceneState => ({
+  seed,
+  t: sim.t,
+  speed: sim.speed,
+  time: uTime.value,
+  disk: diskTurn.value,
+  azimuth: cameraState.azimuth,
+  compose: cameraState.compose,
+});
+
+/** Draws on from another page's sceneState(); before the first render, so every later draw matches that page's. */
+export function resumeScene(state: SceneState) {
+  seed = state.seed;
+  sharedRandom = seededRandom(seed);
+  // The orbital epoch's draw, which that page made at load.
+  sharedRandom();
+  sim.t = state.t;
+  sim.speed = state.speed;
+  uTime.value = state.time;
+  diskTurn.value = state.disk;
+  cameraState.azimuth = state.azimuth;
+  cameraState.compose = state.compose;
+}
 
 const fall: Infall = { radius: 0, turn: 0, scale: 1, opacity: 1 };
 

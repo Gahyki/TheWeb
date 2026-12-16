@@ -2,10 +2,13 @@
 
 import { expect, type Locator, type Page } from "@playwright/test";
 import jsQR from "jsqr";
+import type { SceneState } from "../src/handOffMarker";
 
 /** Mirror of the `window.__pose` test hook written by CameraDirector. */
 export type Pose = {
   azimuth: number;
+  radius: number;
+  elevation: number;
   view: string;
   moving: boolean;
   moons: number;
@@ -50,6 +53,8 @@ export type Sun = {
   progress: number;
   infall: number;
   earth: { x: number; y: number };
+  /** GSAP's clock at this frame, in seconds: the one tweens and delayed calls run on. */
+  clock: number;
 };
 
 export async function readSun(page: Page): Promise<Sun> {
@@ -482,24 +487,53 @@ export async function expectSunRestored(
     .toBeLessThan(LIT_BAND);
 }
 
-/** One `window.__sun` as recorded by recordSunFrames, with the sign-in form's state and FrameCap's `active` flag. */
-export type SunFrame = Pick<Sun, "phase" | "progress" | "infall" | "x" | "y" | "r" | "earth"> & {
+/** One `window.__sun` as recorded by recordSunFrames, with the sign-in form's state, FrameCap's `active` flag, and the page, camera and scene it was drawn on. */
+export type SunFrame = Pick<Sun, "phase" | "progress" | "infall" | "x" | "y" | "r" | "earth" | "clock"> & {
   form: "none" | "inert" | "live";
   /** `window.__perf.active`, or null while `window.__perf` is unset. */
   active: boolean | null;
+  origin: string;
+  path: string;
+  /** `window.__pose`, or null while unset. */
+  pose: Pose | null;
+  /** `window.__scene`, CameraDirector's sceneState(), or null while unset. */
+  scene: SceneState | null;
+  /** Whether `window.__hole`'s ring and disk both draw, or null while it is unset. */
+  hole: boolean | null;
+  /** `window.__dim`, Body's focus dims (the orbit lines' as `orbits`), or null while unset. */
+  dim: Record<string, number> | null;
+  /** Whether this page had asked for another page by then. */
+  leaving: boolean;
 };
 
 /**
  * Records a SunFrame each time SunGate writes `window.__sun` (once per
- * rendered frame), from now or, with `fromLoad`, from each page load.
+ * rendered frame), from now or, with `fromLoad`, from each page load; with
+ * `acrossPages`, from each page load on any host, into one list.
  * Resolves with a drain: it returns the frames recorded since its last call.
  */
-export async function recordSunFrames(page: Page, { fromLoad = false } = {}): Promise<() => Promise<SunFrame[]>> {
-  const install = () => {
-    const w = window as unknown as { __sun?: Sun; __perf?: Perf; __sunFrames: SunFrame[] };
+export async function recordSunFrames(
+  page: Page,
+  { fromLoad = false, acrossPages = false } = {},
+): Promise<() => Promise<SunFrame[]>> {
+  const install = (send: boolean) => {
+    const w = window as unknown as {
+      __sun?: Sun;
+      __perf?: Perf;
+      __pose?: Pose;
+      __scene?: SceneState;
+      __hole?: Hole;
+      __dim?: Record<string, number>;
+      __sunFrames: SunFrame[];
+      __sendSunFrame: (frame: SunFrame) => void;
+    };
     const frames: SunFrame[] = [];
     w.__sunFrames = frames;
     let current = w.__sun;
+    let leaving = false;
+    navigation.addEventListener("navigate", (event) => {
+      leaving ||= !event.destination.sameDocument;
+    });
     // Recorded at the write itself, so the form state is from the same moment
     // as the __sun it is paired with.
     Object.defineProperty(w, "__sun", {
@@ -508,7 +542,7 @@ export async function recordSunFrames(page: Page, { fromLoad = false } = {}): Pr
       set: (sun: Sun) => {
         current = sun;
         const form = document.querySelector<HTMLElement>('[role="dialog"]');
-        frames.push({
+        const frame: SunFrame = {
           phase: sun.phase,
           progress: sun.progress,
           infall: sun.infall,
@@ -516,13 +550,34 @@ export async function recordSunFrames(page: Page, { fromLoad = false } = {}): Pr
           y: sun.y,
           r: sun.r,
           earth: sun.earth,
+          clock: sun.clock,
           form: form ? (form.inert ? "inert" : "live") : "none",
           active: w.__perf?.active ?? null,
-        });
+          origin: window.location.origin,
+          path: window.location.pathname,
+          pose: w.__pose ?? null,
+          scene: w.__scene ?? null,
+          hole: w.__hole ? w.__hole.ring && w.__hole.disk : null,
+          dim: w.__dim ? { ...w.__dim } : null,
+          leaving,
+        };
+        if (send) {
+          w.__sendSunFrame(frame);
+        } else {
+          frames.push(frame);
+        }
       },
     });
   };
-  await (fromLoad ? page.addInitScript(install) : page.evaluate(install));
+  if (acrossPages) {
+    const frames: SunFrame[] = [];
+    await page.exposeFunction("__sendSunFrame", (frame: SunFrame) => {
+      frames.push(frame);
+    });
+    await page.addInitScript(install, true);
+    return async () => frames.splice(0);
+  }
+  await (fromLoad ? page.addInitScript(install, false) : page.evaluate(install, false));
   return () => page.evaluate(() => (window as unknown as { __sunFrames: SunFrame[] }).__sunFrames.splice(0));
 }
 

@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from "react";
+import { useServedElsewhere } from "../../crossHost";
 import { publicContactEmail } from "../../data/contact";
 import { hostRole } from "../../hosts";
 import { ROUTE_PATHS } from "../../router";
@@ -17,6 +18,7 @@ export function ContactForm({ large = false }: { large?: boolean }) {
   const [status, setStatus] = useState<"idle" | "sending" | "success" | "error">("idle");
   const [errorMessage, setErrorMessage] = useState(DEFAULT_ERROR);
   const [invalidField, setInvalidField] = useState<"name" | "email" | "message" | null>(null);
+  const toSite = useServedElsewhere("sun");
 
   async function submitContactForm(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -72,8 +74,8 @@ export function ContactForm({ large = false }: { large?: boolean }) {
   }
 
   const host = hostRole(window.location);
-  if (host.role === "app") {
-    // The API takes messages only from the site. A new tab keeps a registration held on this page.
+  // The API takes messages only from the site. A new tab keeps a registration held on this page; without one, this page goes on to the site's.
+  if (host.role === "app" && !toSite) {
     const page = `${host.site}${ROUTE_PATHS.sun}`;
     return (
       <p className={`${large ? "text-sm" : "text-xs"} font-light text-white/60`}>

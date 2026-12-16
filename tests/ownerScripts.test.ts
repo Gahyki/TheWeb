@@ -451,7 +451,7 @@ function ownerScopingTests(open: () => Promise<BetterAuthOptions["database"]>) {
       assert.deepEqual([pooledOnly.log, pooled.config.databaseUrl], [[SECRET_QUESTION], env.DATABASE_URL]);
     });
 
-    test("on a terminal, an exported value is checked before any question", async () => {
+    test("on a terminal, an exported value is checked before any question, owner:reset's yes or no too", async () => {
       const wrong: [NodeJS.ProcessEnv, string][] = [
         [{ BETTER_AUTH_URL: "http://example.com" }, "BETTER_AUTH_URL must use https (http is allowed only for localhost)."],
         [{ DATABASE_URL_UNPOOLED: "mysql://root@db.example.com/site" }, "DATABASE_URL must be a postgres:// connection string."],
@@ -463,6 +463,13 @@ function ownerScopingTests(open: () => Promise<BetterAuthOptions["database"]>) {
         const prompts = typed([]);
         await assert.rejects(script(prompts, { owner: "ask", env }), { message });
         assert.deepEqual(prompts.log, []);
+        // owner:reset checks an exported secret only once no keeps it.
+        if (!env.BETTER_AUTH_SECRET) {
+          const reset = typed([]);
+          const secret = async (shell: string | undefined) => (await chooseResetSecret(reset, shell)).secret;
+          await assert.rejects(script(reset, { owner: "database", env, secret }), { message });
+          assert.deepEqual(reset.log, []);
+        }
       }
       assert.deepEqual(connected, []);
     });

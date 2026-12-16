@@ -298,7 +298,7 @@ describe("the registration routes", () => {
     assert.equal(totp.second.status, 200);
     const me = await harness.me(totp.cookie);
     assert.equal(me.status, 200);
-    assert.deepEqual(await me.json(), { email: MEMBER_EMAIL, role: "member" });
+    assert.deepEqual(await me.json(), { email: MEMBER_EMAIL, role: "member", menu: [{ path: "/sandbox", label: "Sandbox" }] });
     const session = await fetch(`${harness.api.baseUrl}/api/auth/get-session`, { headers: { cookie: totp.cookie } });
     assert.equal((await session.json())?.user?.role, "member");
 
@@ -442,14 +442,14 @@ describe("the registration routes", () => {
     }
     assert.equal(ownerRows(), before);
     const me = await harness.me(owner.cookie);
-    assert.deepEqual(await me.json(), { email: OWNER_EMAIL, role: "owner" });
+    assert.deepEqual(await me.json(), { email: OWNER_EMAIL, role: "owner", menu: [{ path: "/sandbox", label: "Sandbox" }] });
     // The owner's key still signs in; the member's is the member's own.
     assert.equal(
       (await harness.signIn(OWNER_EMAIL, OWNER_PASSWORD, { path: "/two-factor/verify-totp", code: totpCode(ownerURI) })).second.status,
       200,
     );
     const member = await harness.signIn(email, MEMBER_PASSWORD, { path: "/two-factor/verify-totp", code: totpCode(totpURI) });
-    assert.deepEqual(await (await harness.me(member.cookie)).json(), { email, role: "member" });
+    assert.deepEqual(await (await harness.me(member.cookie)).json(), { email, role: "member", menu: [{ path: "/sandbox", label: "Sandbox" }] });
   });
 
   test("a cross-site, origin-less or navigating request is 403 before the invite is read", async () => {

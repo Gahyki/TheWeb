@@ -1,5 +1,5 @@
 import { defineConfig } from "@playwright/test";
-import { API_PORT, APP, PREVIEW_PORT } from "./ui-tests/app-host/accounts";
+import { API_PORT, APP, APP_BUILD_DIR, PREVIEW_PORT } from "./ui-tests/app-host/accounts";
 import { readUiGroup } from "./ui-tests/groups";
 
 // CI runs one group (a folder under ui-tests/) per job; unset runs every spec.
@@ -31,7 +31,7 @@ export default defineConfig({
     ...(runsProd
       ? [{ name: "prod", testMatch: "ui-tests/production/**/*.spec.ts", use: { baseURL: "http://127.0.0.1:4175" } }]
       : []),
-    // The site and app hosts apart, as vercel.json splits them, with a real sign-in and sandbox gate.
+    // The site and app hosts apart, as vercel.json splits them, with a real sign-in and the app host's gate.
     ...(runsAppHost ? [{ name: "app-host", testMatch: "ui-tests/app-host/**/*.spec.ts", use: { baseURL: APP } }] : []),
   ],
   // The API runs for real so wiring.spec.ts and prod.spec.ts can exercise
@@ -75,7 +75,7 @@ export default defineConfig({
           {
             // Its own outDir, so it never races the prod project's dist; --bypass-lock lets both
             // builds and previews of this project run at once.
-            command: `npx vite build --bypass-lock --outDir build/ui-app-host && npx vite preview --bypass-lock --outDir build/ui-app-host --host 127.0.0.1 --port ${PREVIEW_PORT} --strictPort`,
+            command: `npx vite build --bypass-lock --outDir ${APP_BUILD_DIR} && npx vite preview --bypass-lock --outDir ${APP_BUILD_DIR} --host 127.0.0.1 --port ${PREVIEW_PORT} --strictPort`,
             url: `http://127.0.0.1:${PREVIEW_PORT}`,
             env: { API_PROXY_TARGET: `http://127.0.0.1:${API_PORT}` },
             reuseExistingServer: false,

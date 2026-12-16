@@ -10,8 +10,6 @@ import {
   useRef,
   useState,
 } from "react";
-import { openedFromHandOff } from "../../crossHost";
-import { voidFormSeconds } from "../../scene/infall";
 import { signInBeside, useSiteStore } from "../../state/store";
 import { fieldClasses, labelClasses, submitClasses } from "../fields";
 import { Reveal } from "../Reveal";
@@ -19,6 +17,11 @@ import { PasswordField } from "./PasswordField";
 import { createSignIn, MESSAGES, type SignInState } from "./signIn";
 
 type Step = { step: string };
+
+/** The longest the app host holds the form for /api/me; a later answer with an account still goes on to the landing. */
+const CHECK_WAIT_SECONDS = 5;
+/** How long the hold runs before its status says it is checking: a live line that already has text when it appears may not be read. */
+const CHECKING_NOTE_MS = 1_000;
 
 /** One request at a time for a dialog's flow: `run` shows `label` in the status, and the step without its messages, until the next state. */
 export function useStepRunner<S extends Step>(initial: () => S, withoutMessages: (state: S) => S) {
@@ -183,12 +186,15 @@ export function DialogColumn({
   shown,
   rootRef,
   onActivity,
+  heldStatus,
   children,
 }: {
   label: string;
   shown: boolean;
   rootRef: RefObject<HTMLDivElement | null>;
   onActivity: () => void;
+  /** A status line outside the column, so screen readers hear it while the column is inert. */
+  heldStatus?: string;
   children: ReactNode;
 }) {
   const large = useSiteStore((state) => state.isMobile);
@@ -205,6 +211,11 @@ export function DialogColumn({
             : ""
       }`}
     >
+      {heldStatus !== undefined && (
+        <p className="sr-only" role="status" aria-live="polite">
+          {heldStatus}
+        </p>
+      )}
       <div
         ref={rootRef}
         role="dialog"
@@ -271,29 +282,42 @@ export function StatusLines({
 
 /** A step's state without its error, invalid field, or notice. */
 function withoutMessages(state: SignInState): SignInState {
-  return state.step === "signedIn" ? { step: state.step, email: state.email, role: state.role } : { step: state.step };
+  return state.step === "signedIn"
+    ? { step: state.step, email: state.email, role: state.role, menu: state.menu }
+    : { step: state.step };
 }
 
-/** Where a step starts: Email until it holds text, then Password; the Code field; Sign out. */
+export type SignedIn = Extract<SignInState, { step: "signedIn" }>;
+
+/** The app host's landing, which takes over once signed in. */
+export type LandingHooks = {
+  /** Holds the form until the check at load signs in, or calls onSignedOut when it finds no account or CHECK_WAIT_SECONDS pass. */
+  awaitCheck: boolean;
+  onSignedIn: (account: SignedIn) => void;
+  /** After Sign out, or a check at load that found no account in time. */
+  onSignedOut: () => void;
+};
+
+/** Where a step starts: Email until it holds text, then Password; the Code field; signed in, the account on the landing, else Sign out. */
 function firstControl(root: HTMLElement | null) {
   const email = root?.querySelector<HTMLInputElement>('[name="email"]');
   if (email) {
     return email.value === "" ? email : root?.querySelector<HTMLElement>('[name="password"]');
   }
-  return root?.querySelector<HTMLElement>('[name="code"], [data-sign-out]');
+  return root?.querySelector<HTMLElement>('[name="code"], [data-account], [data-sign-out]');
 }
 
-/** The sign-in, for the owner or a member. `email` is the Email field's starting text, from a registration; `onSignedIn` runs once an account is signed in. */
+/** The sign-in, for the owner or a member. `email` is the Email field's starting text, from a registration; with `landing`, the signed-in panel is the app host's landing. */
 export default function SignInDialog({
-  shown: formed,
+  shown: holeFormed,
   opener,
   email: startEmail = "",
-  onSignedIn,
+  landing,
 }: {
   shown: boolean;
   opener: Element | null;
   email?: string;
-  onSignedIn?: () => void;
+  landing?: LandingHooks;
 }) {
   const large = useSiteStore((state) => state.isMobile);
   const beside = useSiteStore(signInBeside);
@@ -309,11 +333,15 @@ export default function SignInDialog({
     withoutMessages,
   );
   const [email, setEmail] = useState(startEmail);
-  // Opened formed from the site: hidden until /api/me answers, but no longer than the way in would have hidden it.
-  const [waiting, setWaiting] = useState(() => openedFromHandOff() && !startEmail);
-  const shown = formed && !waiting;
+  // False while the app host's hold hides the form. From a registration there is no check to wait for.
+  const [released, setReleased] = useState(!landing?.awaitCheck || startEmail !== "");
+  const shown = holeFormed && released;
+  const waiting = holeFormed && !released;
+  const [noteDue, setNoteDue] = useState(false);
   const { error } = state;
   const invalid = state.step === "signedIn" ? undefined : state.invalid;
+  const account = state.step === "signedIn" ? state : null;
+  const wasSignedIn = useRef(false);
 
   useEffect(() => {
     // From a registration, the new account's form shows even over another session, which its sign-in replaces.
@@ -322,35 +350,53 @@ export default function SignInDialog({
     }
     const controller = new AbortController();
     checking.current = controller;
-    // In GSAP's time, as the way in's is.
-    const cap = gsap.delayedCall(voidFormSeconds(useSiteStore.getState().reducedMotion), () => setWaiting(false));
+    let holding = landing?.awaitCheck === true;
+    // No account, or no answer in time: /void's form.
+    const showForm = () => {
+      if (holding) {
+        holding = false;
+        landing?.onSignedOut();
+        setReleased(true);
+      }
+    };
+    // In GSAP's time, so a stalled page doesn't run it out.
+    const cap = holding ? gsap.delayedCall(CHECK_WAIT_SECONDS, showForm) : null;
     void flow.check(controller.signal).then((next) => {
       if (controller.signal.aborted) {
         return;
       }
-      cap.kill();
+      cap?.kill();
       if (next) {
         setState(next);
+        setReleased(true);
       } else {
-        setWaiting(false);
+        showForm();
       }
     });
     return () => {
       controller.abort();
-      cap.kill();
+      cap?.kill();
     };
-  }, [flow, setState, startEmail]);
+  }, [flow, setState, startEmail, landing]);
 
   useEffect(() => {
-    if (state.step === "signedIn") {
-      // Going on from here, the form need never show.
-      if (onSignedIn) {
-        onSignedIn();
-      } else {
-        setWaiting(false);
-      }
+    if (!waiting) {
+      return;
     }
-  }, [state.step, onSignedIn]);
+    const timer = window.setTimeout(() => setNoteDue(true), CHECKING_NOTE_MS);
+    return () => window.clearTimeout(timer);
+  }, [waiting]);
+
+  // Before paint, so the landing's address and chrome change with the panel.
+  useLayoutEffect(() => {
+    if (account) {
+      wasSignedIn.current = true;
+      landing?.onSignedIn(account);
+    } else if (wasSignedIn.current) {
+      wasSignedIn.current = false;
+      landing?.onSignedOut();
+    }
+  }, [account, landing]);
 
   const unfollowed = useStepFocus({
     rootRef,
@@ -391,7 +437,13 @@ export default function SignInDialog({
   const codeDescribed = error === MESSAGES.CODE_SHAPE ? errorId : described ? `${described} ${hintId}` : hintId;
 
   return (
-    <DialogColumn label="Sign in" shown={shown} rootRef={rootRef} onActivity={noteActivity}>
+    <DialogColumn
+      label={landing && account ? "Account" : "Sign in"}
+      shown={shown}
+      rootRef={rootRef}
+      onActivity={noteActivity}
+      heldStatus={waiting && noteDue ? MESSAGES.CHECKING : ""}
+    >
       <Reveal show={shown} i={0}>
         {state.step === "password" ? (
           // Each step's key: unkeyed, React would reuse the password step's inputs for the next.
@@ -462,7 +514,11 @@ export default function SignInDialog({
           </form>
         ) : (
           <div key="signedIn" className={`flex flex-col ${large ? "gap-4" : "gap-3"}`}>
-            <div className={labelClasses(large)}>
+            <div
+              className={`${labelClasses(large)} focus:outline-hidden`}
+              tabIndex={landing ? -1 : undefined}
+              data-account={landing ? true : undefined}
+            >
               <p>Signed in</p>
               <p
                 id={emailId}
@@ -470,7 +526,7 @@ export default function SignInDialog({
               >
                 {state.email}
               </p>
-              {state.role === "member" && <p>Member</p>}
+              {(landing || state.role === "member") && <p>{state.role === "owner" ? "Owner" : "Member"}</p>}
             </div>
             <button
               type="button"

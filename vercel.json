@@ -5,7 +5,7 @@
   "framework": "vite",
   "functions": {
     "api/index.ts": {
-      "includeFiles": "build/sandbox/**"
+      "includeFiles": "{build/sandbox/**,dist/index.html}"
     }
   },
   "routes": [

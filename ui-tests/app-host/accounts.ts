@@ -7,6 +7,8 @@ export const PREVIEW_PORT = 4176;
 export const API_PORT = 3002;
 const [, local] = HOST_PAIRS;
 export const APP = `http://${local.app}:${PREVIEW_PORT}`;
+/** The site's build that the preview serves, whose index.html the test API's gate serves as the landing. */
+export const APP_BUILD_DIR = "build/ui-app-host";
 export const SITE = `http://${local.site}:${PREVIEW_PORT}`;
 /** Written by server.ts once the owner exists; Playwright empties test-results/ before the servers start. Throwaway, like the server's database. */
 export const OWNER_FILE = new URL("../../test-results/app-host-owner.json", import.meta.url);

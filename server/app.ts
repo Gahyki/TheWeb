@@ -25,9 +25,10 @@ import { parseContact } from "./contactInput.js";
 import { createGithubService } from "./getGithubApi.js";
 import { createSignInLog, type SendAlert } from "./authLog.js";
 import { createRequireAccount } from "./accountGate.js";
+import { BUILD_DIRS, createAppGate } from "./appGate.js";
+import { APP_PAGES, type AppPage, menuFor } from "./appPages.js";
 import { getProfileAge, parseProfileBirthMonth } from "./profileAge.js";
 import { type MeResponse, REGISTER_PATHS } from "./registrationContract.js";
-import { createSandbox } from "./sandbox.js";
 import { type GlobalBudget, REGISTER_BUDGET, SIGN_IN_BUDGET, takeBudget } from "./signInBudget.js";
 
 // Better Auth's default basePath, which createAuthOptions keeps.
@@ -45,8 +46,12 @@ type AppOptions = {
   githubFetch?: typeof fetch;
   /** Replaces the Postgres pool, e.g. with an in-memory adapter in tests. */
   authDatabase?: BetterAuthOptions["database"];
-  /** The sandbox build; defaults to build/sandbox, which Vercel bundles into api/index.ts. */
+  /** The sandbox build; defaults to BUILD_DIRS's. */
   sandboxDir?: string;
+  /** The site's build, whose index.html is the app host's landing; defaults to BUILD_DIRS's. */
+  appDir?: string;
+  /** The app host's pages and their roles; defaults to APP_PAGES. */
+  appPages?: readonly AppPage[];
 };
 
 function parseInteger(
@@ -189,9 +194,10 @@ export function createApp(options: AppOptions = {}) {
     await toNodeHandler(loggedAuth)(request, response);
   });
 
+  const appPages = options.appPages ?? APP_PAGES;
   app.get("/api/me", createRequireAccount(getAuth, authConfig?.ownerEmail), (_request, response) => {
     const { email, role } = response.locals.account;
-    response.json({ email, role } satisfies MeResponse);
+    response.json({ email, role, menu: menuFor(role, appPages) } satisfies MeResponse);
   });
 
   app.get("/api/health", (_request, response) => {
@@ -284,7 +290,17 @@ export function createApp(options: AppOptions = {}) {
     },
   );
 
-  app.use(createSandbox(getAuth, authConfig?.ownerEmail, options.sandboxDir ?? join(process.cwd(), "build/sandbox")));
+  app.use(
+    createAppGate(
+      getAuth,
+      authConfig?.ownerEmail,
+      {
+        appDir: options.appDir ?? join(process.cwd(), BUILD_DIRS.appDir),
+        sandboxDir: options.sandboxDir ?? join(process.cwd(), BUILD_DIRS.sandboxDir),
+      },
+      appPages,
+    ),
+  );
 
   app.use((_request, response) => {
     response.status(404).json({ error: "Not found." });

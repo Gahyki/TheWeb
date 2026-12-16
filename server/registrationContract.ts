@@ -2,8 +2,11 @@
 
 export type AccountRole = "owner" | "member";
 
-/** GET /api/me's 200 body. */
-export type MeResponse = { email: string; role: AccountRole };
+/** An app-host page the account may open, as its menu lists it. */
+export type MenuItem = { path: string; label: string };
+
+/** GET /api/me's 200 body; `menu` is server/appPages.ts's list for the role. */
+export type MeResponse = { email: string; role: AccountRole; menu: MenuItem[] };
 
 export const PASSWORD_MIN_LENGTH = 12;
 export const PASSWORD_MAX_LENGTH = 128;

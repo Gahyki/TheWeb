@@ -26,7 +26,8 @@ function addressOf(request: IncomingMessage) {
 
 /**
  * vercel.json's host split, for `vite preview` on the local pair in src/hosts.ts: on an app host,
- * only /void and the resume files it needs are Vite's; every other path goes to the API's sandbox gate.
+ * only /void and the resume files it needs are Vite's; every other path goes to the API's gate,
+ * which serves the landing at "/" (this build's index.html, read from the API's appDir) and the sandbox.
  */
 function servedByVite(request: IncomingMessage) {
   const url = addressOf(request);

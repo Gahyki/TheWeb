@@ -3,13 +3,13 @@
  * then a TOTP or backup code, then GET /api/me for the verdict. One instance per dialog.
  */
 
-import type { AccountRole } from "../../../server/registrationContract.js";
+import type { AccountRole, MenuItem } from "../../../server/registrationContract.js";
 import { oneAtATime, post, type Reply, request, type Send, tooMany } from "./requests.js";
 
 export type SignInState =
   | { step: "password"; error?: string; invalid?: "email" | "password"; notice?: string }
   | { step: "code"; error?: string; invalid?: "code" }
-  | { step: "signedIn"; email: string; role: AccountRole; error?: string };
+  | { step: "signedIn"; email: string; role: AccountRole; menu: readonly MenuItem[]; error?: string };
 
 export type SignIn = {
   readonly state: SignInState;
@@ -36,6 +36,7 @@ export const MESSAGES = {
   SIGNED_IN: "Signed in.",
   SIGNED_OUT: "Signed out.",
   SIGN_OUT_FAILED: "Sign-out failed. Try again.",
+  CHECKING: "Checking sign-in…",
 } as const;
 
 const TOTP = /^\d{6}$/;
@@ -50,18 +51,30 @@ const ME_REFUSALS: Readonly<Record<string, string>> = {
 };
 
 /** Only what the flow reads from a reply: never the session token or the user. */
-type Fields = { twoFactorRedirect: boolean; email: string | null; role: AccountRole | null };
+type Fields = { twoFactorRedirect: boolean; email: string | null; role: AccountRole | null; menu: MenuItem[] };
+
+/** A path on this host: one "/", then no "/" or "\", and no space or control character, which a URL may drop. */
+const HOST_PATH = /^\/(?![/\\])[^\s\p{Cc}]*$/u;
+
+/** /api/me's menu items with a label and a path on this host. */
+const menuOf = (value: unknown): MenuItem[] =>
+  (Array.isArray(value) ? value : []).flatMap((item: Partial<Record<keyof MenuItem, unknown>> | null) =>
+    typeof item?.label === "string" && typeof item.path === "string" && HOST_PATH.test(item.path)
+      ? [{ path: item.path, label: item.label }]
+      : [],
+  );
 
 const pick = (fields: Record<string, unknown>): Fields => ({
   twoFactorRedirect: fields.twoFactorRedirect === true,
   email: typeof fields.email === "string" ? fields.email : null,
   role: fields.role === "owner" || fields.role === "member" ? fields.role : null,
+  menu: menuOf(fields.menu),
 });
 
 /** /api/me's 200: who is signed in, or null without an email and a known role. */
 function signedIn(reply: Reply<Fields> | null): SignInState | null {
   return reply?.status === 200 && reply.email !== null && reply.role !== null
-    ? { step: "signedIn", email: reply.email, role: reply.role }
+    ? { step: "signedIn", email: reply.email, role: reply.role, menu: reply.menu }
     : null;
 }
 
@@ -172,12 +185,12 @@ export function createSignIn(send: Send = (url, init) => fetch(url, init)): Sign
       }),
 
     signOut: () =>
-      from("signedIn", async ({ email, role }) => {
+      from("signedIn", async ({ email, role, menu }) => {
         touched = true;
         const reply = await postJson("/api/auth/sign-out", {});
         return reply?.status === 200
           ? { step: "password", notice: MESSAGES.SIGNED_OUT }
-          : { step: "signedIn", email, role, error: MESSAGES.SIGN_OUT_FAILED };
+          : { step: "signedIn", email, role, menu, error: MESSAGES.SIGN_OUT_FAILED };
       }),
   };
 }

@@ -9,7 +9,8 @@ import { memoryAdapter } from "better-auth/adapters/memory";
 import { createApp } from "../../server/app.js";
 import { parseAuthConfig } from "../../server/authConfig.js";
 import { createAuth } from "../../server/betterAuth.js";
-import { SANDBOX_CSP } from "../../server/sandbox.js";
+import { APP_PAGES, type AppPage } from "../../server/appPages.js";
+import { BUILD_DIRS, SANDBOX_CSP, SITE_CSP } from "../../server/appGate.js";
 import { beginTotpEnrollment, createOwner, finishTotpEnrollment } from "../../scripts/ownerSetup.js";
 import { startApiServer } from "../helpers/apiServer.js";
 import {
@@ -28,6 +29,7 @@ import { interceptedMemory, MEMBER_EMAIL } from "./registrationHarness.js";
 const env = authEnv();
 const DAY = 24 * 60 * 60_000;
 const PAGE = "<!doctype html><title>Sandbox</title><p>sandbox page</p>";
+const LANDING = "<!doctype html><title>Site</title><p>the site's page</p>";
 const SCRIPT = "console.log('sandbox script');";
 const NOTES = "notes outside sandbox-assets";
 const SECRET = "a file beside the sandbox build";
@@ -51,17 +53,22 @@ function raw(baseUrl: string, path: string, { method = "GET", headers = {} }: { 
   });
 }
 
-/** A sandbox build in a fresh folder, with a file beside it that must never be served. */
+/** A sandbox build and the site's page in a fresh folder, with files beside them that must never be served. */
 async function sandboxBuild() {
   const root = await mkdtemp(join(tmpdir(), "sandbox-gate-"));
   const dir = join(root, "sandbox");
+  const appDir = join(root, "app");
   await mkdir(join(dir, "sandbox-assets"), { recursive: true });
+  await mkdir(appDir);
   await writeFile(join(dir, "index.html"), PAGE);
   await writeFile(join(dir, "sandbox-assets", "x.js"), SCRIPT);
   await writeFile(join(dir, "sandbox-assets", ".hidden"), NOTES);
   await writeFile(join(dir, "notes.txt"), NOTES);
+  await writeFile(join(appDir, "index.html"), LANDING);
+  await writeFile(join(appDir, "notes.txt"), NOTES);
   await writeFile(join(root, "secret.txt"), SECRET);
-  return { root, dir, empty: join(root, "empty"), remove: () => rm(root, { recursive: true, force: true }) };
+  const builds = { sandboxDir: dir, appDir };
+  return { root, dir, builds, empty: join(root, "empty"), remove: () => rm(root, { recursive: true, force: true }) };
 }
 
 /** The session cookie Better Auth would set for `token`, signed with `secret`. */
@@ -116,8 +123,8 @@ const ALLOWED: Case[] = [
   { role: "member", email: MEMBER_EMAIL },
 ];
 
-function assertSandboxHeaders(reply: Reply, label: string) {
-  assert.equal(reply.headers["content-security-policy"], SANDBOX_CSP, label);
+function assertGateHeaders(reply: Reply, label: string, csp = SANDBOX_CSP) {
+  assert.equal(reply.headers["content-security-policy"], csp, label);
   assert.equal(reply.headers["x-robots-tag"], "noindex", label);
   assert.equal(reply.headers["permissions-policy"], "camera=(), microphone=(), geolocation=()", label);
   assert.equal(reply.headers["x-content-type-options"], "nosniff", label);
@@ -128,10 +135,24 @@ function assertToSignIn(reply: Reply, label: string) {
   assert.equal(reply.headers.location, "/void", label);
   assert.equal(reply.headers["cache-control"], "no-store", label);
   assert.equal(reply.body, "", label);
-  assertSandboxHeaders(reply, label);
+  assertGateHeaders(reply, label);
 }
 
-const PAGES = ["/", "/sandbox-assets/x.js", "/x", "/index.html", "/sandbox-assets/missing.js", "/system", "/apiary"];
+const PAGES = ["/", "/sandbox", "/sandbox-assets/x.js", "/x", "/index.html", "/sandbox/", "/sandbox-assets/missing.js", "/system", "/apiary"];
+/** Paths no page is at, for any account. */
+const NO_PAGE = [
+  "/x",
+  "/index.html",
+  "/notes.txt",
+  "/sandbox/",
+  "/sandbox/index.html",
+  "/SANDBOX",
+  "/Sandbox-Assets/x.js",
+  "/sandbox-assets/missing.js",
+  "/system",
+  "/void",
+  "/apiary",
+];
 
 test("the sandbox's CSP allows only its own files, nothing inline, no plugins, base or framing", () => {
   const directives = cspDirectives(SANDBOX_CSP);
@@ -153,7 +174,7 @@ test("the sandbox's CSP allows only its own files, nothing inline, no plugins, b
   }
 });
 
-describe("the sandbox", () => {
+describe("the gate", () => {
   const db = emptyMemoryDb();
   const signedIn = rowsFor(db);
   let build: Awaited<ReturnType<typeof sandboxBuild>>;
@@ -162,8 +183,8 @@ describe("the sandbox", () => {
 
   before(async () => {
     build = await sandboxBuild();
-    api = await startApiServer(createApp({ env, authDatabase: memoryAdapter(db), sandboxDir: build.dir }));
-    unbuilt = await startApiServer(createApp({ env, authDatabase: memoryAdapter(db), sandboxDir: build.empty }));
+    api = await startApiServer(createApp({ env, authDatabase: memoryAdapter(db), ...build.builds }));
+    unbuilt = await startApiServer(createApp({ env, authDatabase: memoryAdapter(db), sandboxDir: build.empty, appDir: build.empty }));
   });
   after(async () => {
     await api.close();
@@ -193,22 +214,28 @@ describe("the sandbox", () => {
     for (const account of ALLOWED) {
       const cookie = signedIn(account);
       const label = JSON.stringify(account);
-      const page = await raw(api.baseUrl, "/", { headers: { cookie } });
-      assert.equal(page.status, 200, label);
-      assert.equal(page.body, PAGE, label);
-      assert.match(String(page.headers["content-type"]), /^text\/html/, label);
-      assert.equal(page.headers["cache-control"], "no-store", label);
-      assertSandboxHeaders(page, label);
-      const head = await raw(api.baseUrl, "/", { method: "HEAD", headers: { cookie } });
-      assert.equal(head.status, 200, label);
-      assert.equal(head.body, "", label);
+      // The landing is the site's page, under the site's CSP; the sandbox keeps its own.
+      for (const [path, body, csp] of [
+        ["/", LANDING, SITE_CSP],
+        ["/sandbox", PAGE, SANDBOX_CSP],
+      ]) {
+        const page = await raw(api.baseUrl, path, { headers: { cookie } });
+        assert.equal(page.status, 200, `${label} ${path}`);
+        assert.equal(page.body, body, `${label} ${path}`);
+        assert.match(String(page.headers["content-type"]), /^text\/html/, `${label} ${path}`);
+        assert.equal(page.headers["cache-control"], "no-store", `${label} ${path}`);
+        assertGateHeaders(page, `${label} ${path}`, csp);
+        const head = await raw(api.baseUrl, path, { method: "HEAD", headers: { cookie } });
+        assert.equal(head.status, 200, `${label} ${path}`);
+        assert.equal(head.body, "", `${label} ${path}`);
+      }
 
       const script = await raw(api.baseUrl, "/sandbox-assets/x.js", { headers: { cookie } });
       assert.equal(script.status, 200, label);
       assert.equal(script.body, SCRIPT, label);
       assert.match(String(script.headers["content-type"]), /javascript/, label);
       assert.equal(script.headers["cache-control"], "no-store", label);
-      assertSandboxHeaders(script, label);
+      assertGateHeaders(script, label);
       // Rechecking a held copy still meets the gate.
       const validators: Record<string, string>[] = [
         { "if-none-match": String(script.headers.etag) },
@@ -218,12 +245,12 @@ describe("the sandbox", () => {
         assertToSignIn(await raw(api.baseUrl, "/sandbox-assets/x.js", { headers: kept }), `${label} signed out ${JSON.stringify(kept)}`);
       }
 
-      for (const path of ["/x", "/index.html", "/sandbox-assets/missing.js", "/system", "/void", "/apiary"]) {
+      for (const path of NO_PAGE) {
         const missing = await raw(api.baseUrl, path, { headers: { cookie } });
         assert.equal(missing.status, 404, `${label} ${path}`);
         assert.equal(missing.headers["cache-control"], "no-store", `${label} ${path}`);
         assert.equal(missing.body, "Not found.", `${label} ${path}`);
-        assertSandboxHeaders(missing, `${label} ${path}`);
+        assertGateHeaders(missing, `${label} ${path}`);
       }
     }
   });
@@ -233,8 +260,10 @@ describe("the sandbox", () => {
     for (const account of [...REFUSED, ...ALLOWED]) {
       const cookie = signedIn(account);
       const me = await raw(api.baseUrl, "/api/me", { headers: { cookie } });
-      const page = await raw(api.baseUrl, "/", { headers: { cookie } });
-      assert.equal(page.status === 200, me.status === 200, JSON.stringify(account));
+      for (const path of ["/", "/sandbox"]) {
+        const page = await raw(api.baseUrl, path, { headers: { cookie } });
+        assert.equal(page.status === 200, me.status === 200, `${JSON.stringify(account)} ${path}`);
+      }
     }
   });
 
@@ -278,11 +307,11 @@ describe("the sandbox", () => {
     const cookie = signedIn({ role: "owner", email: OWNER_EMAIL });
     for (const method of ["POST", "PUT", "PATCH", "DELETE", "OPTIONS"]) {
       for (const headers of [{}, { cookie }] as Record<string, string>[]) {
-        for (const path of ["/", "/sandbox-assets/x.js"]) {
+        for (const path of ["/", "/sandbox", "/sandbox-assets/x.js"]) {
           const reply = await raw(api.baseUrl, path, { method, headers });
           assert.equal(reply.status, 404, `${method} ${path}`);
-          assert.ok(!reply.body.includes(PAGE) && !reply.body.includes(SCRIPT), `${method} ${path}`);
-          assertSandboxHeaders(reply, `${method} ${path}`);
+          assert.ok(![PAGE, SCRIPT, LANDING].some((file) => reply.body.includes(file)), `${method} ${path}`);
+          assertGateHeaders(reply, `${method} ${path}`);
         }
       }
     }
@@ -309,16 +338,17 @@ describe("the sandbox", () => {
       { host, "x-forwarded-host": host },
     ]);
     const proxied = await startApiServer(
-      createApp({ env: { ...env, TRUST_PROXY_HOPS: "1" }, authDatabase: memoryAdapter(db), sandboxDir: build.dir }),
+      createApp({ env: { ...env, TRUST_PROXY_HOPS: "1" }, authDatabase: memoryAdapter(db), ...build.builds }),
     );
     try {
       for (const baseUrl of [api.baseUrl, proxied.baseUrl]) {
         for (const headers of forged) {
           const label = `${baseUrl} ${JSON.stringify(headers)}`;
-          for (const path of ["/", "/sandbox-assets/x.js"]) {
+          for (const path of ["/", "/sandbox", "/sandbox-assets/x.js"]) {
             assertToSignIn(await raw(baseUrl, path, { headers }), `${label} ${path}`);
           }
-          assert.equal((await raw(baseUrl, "/", { headers: { ...headers, cookie } })).body, PAGE, label);
+          assert.equal((await raw(baseUrl, "/", { headers: { ...headers, cookie } })).body, LANDING, label);
+          assert.equal((await raw(baseUrl, "/sandbox", { headers: { ...headers, cookie } })).body, PAGE, label);
         }
       }
     } finally {
@@ -326,22 +356,66 @@ describe("the sandbox", () => {
     }
   });
 
-  test("without its build, still sends anyone signed out to /void, and is 503 after the check", async () => {
-    for (const path of ["/", "/sandbox-assets/x.js"]) {
+  test("without its builds, still sends anyone signed out to /void, and is 503 for each missing one after the check", async () => {
+    for (const path of ["/", "/sandbox", "/sandbox-assets/x.js"]) {
       assertToSignIn(await raw(unbuilt.baseUrl, path), path);
     }
     const cookie = signedIn({ role: "owner", email: OWNER_EMAIL });
-    for (const path of ["/", "/sandbox-assets/x.js", "/x"]) {
+    for (const [path, text] of [
+      ["/", "The app isn't built."],
+      ["/sandbox", "The sandbox isn't built."],
+      ["/sandbox-assets/x.js", "The sandbox isn't built."],
+      ["/x", "Not found."],
+    ]) {
       const reply = await raw(unbuilt.baseUrl, path, { headers: { cookie } });
-      assert.equal(reply.status, 503, path);
-      assert.equal(reply.body, "The sandbox isn't built.", path);
+      assert.equal(reply.status, text === "Not found." ? 404 : 503, path);
+      assert.equal(reply.body, text, path);
       assert.equal(reply.headers["cache-control"], "no-store", path);
-      assertSandboxHeaders(reply, path);
+      assertGateHeaders(reply, path);
+    }
+    // Each page needs only its own build.
+    const halves = [
+      await startApiServer(createApp({ env, authDatabase: memoryAdapter(db), sandboxDir: build.empty, appDir: build.builds.appDir })),
+      await startApiServer(createApp({ env, authDatabase: memoryAdapter(db), sandboxDir: build.dir, appDir: build.empty })),
+    ];
+    try {
+      const [noSandbox, noApp] = halves;
+      assert.equal((await raw(noSandbox.baseUrl, "/", { headers: { cookie } })).body, LANDING);
+      assert.equal((await raw(noSandbox.baseUrl, "/sandbox", { headers: { cookie } })).status, 503);
+      assert.equal((await raw(noApp.baseUrl, "/sandbox", { headers: { cookie } })).body, PAGE);
+      assert.equal((await raw(noApp.baseUrl, "/", { headers: { cookie } })).status, 503);
+    } finally {
+      await Promise.all(halves.map((half) => half.close()));
+    }
+  });
+
+  test("with no builds given, serves the ones BUILD_DIRS names under the working directory", async () => {
+    const root = await mkdtemp(join(tmpdir(), "gate-defaults-"));
+    const from = process.cwd();
+    try {
+      await mkdir(join(root, BUILD_DIRS.appDir), { recursive: true });
+      await mkdir(join(root, BUILD_DIRS.sandboxDir), { recursive: true });
+      await writeFile(join(root, BUILD_DIRS.appDir, "index.html"), LANDING);
+      await writeFile(join(root, BUILD_DIRS.sandboxDir, "index.html"), PAGE);
+      process.chdir(root);
+      const app = createApp({ env, authDatabase: memoryAdapter(db) });
+      process.chdir(from);
+      const defaults = await startApiServer(app);
+      try {
+        const cookie = signedIn({ role: "owner", email: OWNER_EMAIL });
+        assert.equal((await raw(defaults.baseUrl, "/", { headers: { cookie } })).body, LANDING);
+        assert.equal((await raw(defaults.baseUrl, "/sandbox", { headers: { cookie } })).body, PAGE);
+      } finally {
+        await defaults.close();
+      }
+    } finally {
+      process.chdir(from);
+      await rm(root, { recursive: true, force: true });
     }
   });
 });
 
-describe("the sandbox when sign-in is down", () => {
+describe("the gate when sign-in is down", () => {
   let build: Awaited<ReturnType<typeof sandboxBuild>>;
   before(async () => {
     build = await sandboxBuild();
@@ -350,11 +424,11 @@ describe("the sandbox when sign-in is down", () => {
 
   test("is 503 without configuration, and 503 when the session can't be read", async (t) => {
     t.mock.method(console, "error", () => {});
-    const off = await startApiServer(createApp({ env: {}, sandboxDir: build.dir }));
+    const off = await startApiServer(createApp({ env: {}, ...build.builds }));
     const down = await startApiServer(
       createApp({
         env,
-        sandboxDir: build.dir,
+        ...build.builds,
         authDatabase: interceptedMemory(emptyMemoryDb(), (_method, input, call) =>
           input.model === "session" ? Promise.reject(new Error("Connection terminated unexpectedly")) : call(),
         ),
@@ -366,11 +440,13 @@ describe("the sandbox when sign-in is down", () => {
         [off, sessionCookie("token-1")],
         [down, sessionCookie("token-1")],
       ] as const) {
-        const reply = await raw(server.baseUrl, "/", { headers: cookie ? { cookie } : {} });
-        assert.equal(reply.status, 503, cookie);
-        assert.equal(reply.body, "Sign-in is unavailable.", cookie);
-        assert.equal(reply.headers["cache-control"], "no-store", cookie);
-        assert.equal(reply.headers.location, undefined, cookie);
+        for (const path of ["/", "/sandbox"]) {
+          const reply = await raw(server.baseUrl, path, { headers: cookie ? { cookie } : {} });
+          assert.equal(reply.status, 503, `${cookie} ${path}`);
+          assert.equal(reply.body, "Sign-in is unavailable.", `${cookie} ${path}`);
+          assert.equal(reply.headers["cache-control"], "no-store", `${cookie} ${path}`);
+          assert.equal(reply.headers.location, undefined, `${cookie} ${path}`);
+        }
       }
     } finally {
       await off.close();
@@ -386,7 +462,7 @@ describe("the sandbox when sign-in is down", () => {
       return call();
     });
     const api = await startApiServer(
-      createApp({ env: { ...env, APP_ORIGIN: site, BETTER_AUTH_URL: site }, authDatabase: database, sandboxDir: build.dir }),
+      createApp({ env: { ...env, APP_ORIGIN: site, BETTER_AUTH_URL: site }, authDatabase: database, ...build.builds }),
     );
     try {
       for (const cookie of [
@@ -411,7 +487,7 @@ describe("the sandbox when sign-in is down", () => {
   });
 });
 
-describe("the sandbox after a real sign-in", () => {
+describe("the gate after a real sign-in", () => {
   const db = emptyMemoryDb();
   let build: Awaited<ReturnType<typeof sandboxBuild>>;
   let api: Awaited<ReturnType<typeof startApiServer>>;
@@ -430,14 +506,14 @@ describe("the sandbox after a real sign-in", () => {
       body: JSON.stringify(body),
     });
   };
-  const page = (cookie: string) => raw(api.baseUrl, "/", { headers: { cookie } });
+  const page = (cookie: string, path = "/") => raw(api.baseUrl, path, { headers: { cookie } });
 
   before(async () => {
     build = await sandboxBuild();
     const settings = parseAuthConfig(env);
     assert.ok("config" in settings);
     scriptAuth = createAuth(settings.config, memoryAdapter(db), "script");
-    api = await startApiServer(createApp({ env, authDatabase: memoryAdapter(db), sandboxDir: build.dir }));
+    api = await startApiServer(createApp({ env, authDatabase: memoryAdapter(db), ...build.builds }));
     await createOwner(scriptAuth, OWNER_EMAIL, OWNER_PASSWORD);
   });
   after(async () => {
@@ -460,9 +536,73 @@ describe("the sandbox after a real sign-in", () => {
     const cookie = cookieHeader(cookiesOf(second));
     const opened = await page(cookie);
     assert.equal(opened.status, 200);
-    assert.equal(opened.body, PAGE);
+    assert.equal(opened.body, LANDING);
+    assert.equal((await page(cookie, "/sandbox")).body, PAGE);
 
     assert.equal((await post("/sign-out", {}, cookie)).status, 200);
     assertToSignIn(await page(cookie), "signed out");
+    assertToSignIn(await page(cookie, "/sandbox"), "signed out, /sandbox");
+  });
+});
+
+describe("each page's minimum role", () => {
+  const db = emptyMemoryDb();
+  const signedIn = rowsFor(db);
+  let build: Awaited<ReturnType<typeof sandboxBuild>>;
+  before(async () => {
+    build = await sandboxBuild();
+  });
+  after(() => build.remove());
+
+  test("a page, its files and its menu item open only from its minimum role up, and the landing for every account", async () => {
+    const accounts = {
+      owner: signedIn({ role: "owner", email: OWNER_EMAIL }),
+      member: signedIn({ role: "member", email: MEMBER_EMAIL }),
+    };
+    const sandbox = (minimumRole: AppPage["minimumRole"]): AppPage[] => [{ path: "/sandbox", label: "Sandbox", minimumRole }];
+    const cases: [string, AppPage[], Record<keyof typeof accounts, boolean>][] = [
+      ["member", sandbox("member"), { owner: true, member: true }],
+      ["family", sandbox("family"), { owner: true, member: false }],
+      ["owner", sandbox("owner"), { owner: true, member: false }],
+      ["no pages", [], { owner: false, member: false }],
+    ];
+    for (const [minimum, appPages, opens] of cases) {
+      const api = await startApiServer(createApp({ env, authDatabase: memoryAdapter(db), ...build.builds, appPages }));
+      try {
+        for (const [who, cookie] of Object.entries(accounts) as [keyof typeof accounts, string][]) {
+          const label = `${minimum}: ${who}`;
+          assert.equal((await raw(api.baseUrl, "/", { headers: { cookie } })).body, LANDING, label);
+          for (const [path, body] of [
+            ["/sandbox", PAGE],
+            ["/sandbox-assets/x.js", SCRIPT],
+          ]) {
+            const reply = await raw(api.baseUrl, path, { headers: { cookie } });
+            assert.equal(reply.status, opens[who] ? 200 : 404, `${label} ${path}`);
+            assert.equal(reply.body, opens[who] ? body : "Not found.", `${label} ${path}`);
+            assertGateHeaders(reply, `${label} ${path}`);
+          }
+          const me = await raw(api.baseUrl, "/api/me", { headers: { cookie } });
+          assert.deepEqual(JSON.parse(me.body).menu, opens[who] ? [{ path: "/sandbox", label: "Sandbox" }] : [], label);
+        }
+        // Signed out, every path is the same 302, so none tells which pages exist.
+        for (const path of ["/", "/sandbox", "/sandbox-assets/x.js"]) {
+          assertToSignIn(await raw(api.baseUrl, path), `${minimum}: signed out ${path}`);
+        }
+      } finally {
+        await api.close();
+      }
+    }
+  });
+
+  test("every page in APP_PAGES opens for the owner, so none is listed without its route and build in the gate", async () => {
+    const api = await startApiServer(createApp({ env, authDatabase: memoryAdapter(db), ...build.builds }));
+    try {
+      const cookie = signedIn({ role: "owner", email: OWNER_EMAIL });
+      for (const { path } of APP_PAGES) {
+        assert.equal((await raw(api.baseUrl, path, { headers: { cookie } })).status, 200, path);
+      }
+    } finally {
+      await api.close();
+    }
   });
 });

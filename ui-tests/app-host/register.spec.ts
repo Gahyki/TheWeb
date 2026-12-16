@@ -1,5 +1,5 @@
 import { expect } from "@playwright/test";
-import { totpCode } from "../../tests/totp";
+import { totpCode } from "../../tests/helpers/totp";
 import { waitForSunPhase } from "../helpers";
 import { APP, newInvite, SITE } from "./accounts";
 import { expectSandbox, register, test } from "./appHost";

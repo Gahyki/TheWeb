@@ -8,7 +8,7 @@ updates:
     # Auto-merged updates run next to the production auth secrets; give bad releases time to be pulled.
     cooldown:
       default-days: 7
-    # Pinned to better-auth's own version; bump it with better-auth (tests/dependabot.test.ts).
+    # Pinned to better-auth's own version; bump it with better-auth (tests/config/dependabot.test.ts).
     ignore:
       - dependency-name: "@better-auth/utils"
     groups:

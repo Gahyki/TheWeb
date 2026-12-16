@@ -42,7 +42,7 @@ jobs:
           node-version: 26
           cache: npm
       - run: npm ci
-      # An empty database on loopback for tests/authPostgres.test.ts.
+      # An empty database on loopback for tests/server/authPostgres.test.ts.
       - name: Start Postgres
         timeout-minutes: 3
         run: |

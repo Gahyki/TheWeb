@@ -10,11 +10,10 @@ const testFiles = readdirSync(join(root, "tests"), { recursive: true, encoding: 
 
 test("npm test runs every test file in tests/", () => {
   const { scripts } = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
-  const files = scripts.test.match(/^tsx --test (.+)$/)?.[1];
-  assert.ok(files, "npm test is `tsx --test <files>`");
-  // npm runs the script with sh, and Node expands each pattern sh leaves as it is.
-  const words = execFileSync("sh", ["-c", `printf '%s\\n' ${files}`], { cwd: root, encoding: "utf8" });
-  assert.deepEqual(globSync(words.trim().split("\n"), { cwd: root }).sort(), testFiles.map((file) => join("tests", file)).sort());
+  // npm runs the script with sh, and Node expands each pattern sh leaves as it is. Flags match no file.
+  const [command, ...words] = execFileSync("sh", ["-c", `printf '%s\\n' ${scripts.test}`], { cwd: root, encoding: "utf8" }).trim().split("\n");
+  assert.ok(command === "tsx" && words.includes("--test"), "npm test is `tsx --test <files>`");
+  assert.deepEqual(globSync(words, { cwd: root }).sort(), testFiles.map((file) => join("tests", file)).sort());
 });
 
 test("every test file sits in tests/config/ or in a folder named like its source folder, none at the root", () => {

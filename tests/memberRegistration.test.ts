@@ -13,7 +13,7 @@ const EMAIL = "member@example.com";
 // Spaces at both ends: the password is sent as typed.
 const PASSWORD = " correct horse battery 42 ";
 const SECRET = "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP";
-const TOTP_URI = `otpauth://totp/www.example.com-2026-12-15T0500Z:member%40example.com?secret=${SECRET}&issuer=www.example.com-2026-12-15T0500Z&digits=6&period=30`;
+const TOTP_URI = `otpauth://totp/Gahyki:member%40example.com?secret=${SECRET}&issuer=Gahyki&digits=6&period=30`;
 const BACKUP_CODES = Array.from({ length: 10 }, (_, i) => `abcd${i}-efgh${i}`);
 const CHECK = "/api/auth/register/check";
 const START = "/api/auth/register/start";

@@ -54,10 +54,8 @@ export function readInviteFragment(hash: string) {
   return token !== null && INVITE_TOKEN.test(token) ? token : null;
 }
 
-/** An authenticator entry's issuer: the site and its setup time (UTC, to the second, no ":"), so entries from different setups differ. */
-export function totpIssuer(appName: string, at = new Date()) {
-  return `${appName}-${at.toISOString().slice(0, 19).replaceAll(":", "")}Z`;
-}
+/** Every authenticator entry's issuer: the entry is named "Gahyki:" and the account's email. */
+export const TOTP_ISSUER = "Gahyki";
 
 /** The base32 setup key in an otpauth:// URI, for typing into an app by hand. */
 export function setupKeyOf(totpURI: string) {

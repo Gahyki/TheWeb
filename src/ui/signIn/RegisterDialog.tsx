@@ -251,6 +251,10 @@ export default function RegisterDialog({
             <p id={scanId} className={text}>
               Scan this with your authenticator app, or type the setup key into it.
             </p>
+            <p id={entryId} className={text}>
+              If your authenticator app has an entry for this email from a different QR code or key, such as an earlier try
+              or invite, delete it first: only this one works.
+            </p>
             <QrCode text={state.totpURI} label="QR code for your authenticator app" />
             <div className={labelClasses(large)}>
               <p>Setup key</p>
@@ -261,9 +265,6 @@ export default function RegisterDialog({
                 Copy key
               </button>
             )}
-            <p id={entryId} className={text}>
-              If you scanned a code for this invite before, delete that entry; only this one works.
-            </p>
             <label className={labelClasses(large)}>
               Code
               <input

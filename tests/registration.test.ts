@@ -16,6 +16,7 @@ import {
 } from "../server/registrationContract.js";
 import { startApiServer } from "./apiServer.js";
 import { authEnv, emptyMemoryDb, ORIGIN, OWNER_EMAIL, OWNER_PASSWORD, totpCode } from "./authHarness.js";
+import { entryOf } from "./qrRead.js";
 import {
   checkCancelWhileInUse,
   faultyMemory,
@@ -255,9 +256,8 @@ describe("the registration routes", () => {
     const started = await harness.start(token);
     assert.equal(started.status, 200);
     const { totpURI } = await started.json();
-    const uri = new URL(totpURI);
-    assert.match(uri.searchParams.get("issuer") ?? "", /^localhost-\d{4}-\d{2}-\d{2}T\d{6}Z$/);
-    assert.equal(uri.pathname, `/${uri.searchParams.get("issuer")}:${encodeURIComponent(MEMBER_EMAIL)}`);
+    assert.ok(totpURI.startsWith("otpauth://totp/Gahyki:member%40example.com?"), totpURI);
+    assert.deepEqual(entryOf(totpURI), { label: `Gahyki:${MEMBER_EMAIL}`, issuer: "Gahyki" });
     const key = setupKeyOf(totpURI) ?? "";
     assert.match(key, /^[A-Z2-7]{52}$/);
     // Nothing that signs in exists yet, and the key is stored only encrypted.

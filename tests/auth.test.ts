@@ -13,7 +13,7 @@ import { parseAuthConfig } from "../server/authConfig.js";
 import { createApp } from "../server/app.js";
 import { UNREADABLE_MEMBER_TOTP_SECRET, UNREADABLE_TOTP_SECRET } from "../server/authLog.js";
 import { createAuth } from "../server/betterAuth.js";
-import { ask, askNewPassword } from "../scripts/ownerScript.js";
+import { ask, askNewPassword, chooseResetSecret, openScriptAuth, type ScriptPrompts } from "../scripts/ownerScript.js";
 import {
   beginTotpEnrollment,
   createOwner,
@@ -23,6 +23,7 @@ import {
   readSignInRecord,
   resetOwner,
   signOutEverywhere,
+  UNREADABLE_SECRET_STOP,
 } from "../scripts/ownerSetup.js";
 import { createSignIn, MESSAGES } from "../src/ui/signIn/signIn.js";
 import { startApiServer } from "./apiServer.js";
@@ -43,6 +44,7 @@ import {
   startAuthApi,
   totpCode,
 } from "./authHarness.js";
+import { entryOf } from "./qrRead.js";
 
 describe("auth settings", () => {
   const valid = authEnv();
@@ -600,7 +602,7 @@ describe("resetting the owner", () => {
     const otherEmail = { ...harness.config, ownerEmail: "new@example.com" };
     await assert.rejects(
       resetOwner(harness.scriptAuth, otherEmail, resetPrompts(async () => NEW_PASSWORD)),
-      /The owner account is for owner@example\.com; set AUTH_OWNER_EMAIL to it, or change the owner's email\./,
+      /The owner account is for owner@example\.com; run unset AUTH_OWNER_EMAIL, so the script reads it from the database, or change the owner's email\./,
     );
     users().push({ ...users()[0], id: "second-user", email: "second@example.com" });
     const withSecond = rows();
@@ -706,27 +708,30 @@ describe("a reset whose secret can't read the TOTP secret", () => {
   });
   after(() => harness.api.close());
 
-  test("goes on only once the owner types rotated, and checks nothing once no TOTP is left", async () => {
-    const withNewSecret = { ...harness.config, secret: randomBytes(32).toString("hex") };
-    const rotated = createAuth(withNewSecret, memoryAdapter(db), "script");
+  test("stops before it says or asks anything, with nothing changed, and goes on once no TOTP is left", async () => {
+    const otherSecret = createAuth({ ...harness.config, secret: randomBytes(32).toString("hex") }, memoryAdapter(db), "script");
     const unchanged = rows();
-    const stopped = resetPrompts(async () => NEW_PASSWORD, async () => OWNER_EMAIL);
-    await assert.rejects(resetOwner(rotated, harness.config, stopped), /Check BETTER_AUTH_SECRET; nothing changed\./);
+    const stopped = resetPrompts(async () => NEW_PASSWORD);
+    await assert.rejects(resetOwner(otherSecret, harness.config, stopped), {
+      message:
+        "This secret can't read your current authenticator key, so nothing changed. Run the script again with the" +
+        " secret it was set up with, or answer yes to make a new one.",
+    });
     assert.equal(rows(), unchanged);
-    assert.equal(stopped.asked.length, 1);
-    assert.match(stopped.asked[0] ?? "", /^This BETTER_AUTH_SECRET can't read the current TOTP secret\..* rotated: $/);
+    assert.deepEqual([stopped.said, stopped.asked], [[], []]);
 
-    const confirmed = resetPrompts(
-      async () => NEW_PASSWORD,
-      async (question) => (question.endsWith("type rotated: ") ? "rotated" : OWNER_EMAIL),
-    );
-    assert.equal(await resetOwner(rotated, harness.config, confirmed), NEW_PASSWORD);
-    assert.equal(confirmed.asked.length, 2);
+    // A reset with the right secret that stops after the delete leaves no TOTP, so any secret can set it up again.
+    await resetOwner(harness.scriptAuth, harness.config, resetPrompts(async () => "a third long passphrase"));
     assert.equal(db.twoFactor.length, 0);
-
-    const noTotp = resetPrompts(async () => "a third long passphrase");
-    await resetOwner(harness.scriptAuth, harness.config, noTotp);
+    const noTotp = resetPrompts(async () => NEW_PASSWORD);
+    assert.equal(await resetOwner(otherSecret, harness.config, noTotp), NEW_PASSWORD);
     assert.deepEqual(noTotp.asked, [`Type ${OWNER_EMAIL} to delete the account and set it up again: `]);
+  });
+
+  test("the docs quote the first question and the stop message as the reset shows them", async () => {
+    const docs = await readFile(new URL("../docs/owner-sign-in.md", import.meta.url), "utf8");
+    assert.ok(docs.includes("`Make a new BETTER_AUTH_SECRET? (yes/no)`"));
+    assert.ok(docs.includes(`"${UNREADABLE_SECRET_STOP}"`));
   });
 });
 
@@ -794,7 +799,6 @@ describe("owner:create and the end of owner:reset", () => {
   after(() => harness.api.close());
 
   test("owner:create makes the account and prints backup codes only after a code is accepted", async () => {
-    const started = Date.now();
     const prompts = ownerAnswers(OWNER_PASSWORD);
     const password = await createOwnerIfMissing(harness.scriptAuth, OWNER_EMAIL, prompts);
     await enrollTotp(harness.scriptAuth, OWNER_EMAIL, password, prompts);
@@ -804,15 +808,10 @@ describe("owner:create and the end of owner:reset", () => {
     assert.deepEqual(untilCode.slice(0, 2), ["new: Password for owner@example.com", "Account created."]);
     assert.match(
       untilCode.slice(2).join("\n"),
-      /^\nAdd this to your authenticator app[^\n]*\n {2}Key: \w+\n {2}URI: otpauth:\S+\n$/,
+      /^\nIf your authenticator app has an entry from an earlier owner:create or owner:reset on this database, delete it first[^\n]*\nAdd this to your authenticator app[^\n]*\n {2}Key: \w+\n {2}URI: otpauth:\S+\n$/,
     );
-    // The authenticator entry is named with the setup second (UTC).
-    const uri = new URL(untilCode.join("\n").match(/URI: (\S+)/)?.[1] ?? "");
-    const issuer = uri.searchParams.get("issuer") ?? "";
-    const [, day, hour, minute, second] = issuer.match(/^localhost-(\d{4}-\d{2}-\d{2})T(\d{2})(\d{2})(\d{2})Z$/) ?? [];
-    const setUp = Date.parse(`${day}T${hour}:${minute}:${second}Z`);
-    assert.ok(setUp > started - 1_000 && setUp <= Date.now(), issuer);
-    assert.equal(uri.pathname, `/${issuer}:${encodeURIComponent(OWNER_EMAIL)}`);
+    const uri = untilCode.join("\n").match(/URI: (\S+)/)?.[1] ?? "";
+    assert.deepEqual(entryOf(uri), { label: `Gahyki:${OWNER_EMAIL}`, issuer: "Gahyki" });
     // The backup codes show only once the code is accepted.
     assert.match(afterCode.join("\n"), /^\nTwo-factor sign-in is on[^\n]*\nBackup codes[^\n]*(\n {2}\w{5}-\w{5}){10}$/);
     const backupCode = prompts.log.at(-1)?.trim() ?? "";
@@ -906,7 +905,7 @@ describe("owner:create and the end of owner:reset", () => {
   });
 });
 
-/** A terminal that types each line once a prompt shows; `shown` is what it displays. */
+/** A terminal that types each line once a prompt shows; `shown` is what it displays. A prompt past the last line fails the test. */
 function typist(...lines: string[]) {
   let raw = false;
   const input = Object.assign(new PassThrough(), {
@@ -922,7 +921,7 @@ function typist(...lines: string[]) {
     // Typed in the same tick, a line would arrive before ask mutes the echo.
     if (String(chunk).endsWith(": ")) {
       setImmediate(() => {
-        const line = lines.shift() ?? "";
+        const line = lines.shift() ?? assert.fail(`asked ${String(chunk)} with no line left`);
         // Outside raw mode a real terminal shows what is typed by itself.
         if (!raw) {
           terminal.shown += line;
@@ -949,6 +948,44 @@ describe("owner script prompts", () => {
       stripVTControlCharacters(terminal.shown),
       "Email:   owner@example.com \r\nNew password: \nRepeat the password: \n",
     );
+  });
+
+  test("on a terminal, the settings a script asks show what is typed except the database URL and the secret", async () => {
+    const secret = randomBytes(32).toString("hex");
+    const databaseUrl = "postgres://neondb_owner:a-database-password@127.0.0.1:5432/neondb";
+    const terminal = typist("", databaseUrl, " Owner@Example.com ", secret);
+    const prompts: ScriptPrompts = {
+      say: (text) => void terminal.output.write(`${text}\n`),
+      ask: (question, hidden) => ask(question, hidden, terminal),
+      askNewPassword: (label) => askNewPassword(label, terminal),
+      interactive: true,
+    };
+    const connect = () => ({ database: memoryAdapter(emptyMemoryDb()), end: async () => {} });
+    const { config } = await openScriptAuth(prompts, { owner: "ask", env: {}, connect });
+    assert.deepEqual([config.databaseUrl, config.ownerEmail, config.secret], [databaseUrl, "owner@example.com", secret]);
+    assert.equal(
+      stripVTControlCharacters(terminal.shown),
+      "BETTER_AUTH_URL (press Enter for https://www.gahyki.com): \r\nPaste the direct (unpooled) database URL (hidden): \n" +
+        "Owner email:  Owner@Example.com \r\nPaste BETTER_AUTH_SECRET (hidden): \n",
+    );
+  });
+
+  test("on a terminal, owner:reset's yes or no shows as typed and asks again until it is one of them; the pasted secret never shows", async () => {
+    const secret = randomBytes(32).toString("hex");
+    const terminal = typist("sure", "NO", secret);
+    const prompts = { ask: (question: string, hidden?: boolean) => ask(question, hidden, terminal), interactive: true } as ScriptPrompts;
+    assert.deepEqual(await chooseResetSecret(prompts, undefined), { secret, made: false });
+    assert.equal(
+      stripVTControlCharacters(terminal.shown),
+      "Make a new BETTER_AUTH_SECRET? (yes/no): sure\r\nMake a new BETTER_AUTH_SECRET? (yes/no): NO\r\n" +
+        "Paste BETTER_AUTH_SECRET (hidden): \n",
+    );
+  });
+
+  test("Ctrl-C stops the question and ends its line, so what the script says next starts on its own", async () => {
+    const terminal = typist("\u0003");
+    await assert.rejects(ask("Type deployed: ", false, terminal), { code: "ABORT_ERR" });
+    assert.equal(stripVTControlCharacters(terminal.shown), "Type deployed: \n");
   });
 });
 

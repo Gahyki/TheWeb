@@ -10,11 +10,10 @@ import { showQr, terminalPrompts } from "../scripts/ownerScript.js";
 import { createOwner, enrollTotp } from "../scripts/ownerSetup.js";
 import { renderTerminalQr } from "../scripts/terminalQr.js";
 import { authEnv, emptyMemoryDb, ORIGIN, OWNER_EMAIL, OWNER_PASSWORD, totpCode } from "./authHarness.js";
-import { readQr } from "./qrRead.js";
+import { entryOf, readQr } from "./qrRead.js";
 
 const URI =
-  "otpauth://totp/www.example.com-2026-12-15T1200Z:owner%40example.com?secret=JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP" +
-  "&issuer=www.example.com-2026-12-15T1200Z&digits=6&period=30";
+  "otpauth://totp/Gahyki:owner%40example.com?secret=JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP&issuer=Gahyki&digits=6&period=30";
 const RESET = "\x1b[0m";
 // Foreground for the top module, background for the bottom one: black or bright white, never the theme's default.
 const DARK = { foreground: "30", background: "40" };
@@ -106,7 +105,7 @@ describe("the QR code in the terminal", () => {
     assert.deepEqual(printed, [`${renderTerminalQr(URI)}\n`]);
   });
 
-  test("owner:create shows it right after the 'Add this' line, for the key it enrolls; the printed lines stay the same", async () => {
+  test("owner:create shows it right after the 'Add this' line, for the key it enrolls, named Gahyki: and the email; the printed lines stay the same", async () => {
     const settings = parseAuthConfig(authEnv(), [ORIGIN]);
     assert.ok("config" in settings);
     const auth = createAuth(settings.config, memoryAdapter(emptyMemoryDb()), "script");
@@ -129,18 +128,25 @@ describe("the QR code in the terminal", () => {
     assert.equal(shown.length, 1);
     const uri = shown[0] ?? "";
     const key = new URL(uri).searchParams.get("secret");
-    assert.deepEqual(log.slice(0, 5), [
-      "\nAdd this to your authenticator app (setup key, time-based):",
+    assert.deepEqual(log.slice(0, 6), [
+      "\nIf your authenticator app has an entry from an earlier owner:create or owner:reset on this database, delete it" +
+        " first: only this one works. It is named Gahyki: and your email, or after the site's host if it is from before" +
+        " that naming.",
+      "Add this to your authenticator app (setup key, time-based):",
       "QR",
       `  Key: ${key}`,
       `  URI: ${uri}\n`,
       "ask: Enter the 6-digit code from the app: ",
     ]);
-    assert.deepEqual(log.slice(5, 7), [
+    assert.deepEqual(log.slice(6, 8), [
       "\nTwo-factor sign-in is on, and you were signed out of every session.",
       "Backup codes (each works once; store them offline now, they are not shown again):",
     ]);
-    assert.equal(log.length, 7 + 10);
+    assert.equal(log.length, 8 + 10);
+    // Scanned, the terminal's QR names the entry Gahyki: and the owner's email.
+    const scanned = readQr(readBack(renderTerminalQr(uri))) ?? "";
+    assert.equal(scanned, uri);
+    assert.deepEqual(entryOf(scanned), { label: `Gahyki:${OWNER_EMAIL}`, issuer: "Gahyki" });
     // A real setup URI fits an 80-column terminal.
     assert.ok(stripVTControlCharacters(renderTerminalQr(uri).split("\n")[0] ?? "").length <= 80);
   });

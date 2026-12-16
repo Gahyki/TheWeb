@@ -8,7 +8,6 @@ export type AuthConfig = {
   secret: string;
   databaseUrl: string;
   ownerEmail: string;
-  issuer: string;
   trustedOrigins: string[];
 };
 
@@ -16,7 +15,7 @@ export type AuthConfigResult = { config: AuthConfig } | { error: string } | { un
 
 const REQUIRED = ["BETTER_AUTH_URL", "BETTER_AUTH_SECRET", "DATABASE_URL", "AUTH_OWNER_EMAIL"] as const;
 
-function parseBaseUrl(value: string): string {
+export function parseBaseUrl(value: string): string {
   let url: URL;
   try {
     url = new URL(value);
@@ -33,7 +32,7 @@ function parseBaseUrl(value: string): string {
   return url.origin;
 }
 
-function parseSecret(value: string): string {
+export function parseSecret(value: string): string {
   if (value.length < MIN_SECRET_LENGTH || value === DEFAULT_LIBRARY_SECRET) {
     throw new Error(`BETTER_AUTH_SECRET must be a random value of at least ${MIN_SECRET_LENGTH} characters.`);
   }
@@ -67,7 +66,7 @@ export function parseDatabaseUrl(value: string): string {
   return url.href;
 }
 
-function parseOwnerEmail(value: string): string {
+export function parseOwnerEmail(value: string): string {
   const email = value.trim().toLowerCase();
   if (!EMAIL.test(email)) {
     throw new Error("AUTH_OWNER_EMAIL must be an email address.");
@@ -96,7 +95,6 @@ export function parseAuthConfig(env: NodeJS.ProcessEnv, trustedOrigins: Iterable
         secret: parseSecret(env.BETTER_AUTH_SECRET as string),
         databaseUrl: parseDatabaseUrl(env.DATABASE_URL as string),
         ownerEmail: parseOwnerEmail(env.AUTH_OWNER_EMAIL as string),
-        issuer: new URL(baseURL).hostname,
         trustedOrigins: [...new Set([baseURL, ...trustedOrigins])],
       },
     };

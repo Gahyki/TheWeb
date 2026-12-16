@@ -17,3 +17,9 @@ export function readQr(grid: boolean[][], scale = 4) {
   }
   return jsQR(pixels, width, height, { inversionAttempts: "dontInvert" })?.data ?? null;
 }
+
+/** What an authenticator app reads from an otpauth:// URI: the entry's label, decoded, and the issuer parameter. */
+export function entryOf(totpURI: string) {
+  const uri = new URL(totpURI);
+  return { label: decodeURIComponent(uri.pathname.slice(1)), issuer: uri.searchParams.get("issuer") };
+}

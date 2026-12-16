@@ -3,12 +3,12 @@ import { test } from "node:test";
 import { createOTP } from "@better-auth/utils/otp";
 import { generateRandomString } from "better-auth/crypto";
 import { generate } from "lean-qr";
-import { totpIssuer } from "../server/registrationContract.js";
+import { TOTP_ISSUER } from "../server/registrationContract.js";
 import { QR_BORDER, qrDrawing } from "../src/ui/signIn/qrPath.js";
-import { readQr } from "./qrRead.js";
+import { entryOf, readQr } from "./qrRead.js";
 
 const TOTP_URI =
-  "otpauth://totp/www.example.com-2026-12-15T0500Z:member%40example.com?secret=JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP&issuer=www.example.com-2026-12-15T0500Z&digits=6&period=30";
+  "otpauth://totp/Gahyki:member%40example.com?secret=JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP&issuer=Gahyki&digits=6&period=30";
 
 type Point = [number, number];
 
@@ -68,15 +68,22 @@ function drawnModules(text: string) {
   );
 }
 
-test("a QR reader reads each drawing back as its setup URI, made the way registration makes it", () => {
-  const at = new Date("2026-12-15T05:00:00Z");
-  const emails = ["member@example.com", `${"a".repeat(64)}@${"b".repeat(60)}.example`, "zoë@exämple.com", "名前@example.jp"];
+test("a QR reader reads each drawing back as its setup URI, made the way registration makes it, named Gahyki: and the email", () => {
+  const emails = [
+    "member@example.com",
+    "member+tag@example.com",
+    `${"a".repeat(64)}@${"b".repeat(60)}.example`,
+    "zoë@exämple.com",
+    "名前@example.jp",
+  ];
   for (const email of emails) {
-    for (const appName of ["www.example.com", "localhost:5173"]) {
-      const uri = createOTP(generateRandomString(32), { digits: 6, period: 30 }).url(totpIssuer(appName, at), email);
-      assert.equal(readQr(drawnModules(uri)), uri);
-    }
+    const uri = createOTP(generateRandomString(32), { digits: 6, period: 30 }).url(TOTP_ISSUER, email);
+    const scanned = readQr(drawnModules(uri)) ?? "";
+    assert.equal(scanned, uri);
+    assert.deepEqual(entryOf(scanned), { label: `Gahyki:${email}`, issuer: "Gahyki" }, email);
   }
+  // The label is URL-encoded: "@" is %40 and "+" is %2B.
+  assert.match(createOTP("x").url(TOTP_ISSUER, "member+tag@example.com"), /^otpauth:\/\/totp\/Gahyki:member%2Btag%40example\.com\?/);
   assert.equal(readQr(drawnModules(TOTP_URI)), TOTP_URI);
 });
 

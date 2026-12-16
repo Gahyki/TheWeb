@@ -179,7 +179,7 @@ describe("npm run owner:invite's arguments", () => {
     assert.deepEqual([usage.status, usage.stdout, usage.stderr], [1, `${INVITE_USAGE}\n`, ""]);
     const list = script(["list"]);
     assert.equal(list.status, 1);
-    assert.match(list.stderr, /Set BETTER_AUTH_URL, BETTER_AUTH_SECRET, DATABASE_URL and AUTH_OWNER_EMAIL\./);
+    assert.equal(list.stderr, "Error: Set BETTER_AUTH_URL, BETTER_AUTH_SECRET, DATABASE_URL and AUTH_OWNER_EMAIL.\n");
   });
 });
 
@@ -197,7 +197,8 @@ describe("npm run owner:invite needs the owner account", () => {
       { method: "email-password" },
     );
     await assert.rejects(runInviteScript(auth, { ...config, ownerEmail: "taken@example.com" }, [MEMBER], say), {
-      message: "taken@example.com is a member account, not the owner's. Set AUTH_OWNER_EMAIL to the owner's email.",
+      message:
+        "taken@example.com is a member account, not the owner's. Run unset AUTH_OWNER_EMAIL, so the script reads the owner's email from the database.",
     });
     assert.deepEqual([db.verification, said], [[], []]);
 

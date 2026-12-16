@@ -21,6 +21,8 @@ export type LiveCheckOptions = {
   fetch?: typeof fetch;
   now?: () => number;
   answerWait?: number;
+  /** This run made a new BETTER_AUTH_SECRET, which production may not have yet. */
+  madeNewSecret?: boolean;
 };
 
 /** A problem the owner can fix; the message says what to do. */
@@ -139,7 +141,7 @@ function passwordStepProblem(answer: Answer, { ownerEmail: email, baseURL: url, 
   return new LiveCheckError(stepAnswered("password step", answer));
 }
 
-function codeStepProblem(answer: Answer, ownClock: boolean, databaseUrl: string) {
+function codeStepProblem(answer: Answer, ownClock: boolean, databaseUrl: string, madeNewSecret: boolean) {
   switch (answer.key) {
     case "401 INVALID_CODE":
       return new OtherDatabase(
@@ -160,14 +162,22 @@ function codeStepProblem(answer: Answer, ownClock: boolean, databaseUrl: string)
       );
   }
   // Better Auth's 500 for a TOTP secret it can't decrypt has no body.
+  if (answer.status === 500 && answer.empty && madeNewSecret) {
+    return new LiveCheckError(
+      `Production couldn't check the code${idOf(answer)}. Most likely it doesn't run with the new BETTER_AUTH_SECRET` +
+        " yet: the redeploy may not be live, or Vercel's value isn't exactly the new one. Vercel's runtime logs then say" +
+        ` "${UNREADABLE_TOTP_SECRET.split(";")[0]}". Once the redeploy with the new value is Ready, run` +
+        " npm run owner:check and paste that value when it asks." +
+        ` If the logs show a database error for this request instead, fix that, ${RECHECK}.`,
+    );
+  }
   if (answer.status === 500 && answer.empty) {
     return new LiveCheckError(
       `Production couldn't check the code${idOf(answer)}. Most likely its BETTER_AUTH_SECRET isn't this terminal's, which` +
         ` encrypted the TOTP secret; Vercel's runtime logs then say "${UNREADABLE_TOTP_SECRET.split(";")[0]}".` +
         ` To fix it, copy this terminal's BETTER_AUTH_SECRET into Vercel exactly (Production), redeploy, ${RECHECK}.` +
-        " That locks out members who registered with Vercel's value. To keep them, or if Vercel's value must stay" +
-        " (never one that leaked), put it in this terminal instead and run npm run owner:reset; type rotated when it asks." +
-        " Either way, keep the value you choose in your password manager too, so only one secret exists." +
+        " That locks out members who registered with Vercel's value." +
+        " Keep this terminal's value in your password manager too, so only one secret exists." +
         ` If the logs show a database error for this request instead, fix that, ${RECHECK}.`,
     );
   }
@@ -183,7 +193,7 @@ function ownerCheckProblem(answer: Answer, email: string) {
   if (answer.key === "403 not_allowed") {
     return (
       `Production signed in, but /api/me refused the account: Vercel's AUTH_OWNER_EMAIL isn't ${email},` +
-      ` this account's email (and AUTH_OWNER_EMAIL here). Set Vercel's to ${email}, redeploy, ${RECHECK}.`
+      ` this account's email. Set Vercel's to ${email}, redeploy, ${RECHECK}.`
     );
   }
   return answered("/api/me check", answer);
@@ -199,7 +209,7 @@ export async function checkLiveSignIn(
   config: SiteConfig,
   password: string,
   totpSecret: string,
-  { fetch: send = fetch, now = () => Date.now(), answerWait = ANSWER_WAIT }: LiveCheckOptions = {},
+  { fetch: send = fetch, now = () => Date.now(), answerWait = ANSWER_WAIT, madeNewSecret = false }: LiveCheckOptions = {},
 ) {
   const { baseURL, ownerEmail, databaseUrl } = config;
   if (process.env.NODE_TLS_REJECT_UNAUTHORIZED === "0") {
@@ -316,7 +326,7 @@ export async function checkLiveSignIn(
       : error;
   });
   if (verified.status !== 200) {
-    throw codeStepProblem(verified, signIn.offset === undefined, databaseUrl);
+    throw codeStepProblem(verified, signIn.offset === undefined, databaseUrl, madeNewSecret);
   }
 
   const me = await call("GET", "/api/me").catch((error: unknown) => {

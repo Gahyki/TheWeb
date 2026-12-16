@@ -1,10 +1,12 @@
 // Applies db/migrations/*.sql in name order, each in its own transaction, once.
-// Use the provider's direct (unpooled) connection string.
+// Use the provider's direct (unpooled) connection string; on a terminal, it asks for one the shell doesn't export.
 import { readdir, readFile } from "node:fs/promises";
 import { parseDatabaseUrl } from "../server/authConfig.js";
 import { createPool } from "../server/betterAuth.js";
+import { databaseUrlOf, printStopsPlainly, terminalPrompts } from "./ownerScript.js";
 
-const databaseUrl = process.env.DATABASE_URL_UNPOOLED || process.env.DATABASE_URL;
+printStopsPlainly();
+const databaseUrl = await databaseUrlOf(process.env, terminalPrompts);
 if (!databaseUrl) {
   throw new Error("Set DATABASE_URL_UNPOOLED (or DATABASE_URL).");
 }

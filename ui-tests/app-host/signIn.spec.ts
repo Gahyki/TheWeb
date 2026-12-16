@@ -3,7 +3,7 @@ import { expect, type Page } from "@playwright/test";
 import vercel from "../../vercel.json" with { type: "json" };
 import { SANDBOX_CSP } from "../../server/sandbox";
 import { waitForSunPhase } from "../helpers";
-import { APP, PREVIEW_PORT, readAccounts } from "./accounts";
+import { APP, PREVIEW_PORT, readAccounts, SITE } from "./accounts";
 import { expectSandbox, signIn, test } from "./appHost";
 
 type Violation = { directive: string; blocked: string };
@@ -81,11 +81,13 @@ for (const [who, role] of [
   });
 }
 
-test("signed in, /void goes on to the sandbox", async ({ page }) => {
+test("signed in, /void goes on to the sandbox, and the resume's pages to the site", async ({ page }) => {
   const { owner } = readAccounts();
   await openVoid(page);
   await signIn(page, owner);
   await expectSandbox(page, owner, "Owner");
   await page.goto(`${APP}/void`);
   await expectSandbox(page, owner, "Owner");
+  await page.goto(`${APP}/system`);
+  await expect(page).toHaveURL(`${SITE}/system`);
 });

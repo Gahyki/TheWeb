@@ -186,8 +186,16 @@ describe("the sandbox", () => {
       assert.equal(script.status, 200, label);
       assert.equal(script.body, SCRIPT, label);
       assert.match(String(script.headers["content-type"]), /javascript/, label);
-      assert.equal(script.headers["cache-control"], "private, max-age=31536000, immutable", label);
+      assert.equal(script.headers["cache-control"], "private, no-store", label);
       assertSandboxHeaders(script, label);
+      // Rechecking a held copy still meets the gate.
+      const validators: Record<string, string>[] = [
+        { "if-none-match": String(script.headers.etag) },
+        { "if-modified-since": String(script.headers["last-modified"]) },
+      ];
+      for (const kept of validators) {
+        assertToSignIn(await raw(api.baseUrl, "/sandbox-assets/x.js", { headers: kept }), `${label} signed out ${JSON.stringify(kept)}`);
+      }
 
       for (const path of ["/x", "/index.html", "/sandbox-assets/missing.js", "/system", "/void", "/apiary"]) {
         const missing = await raw(api.baseUrl, path, { headers: { cookie } });
@@ -349,7 +357,7 @@ describe("the sandbox when sign-in is down", () => {
     }
   });
 
-  test("a made-up cookie under any name reads nothing from the database", async () => {
+  test("a made-up or badly signed cookie under any name makes no adapter reads (no session lookup)", async () => {
     const site = "https://app.example";
     let reads = 0;
     const database = interceptedMemory(emptyMemoryDb(), (_method, _input, call) => {

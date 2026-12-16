@@ -301,7 +301,7 @@ describe("the live check", () => {
       redirect = [status, { location: `${gone.baseUrl}/api/auth/sign-in/email` }];
       assert.equal(
         await check(bare.baseUrl),
-        `${bare.baseUrl} redirects to ${gone.baseUrl}. Set BETTER_AUTH_URL to the address the site answers at, here and in Vercel` +
+        `${bare.baseUrl} redirects to ${gone.baseUrl}. Set BETTER_AUTH_URL to the address the sign-in host answers at, here and in Vercel` +
           " (redeploy if you change Vercel's), then run npm run owner:check.",
       );
     }
@@ -309,7 +309,7 @@ describe("the live check", () => {
       redirect = [307, headers];
       assert.equal(
         await check(bare.baseUrl),
-        `${bare.baseUrl} answered 307, a redirect the check doesn't follow. Check that BETTER_AUTH_URL here is the site, then run npm run owner:check.`,
+        `${bare.baseUrl} answered 307, a redirect the check doesn't follow. Check that BETTER_AUTH_URL here is the sign-in host, then run npm run owner:check.`,
       );
     }
   });
@@ -332,7 +332,7 @@ describe("the live check", () => {
     answer = (response) => void response.writeHead(200, { "content-type": "text/html" }).end("<!doctype html>");
     assert.equal(
       await check(other.baseUrl),
-      "The password step answered 200. Check that BETTER_AUTH_URL here is the site, and that no Vercel Firewall rule" +
+      "The password step answered 200. Check that BETTER_AUTH_URL here is the sign-in host, and that no Vercel Firewall rule" +
         " refuses the check, then run npm run owner:check.",
     );
     // Silent, then silent after half an answer.
@@ -375,7 +375,7 @@ describe("the live check", () => {
     const { sent, fetch } = client();
     assert.match(
       (await check(url, { fetch, now: () => Date.now() + 121_000 })) ?? "",
-      /^Production's clock and this computer's differ by \d+ s, so no TOTP code was sent\. Set this computer's clock to the real time, then run npm run owner:check\. If it is right, check that BETTER_AUTH_URL here is the site\.$/,
+      /^Production's clock and this computer's differ by \d+ s, so no TOTP code was sent\. Set this computer's clock to the real time, then run npm run owner:check\. If it is right, check that BETTER_AUTH_URL here is the sign-in host\.$/,
     );
     assert.deepEqual(sent, [signedIn[0]]);
     // A host that answers 6 hours ahead gets the password, but no code that works then.
@@ -389,7 +389,7 @@ describe("the live check", () => {
     assert.equal(
       await check(url, { fetch: ahead.fetch, now: () => at }),
       "Production's clock and this computer's differ by 21600 s, so no TOTP code was sent. Set this computer's clock to" +
-        " the real time, then run npm run owner:check. If it is right, check that BETTER_AUTH_URL here is the site.",
+        " the real time, then run npm run owner:check. If it is right, check that BETTER_AUTH_URL here is the sign-in host.",
     );
     assert.deepEqual(ahead.sent, [signedIn[0]]);
     assert.equal(twoFactor().failedVerificationCount, 0);
@@ -444,7 +444,7 @@ describe("the live check", () => {
     const empty = (status: number, headers: Record<string, string> = {}) => () => new Response(null, { status, headers });
     const coded = (status: number, code: string) => () => Response.json({ code }, { status });
     const after = "then run npm run owner:check.";
-    const look = `Check that BETTER_AUTH_URL here is the site, and that no Vercel Firewall rule refuses the check, ${after}`;
+    const look = `Check that BETTER_AUTH_URL here is the sign-in host, and that no Vercel Firewall rule refuses the check, ${after}`;
     const logs = `Vercel's runtime logs may say why; fix that, ${after}`;
     const start =
       ' In those logs, "Sign-in failed to start." or "Unhandled API error." means a start-up or database problem,' +
@@ -489,7 +489,7 @@ describe("the live check", () => {
       [
         verifyPath,
         empty(308, { location: "https://elsewhere.example/api/auth/two-factor/verify-totp" }),
-        `${url} redirects to https://elsewhere.example. Set BETTER_AUTH_URL to the address the site answers at, here and in` +
+        `${url} redirects to https://elsewhere.example. Set BETTER_AUTH_URL to the address the sign-in host answers at, here and in` +
           ` Vercel (redeploy if you change Vercel's), ${after}`,
       ],
       [verifyPath, coded(401, "INVALID_TWO_FACTOR_COOKIE"), `The code step answered 401 INVALID_TWO_FACTOR_COOKIE. ${look}`],

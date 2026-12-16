@@ -103,7 +103,7 @@ function answered(step: string, answer: Answer) {
   const look =
     answer.status >= 500
       ? "Vercel's runtime logs may say why; fix that"
-      : "Check that BETTER_AUTH_URL here is the site, and that no Vercel Firewall rule refuses the check";
+      : "Check that BETTER_AUTH_URL here is the sign-in host, and that no Vercel Firewall rule refuses the check";
   return `The ${step} answered ${answer.key.trim()}${idOf(answer)}. ${look}, ${RECHECK}.`;
 }
 
@@ -256,8 +256,8 @@ export async function checkLiveSignIn(
       const target = URL.canParse(location, baseURL) ? new URL(location, baseURL).origin : "null";
       throw new LiveCheckError(
         target === "null" || target === baseURL
-          ? `${baseURL} answered ${response.status}, a redirect the check doesn't follow. Check that BETTER_AUTH_URL here is the site, ${RECHECK}.`
-          : `${baseURL} redirects to ${target}. Set BETTER_AUTH_URL to the address the site answers at, here and in Vercel` +
+          ? `${baseURL} answered ${response.status}, a redirect the check doesn't follow. Check that BETTER_AUTH_URL here is the sign-in host, ${RECHECK}.`
+          : `${baseURL} redirects to ${target}. Set BETTER_AUTH_URL to the address the sign-in host answers at, here and in Vercel` +
               ` (redeploy if you change Vercel's), ${RECHECK}.`,
       );
     }
@@ -316,7 +316,7 @@ export async function checkLiveSignIn(
   if (Math.abs(offset) > MAX_OFFSET) {
     throw new LiveCheckError(
       `Production's clock and this computer's differ by ${Math.round(Math.abs(offset) / 1000)} s, so no TOTP code was sent.` +
-        ` Set this computer's clock to the real time, ${RECHECK}. If it is right, check that BETTER_AUTH_URL here is the site.`,
+        ` Set this computer's clock to the real time, ${RECHECK}. If it is right, check that BETTER_AUTH_URL here is the sign-in host.`,
     );
   }
   const code = await createOTP(totpSecret).hotp(Math.floor((now() + offset) / STEP));

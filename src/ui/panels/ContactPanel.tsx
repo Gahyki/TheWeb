@@ -1,5 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { publicContactEmail } from "../../data/contact";
+import { hostRole } from "../../hosts";
+import { ROUTE_PATHS } from "../../router";
 import { fieldClasses, labelClasses, submitClasses } from "../fields";
 import { Eyebrow, Reveal } from "../Reveal";
 
@@ -67,6 +69,22 @@ export function ContactForm({ large = false }: { large?: boolean }) {
     } catch {
       setStatus("error");
     }
+  }
+
+  const host = hostRole(window.location);
+  if (host.role === "app") {
+    // The API takes messages only from the site. A new tab keeps a registration held on this page.
+    const page = `${host.site}${ROUTE_PATHS.sun}`;
+    return (
+      <p className={`${large ? "text-sm" : "text-xs"} font-light text-white/60`}>
+        Send a message from{" "}
+        <a href={page} target="_blank" rel="noopener" className="text-cyan-100/70 transition-colors hover:text-white">
+          {new URL(page).host}
+          {ROUTE_PATHS.sun}
+        </a>{" "}
+        (opens a new tab).
+      </p>
+    );
   }
 
   return (

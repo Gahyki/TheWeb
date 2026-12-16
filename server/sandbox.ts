@@ -63,8 +63,8 @@ export function createSandbox(getAuth: () => Auth | undefined, ownerEmail: strin
   router.use(
     SANDBOX_ASSETS,
     (_request, response, next) => {
-      // send keeps a Cache-Control that is already set.
-      response.setHeader("Cache-Control", "private, max-age=31536000, immutable");
+      // Never kept by the browser, so a signed-out page can't load a copy without the gate. send keeps a Cache-Control that is already set.
+      response.setHeader("Cache-Control", "private, no-store");
       next();
     },
     express.static(join(dir, SANDBOX_ASSETS), { index: false, redirect: false, dotfiles: "ignore", fallthrough: true }),

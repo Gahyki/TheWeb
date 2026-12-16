@@ -25,10 +25,24 @@ export function hostRole({ protocol, hostname, port }: { protocol: string; hostn
   return { role: "single" };
 }
 
-/** A vercel.json `source` as Vercel matches it: the whole path, case-sensitive. Ours use only `:name(...)` params. */
+/**
+ * A vercel.json `source` as Vercel matches it: the whole path, case-sensitive. It reads only `[\w/-]` text and
+ * `(...)` or `:name(...)` groups with nothing after them, and throws on anything else, which Vercel may read otherwise.
+ */
 export function vercelSource(source: string) {
-  if (/:\w+(?![\w(])/.test(source)) {
+  // Each group, innermost first, becomes one \0, leaving the text outside them.
+  let outside = source;
+  while (/\([^()]*\)/.test(outside)) {
+    outside = outside.replace(/\([^()]*\)/, "\0");
+  }
+  if (!/^(?:[\w/-]|(?::\w+)?\0)*$/.test(outside)) {
     throw new Error(`Unsupported vercel.json source: ${source}`);
   }
   return new RegExp(`^${source.replace(/:(\w+)\(/g, "(?<$1>")}$`);
+}
+
+/** A vercel.json rule's `destination` for `path`, with its `:name` params filled in, or null if its `source` doesn't match. */
+export function vercelDestination({ source, destination }: { source: string; destination: string }, path: string) {
+  const match = path.match(vercelSource(source));
+  return match && destination.replace(/:(\w+)/g, (_, name: string) => match.groups?.[name] ?? "");
 }

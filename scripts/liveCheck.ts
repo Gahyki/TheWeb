@@ -1,7 +1,7 @@
 // Signs in to BETTER_AUTH_URL the way the browser does, to show that
 // production can use what the owner scripts wrote.
 import { createOTP } from "@better-auth/utils/otp";
-import type { AuthConfig } from "../server/authConfig.js";
+import { type AuthConfig, LOOPBACK_HOSTS } from "../server/authConfig.js";
 import { UNREADABLE_TOTP_SECRET } from "../server/authLog.js";
 import { SIGN_IN_BUDGET } from "../server/signInBudget.js";
 import type { Prompts } from "./ownerSetup.js";
@@ -132,7 +132,8 @@ function passwordStepProblem(answer: Answer, { ownerEmail: email, baseURL: url, 
   }
   if (answer.status === 404) {
     return new LiveCheckError(
-      `${url} answered 404 for sign-in. Check BETTER_AUTH_URL here, or deploy a version of the site with owner sign-in, ${RECHECK}.`,
+      `${url} answered 404 for sign-in. Check that BETTER_AUTH_URL here is the sign-in host, not the public site,` +
+        ` which has no sign-in API, ${RECHECK}.`,
     );
   }
   if (answer.status === 429) {
@@ -215,6 +216,14 @@ export async function checkLiveSignIn(
   if (process.env.NODE_TLS_REJECT_UNAUTHORIZED === "0") {
     throw new LiveCheckError(
       `NODE_TLS_REJECT_UNAUTHORIZED=0 turns off certificate checks, so nothing was sent. Unset it, ${RECHECK}.`,
+    );
+  }
+  // The server allows http for *.localhost, which browsers keep on this computer, but Node may ask DNS for it.
+  const { protocol, hostname } = new URL(baseURL);
+  if (protocol === "http:" && !LOOPBACK_HOSTS.has(hostname)) {
+    throw new LiveCheckError(
+      `This check would look ${hostname} up in DNS and send the password there over http, so nothing was sent.` +
+        ` Sign in at ${baseURL}/void in a browser instead.`,
     );
   }
   const cookies = new Map<string, string>();

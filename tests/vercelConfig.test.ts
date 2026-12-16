@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readdir, readFile } from "node:fs/promises";
 import { test } from "node:test";
-import { HOST_PAIRS, vercelSource } from "../src/hosts.js";
+import { HOST_PAIRS, vercelDestination, vercelSource } from "../src/hosts.js";
 import { ROUTE_PATHS } from "../src/router.js";
 import { cspDirectives } from "./csp.js";
 
@@ -51,9 +51,8 @@ function serve(host: string, path: string): { outcome: Outcome; headers: string[
     }
   }
   for (const redirect of vercel.redirects) {
-    const match = path.match(vercelSource(redirect.source));
-    if (match && appliesTo(redirect, host)) {
-      const location = redirect.destination.replace(/:(\w+)/g, (_, name: string) => match.groups?.[name] ?? "");
+    const location = vercelDestination(redirect, path);
+    if (location !== null && appliesTo(redirect, host)) {
       return { outcome: { redirect: redirect.permanent ? 308 : 307, location }, headers: [] };
     }
   }

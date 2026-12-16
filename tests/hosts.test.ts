@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { HOST_PAIRS, hostRole } from "../src/hosts.js";
+import { HOST_PAIRS, hostRole, vercelSource } from "../src/hosts.js";
 
 const roleAt = (href: string) => hostRole(new URL(href));
 
@@ -32,4 +32,12 @@ test("every other host is one host for both, as before", () => {
 
 test("production's pair is the first, which vercel.json's host rules name", () => {
   assert.deepEqual(HOST_PAIRS[0], { site: "www.gahyki.com", app: "app.gahyki.com" });
+});
+
+test("vercelSource throws on source forms it doesn't read as Vercel does", () => {
+  // Vercel's: "." is itself, "?", "*" or "+" after a group take the "/" before it too, "{...}" groups, ":name" is a segment.
+  for (const source of ["/robots.txt", "/void/:rest(.*)?", "/a/(b)*", "/a/(b)+", "/a{b}", "/:name", "/a(b", "/a)b"]) {
+    assert.throws(() => vercelSource(source), /^Error: Unsupported vercel\.json source: /, source);
+  }
+  assert.ok(vercelSource("/a-b_1/((?!x(?:/|$)).*)").test("/a-b_1/xy"));
 });

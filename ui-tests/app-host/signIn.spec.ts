@@ -81,11 +81,15 @@ for (const [who, role] of [
   });
 }
 
-test("signed in, /void goes on to the sandbox, and the resume's pages to the site", async ({ page }) => {
+test("signed in, /void goes on to the sandbox in its place, and the resume's pages to the site", async ({ page }) => {
   const member = await newMember();
+  await page.goto(`${SITE}/experience`);
   await openVoid(page);
   await signIn(page, member);
   await expectSandbox(page, member, "Member");
+  // Sign-in takes /void's history entry; left behind, a signed-in /void would send Back on to the sandbox.
+  await page.goBack();
+  await expect(page).toHaveURL(`${SITE}/experience`);
   await page.goto(`${APP}/void`);
   await expectSandbox(page, member, "Member");
   await page.goto(`${APP}/system`);

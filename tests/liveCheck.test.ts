@@ -314,7 +314,7 @@ describe("the live check", () => {
     }
   });
 
-  test("a site on an older version, another site, or one that doesn't answer: says so", { timeout: 10_000 }, async (t) => {
+  test("a host with no sign-in API, another site, or one that doesn't answer: says so", { timeout: 10_000 }, async (t) => {
     let answer = (response: ServerResponse) => void response.writeHead(404).end();
     const other = await serveAt(() => (_request, response) => answer(response));
     const waiting: ServerResponse[] = [];
@@ -326,8 +326,8 @@ describe("the live check", () => {
     });
     assert.equal(
       await check(other.baseUrl),
-      `${other.baseUrl} answered 404 for sign-in. Check BETTER_AUTH_URL here, or deploy a version of the site with owner sign-in,` +
-        " then run npm run owner:check.",
+      `${other.baseUrl} answered 404 for sign-in. Check that BETTER_AUTH_URL here is the sign-in host, not the public site,` +
+        " which has no sign-in API, then run npm run owner:check.",
     );
     answer = (response) => void response.writeHead(200, { "content-type": "text/html" }).end("<!doctype html>");
     assert.equal(
@@ -619,6 +619,19 @@ describe("the live check", () => {
       "NODE_TLS_REJECT_UNAUTHORIZED=0 turns off certificate checks, so nothing was sent. Unset it, then run npm run owner:check.",
     );
     assert.deepEqual(sent, []);
+  });
+
+  test("over http, sends nothing to a host DNS may answer for; over https, it does", async () => {
+    // Answered here, so nothing reaches example.com.
+    const { sent, fetch } = client({ answer: () => new Response(null, { status: 404 }) });
+    assert.equal(
+      await check("http://app.localhost:4176", { fetch }),
+      "This check would look app.localhost up in DNS and send the password there over http, so nothing was sent." +
+        " Sign in at http://app.localhost:4176/void in a browser instead.",
+    );
+    assert.deepEqual(sent, []);
+    assert.match((await check("https://app.example.com", { fetch })) ?? "", /^https:\/\/app\.example\.com answered 404 /);
+    assert.deepEqual(sent, ["POST /api/auth/sign-in/email 404"]);
   });
 
 });

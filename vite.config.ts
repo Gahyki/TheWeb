@@ -2,7 +2,7 @@ import type { IncomingMessage } from "node:http";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig, type Plugin } from "vite";
-import { HOST_PAIRS, hostRole, vercelSource } from "./src/hosts.ts";
+import { HOST_PAIRS, hostRole, vercelDestination, vercelSource } from "./src/hosts.ts";
 import vercel from "./vercel.json" with { type: "json" };
 
 const apiTarget = process.env.API_PROXY_TARGET ?? "http://127.0.0.1:3001";
@@ -38,12 +38,25 @@ function servedByVite(request: IncomingMessage) {
 }
 
 /** vercel.json's rules for the app host alone. */
-const appHostRules = <Rule extends { source: string; has?: { value: { eq: string } }[] }>(rules: Rule[]) =>
-  rules
-    .filter((rule) => rule.has?.some((condition) => condition.value.eq === HOST_PAIRS[0].app))
-    .map((rule) => ({ ...rule, pattern: vercelSource(rule.source) }));
+const appHostRules = <Rule extends { has?: { value: { eq: string } }[] }>(rules: Rule[]) =>
+  rules.filter((rule) => rule.has?.some((condition) => condition.value.eq === HOST_PAIRS[0].app));
 const toSite = appHostRules(vercel.redirects);
-const signInApi = appHostRules(vercel.rewrites).filter((rule) => rule.source.startsWith("/api/"));
+const signInApi = appHostRules(vercel.rewrites)
+  .filter((rule) => rule.source.startsWith("/api/"))
+  .map((rule) => vercelSource(rule.source));
+const PRODUCTION_SITE = `https://${HOST_PAIRS[0].site}`;
+
+/** The app host's redirect for `path`, with production's site swapped for the local `site`, or undefined. */
+function siteRedirect(path: string, site: string) {
+  for (const rule of toSite) {
+    const location = vercelDestination(rule, path);
+    if (location !== null) {
+      const target = URL.parse(location);
+      const local = target?.origin === PRODUCTION_SITE && `${site}${target.pathname}${target.search}${target.hash}`;
+      return { status: rule.permanent ? 308 : 307, location: local || location };
+    }
+  }
+}
 
 /**
  * The rest of the split, ahead of the proxy: an app host sends the resume's pages to its site, and a
@@ -56,10 +69,10 @@ const hostRules: Plugin = {
       const url = addressOf(request);
       const host = url ? hostRole(url) : undefined;
       const path = url?.pathname ?? "";
-      const redirect = toSite.find((rule) => rule.pattern.test(path));
-      if (host?.role === "app" && redirect) {
-        response.writeHead(redirect.permanent ? 308 : 307, { Location: `${host.site}${path}` }).end();
-      } else if (host?.role === "site" && signInApi.some((rule) => rule.pattern.test(path))) {
+      const redirect = host?.role === "app" ? siteRedirect(path, host.site) : undefined;
+      if (redirect) {
+        response.writeHead(redirect.status, { Location: redirect.location }).end();
+      } else if (host?.role === "site" && signInApi.some((pattern) => pattern.test(path))) {
         response.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" }).end("Not found.");
       } else {
         next();

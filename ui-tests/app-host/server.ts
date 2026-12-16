@@ -1,6 +1,6 @@
 // The API for the app-host UI group: the real createApp, sandbox gate included, over an in-memory
-// database holding an owner, a member and two open invites. Test only: never deployed, and bound to
-// loopback. It writes the accounts to ACCOUNTS_FILE once they exist, then starts listening.
+// database with an owner. Test only: never deployed, and bound to loopback. It writes the owner to
+// OWNER_FILE, then starts listening; NEW_MEMBER_PATH and NEW_INVITE_PATH make one for each test.
 import { randomBytes } from "node:crypto";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
@@ -15,7 +15,8 @@ import {
   type RegisterStartResponse,
 } from "../../server/registrationContract.js";
 import { beginTotpEnrollment, createOwner, finishTotpEnrollment } from "../../scripts/ownerSetup.js";
-import { ACCOUNTS_FILE, API_PORT, APP, type Accounts, SITE, totpCode } from "./accounts.js";
+import { totpCode } from "../../tests/totp.js";
+import { type Account, API_PORT, APP, type Invite, NEW_INVITE_PATH, NEW_MEMBER_PATH, OWNER_FILE, SITE } from "./accounts.js";
 
 const password = () => randomBytes(18).toString("base64url");
 const env: NodeJS.ProcessEnv = {
@@ -25,7 +26,7 @@ const env: NodeJS.ProcessEnv = {
   AUTH_OWNER_EMAIL: "owner@example.com",
   APP_ORIGIN: SITE,
 };
-const settings = parseAuthConfig(env, []);
+const settings = parseAuthConfig(env);
 if (!("config" in settings)) {
   throw new Error("The app-host test settings are invalid.");
 }
@@ -56,15 +57,27 @@ const enrollment = await beginTotpEnrollment(scriptAuth, owner.email, owner.pass
 await finishTotpEnrollment(scriptAuth, enrollment, () => totpCode(enrollment.totpURI));
 owner.totpURI = enrollment.totpURI;
 
-/** Registers `email` with a real invite, the way the invitee's browser does. */
-async function register(email: string) {
-  const context = await scriptAuth.$context;
-  const { token } = await createInvite(context, owner.email, email);
+let made = 0;
+
+/** A fresh open invite. */
+async function invite(): Promise<Invite> {
+  made += 1;
+  const email = `invitee-${made}@example.com`;
+  const { token } = await createInvite(await scriptAuth.$context, owner.email, email);
+  return { email, token };
+}
+
+/** A fresh member, registered with a real invite the way the invitee's browser does. */
+async function member(): Promise<Account> {
+  made += 1;
+  const n = made;
+  const email = `member-${n}@example.com`;
+  const { token } = await createInvite(await scriptAuth.$context, owner.email, email);
   const post = async (path: string, body: object) => {
     const response = await httpAuth.handler(
       new Request(`${APP}/api/auth${path}`, {
         method: "POST",
-        headers: { "content-type": "application/json", origin: APP, "x-forwarded-for": "10.255.255.1" },
+        headers: { "content-type": "application/json", origin: APP, "x-forwarded-for": `10.255.${(n >> 8) & 255}.${n & 255}` },
         body: JSON.stringify(body),
       }),
     );
@@ -79,16 +92,27 @@ async function register(email: string) {
   return { email, password: memberPassword, totpURI };
 }
 
-const member = await register("member@example.com");
-const invites = [];
-for (const email of ["invitee-1@example.com", "invitee-2@example.com"]) {
-  const { token } = await createInvite(await scriptAuth.$context, owner.email, email);
-  invites.push({ email, token });
-}
-await mkdir(new URL(".", ACCOUNTS_FILE), { recursive: true });
-await rm(ACCOUNTS_FILE, { force: true });
-await writeFile(ACCOUNTS_FILE, JSON.stringify({ owner, member, invites } satisfies Accounts), { mode: 0o600, flag: "wx" });
+await mkdir(new URL(".", OWNER_FILE), { recursive: true });
+await rm(OWNER_FILE, { force: true });
+await writeFile(OWNER_FILE, JSON.stringify(owner satisfies Account), { mode: 0o600, flag: "wx" });
 
-createServer(app).listen(API_PORT, "127.0.0.1", () => {
+const makers = new Map<string, () => Promise<Account | Invite>>([
+  [NEW_MEMBER_PATH, member],
+  [NEW_INVITE_PATH, invite],
+]);
+createServer((request, response) => {
+  const make = request.method === "POST" ? makers.get(request.url ?? "") : undefined;
+  if (!make) {
+    app(request, response);
+    return;
+  }
+  make().then(
+    (account) => response.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify(account)),
+    (error: unknown) => {
+      console.error(`${request.url} failed.`, error);
+      response.writeHead(500).end();
+    },
+  );
+}).listen(API_PORT, "127.0.0.1", () => {
   console.log(`App-host test API listening on 127.0.0.1:${API_PORT}`);
 });

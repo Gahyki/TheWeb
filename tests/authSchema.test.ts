@@ -19,7 +19,7 @@ for (const [, name, column] of sql.matchAll(/alter table "(\w+)" add column "(\w
 }
 
 test("the committed migrations have every table and column the auth options need", () => {
-  const settings = parseAuthConfig(authEnv(), []);
+  const settings = parseAuthConfig(authEnv());
   assert.ok("config" in settings);
   const schema = getSchema(createAuthOptions(settings.config, undefined));
   assert.deepEqual([...tables.keys()].sort(), Object.keys(schema).sort());

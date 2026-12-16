@@ -104,7 +104,7 @@ export function createApp(options: AppOptions = {}) {
   );
 
   // Sign-in trusts only BETTER_AUTH_URL's origin; APP_ORIGIN is the contact form's.
-  const authSettings = parseAuthConfig(env, []);
+  const authSettings = parseAuthConfig(env);
   if ("error" in authSettings) {
     console.error("Sign-in is not configured.", authSettings.error);
   }

@@ -3,7 +3,7 @@ import { expect, type Page } from "@playwright/test";
 import vercel from "../../vercel.json" with { type: "json" };
 import { SANDBOX_CSP } from "../../server/sandbox";
 import { waitForSunPhase } from "../helpers";
-import { APP, PREVIEW_PORT, readAccounts, SITE } from "./accounts";
+import { APP, newMember, PREVIEW_PORT, readOwner, SITE } from "./accounts";
 import { expectSandbox, signIn, test } from "./appHost";
 
 type Violation = { directive: string; blocked: string };
@@ -59,7 +59,7 @@ for (const [who, role] of [
   ["member", "Member"],
 ] as const) {
   test(`the ${who} signs in at /void, lands on the sandbox, and Sign out ends it`, async ({ page }) => {
-    const account = readAccounts()[who];
+    const account = who === "owner" ? readOwner() : await newMember();
     const { violations, origins } = await watch(page);
     const voidResponse = await openVoid(page);
     expect(voidResponse?.headers()["content-security-policy"]).toBe(DEPLOYED_CSP);
@@ -82,12 +82,12 @@ for (const [who, role] of [
 }
 
 test("signed in, /void goes on to the sandbox, and the resume's pages to the site", async ({ page }) => {
-  const { owner } = readAccounts();
+  const member = await newMember();
   await openVoid(page);
-  await signIn(page, owner);
-  await expectSandbox(page, owner, "Owner");
+  await signIn(page, member);
+  await expectSandbox(page, member, "Member");
   await page.goto(`${APP}/void`);
-  await expectSandbox(page, owner, "Owner");
+  await expectSandbox(page, member, "Member");
   await page.goto(`${APP}/system`);
   await expect(page).toHaveURL(`${SITE}/system`);
 });

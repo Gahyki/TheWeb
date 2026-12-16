@@ -17,7 +17,7 @@ import {
 } from "../server/inviteStore.js";
 import { INVITE_TTL_MS, inviteLink, readInviteFragment, setupKeyOf } from "../server/registrationContract.js";
 import { createOwner } from "../scripts/ownerSetup.js";
-import { authEnv, emptyMemoryDb, ORIGIN, OWNER_EMAIL, OWNER_PASSWORD } from "./authHarness.js";
+import { authEnv, emptyMemoryDb, OWNER_EMAIL, OWNER_PASSWORD } from "./authHarness.js";
 import { freshDatabase, skipPostgres } from "./postgresHarness.js";
 
 const MEMBER = "member@example.com";
@@ -26,7 +26,7 @@ const DAY = 24 * 60 * 60 * 1000;
 const NOW = Math.ceil(Date.now() / DAY) * DAY;
 
 function scriptAuth(database: BetterAuthOptions["database"]) {
-  const settings = parseAuthConfig(authEnv(), [ORIGIN]);
+  const settings = parseAuthConfig(authEnv());
   assert.ok("config" in settings);
   return createAuth(settings.config, database, "script");
 }

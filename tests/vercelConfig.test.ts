@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { readdir, readFile } from "node:fs/promises";
 import { test } from "node:test";
-import { HOST_PAIRS } from "../src/hosts.js";
+import { HOST_PAIRS, vercelSource } from "../src/hosts.js";
 import { ROUTE_PATHS } from "../src/router.js";
+import { cspDirectives } from "./csp.js";
 
 type Condition = { type: string; value: { eq: string } };
 type Conditional = { has?: Condition[]; missing?: Condition[] };
@@ -25,9 +26,6 @@ const isStatic = (path: string) => path === "/index.html" || PUBLIC_FILES.includ
 const FUNCTIONS = (await readdir(new URL("../api/", import.meta.url))).map((name) =>
   name === "index.ts" ? "/api" : `/api/${name.replace(/\.ts$/, "")}`,
 );
-
-/** A path-to-regexp source as Vercel reads it (strict and case-sensitive); ours use only `:name(...)` params. */
-const pattern = (source: string) => new RegExp(`^${source.replace(/:(\w+)\(/g, "(?<$1>")}$`);
 
 const hostIs = (condition: Condition, host: string) => {
   assert.equal(condition.type, "host", "the model reads only host conditions");
@@ -53,20 +51,20 @@ function serve(host: string, path: string): { outcome: Outcome; headers: string[
     }
   }
   for (const redirect of vercel.redirects) {
-    const match = path.match(pattern(redirect.source));
+    const match = path.match(vercelSource(redirect.source));
     if (match && appliesTo(redirect, host)) {
       const location = redirect.destination.replace(/:(\w+)/g, (_, name: string) => match.groups?.[name] ?? "");
       return { outcome: { redirect: redirect.permanent ? 308 : 307, location }, headers: [] };
     }
   }
   const headers = vercel.headers
-    .filter((rule) => pattern(rule.source).test(path) && appliesTo(rule, host))
+    .filter((rule) => vercelSource(rule.source).test(path) && appliesTo(rule, host))
     .flatMap((rule) => rule.headers.map((header) => header.key));
   const found = fileOrFunction(path === "/" ? "/index.html" : path);
   if (found) {
     return { outcome: found, headers };
   }
-  const rewrite = vercel.rewrites.find((candidate) => pattern(candidate.source).test(path) && appliesTo(candidate, host));
+  const rewrite = vercel.rewrites.find((candidate) => vercelSource(candidate.source).test(path) && appliesTo(candidate, host));
   return { outcome: (rewrite && fileOrFunction(rewrite.destination)) ?? { status: 404 }, headers };
 }
 
@@ -79,20 +77,38 @@ const API_FUNCTIONS = ["/api", "/api/contact", "/api/github", "/api/age", "/api/
 const SIGN_IN_API = ["/api/auth/sign-in/email", "/api/auth/get-session", "/api/auth/register/check", "/api/me"];
 const STATIC_FILES = ["/assets/index-a1.js", "/favicon.svg", "/robots.txt"];
 
+/** The keys serve() reads. Vercel acts on others it would skip (trailingSlash, statusCode, methods), so those fail here. */
+const MODELED: Record<"routes" | "redirects" | "rewrites" | "headers", string[]> = {
+  routes: ["src", "has", "missing", "dest"],
+  redirects: ["source", "has", "missing", "destination", "permanent"],
+  rewrites: ["source", "has", "missing", "destination"],
+  headers: ["source", "has", "missing", "headers"],
+};
+const BUILD_KEYS = ["installCommand", "buildCommand", "outputDirectory", "framework", "functions"];
+
+test("vercel.json has only the fields the model reads", () => {
+  const keysOutside = (value: object, known: string[]) => Object.keys(value).filter((key) => !known.includes(key));
+  assert.deepEqual(keysOutside(vercel, [...BUILD_KEYS, ...Object.keys(MODELED)]), []);
+  for (const [list, known] of Object.entries(MODELED)) {
+    for (const rule of vercel[list as keyof typeof MODELED]) {
+      assert.deepEqual(keysOutside(rule, known), [], `${list} ${JSON.stringify(rule)}`);
+    }
+  }
+});
+
 test("the model's filesystem is the build's: public/ holds only what /void needs, and api/me.ts is gone", () => {
   assert.deepEqual([...PUBLIC_FILES].sort(), ["/favicon.svg", "/robots.txt"]);
   assert.deepEqual([...FUNCTIONS].sort(), [...API_FUNCTIONS].sort());
 });
 
 for (const host of [SITE, PREVIEW]) {
-  test(`${host} serves the resume, sends /void to the app host, and has no sign-in API`, () => {
+  test(`${host} serves the resume, and has no sign-in API`, () => {
     for (const path of ["/", "/index.html", ...STATIC_FILES]) {
       assert.deepEqual(serve(host, path).outcome, { file: path === "/" ? "/index.html" : path }, path);
     }
     for (const path of [...RESUME_PATHS, ...ANY_OTHER]) {
       assert.deepEqual(serve(host, path).outcome, RESUME, path);
     }
-    assert.deepEqual(serve(host, "/void").outcome, { redirect: 307, location: `https://${APP}/void` });
     for (const path of API_FUNCTIONS) {
       assert.deepEqual(serve(host, path).outcome, { fn: path }, path);
     }
@@ -105,6 +121,11 @@ for (const host of [SITE, PREVIEW]) {
   });
 }
 
+test(`${SITE} sends /void to the app host; a preview keeps it, as the page does`, () => {
+  assert.deepEqual(serve(SITE, "/void").outcome, { redirect: 307, location: `https://${APP}/void` });
+  assert.deepEqual(serve(PREVIEW, "/void").outcome, RESUME);
+});
+
 test(`${APP} sends every path but /void, the files /void needs and the API to the sandbox gate`, () => {
   for (const path of ["/", "/index.html", ...ANY_OTHER]) {
     assert.deepEqual(serve(APP, path).outcome, GATE, path);
@@ -114,7 +135,8 @@ test(`${APP} sends every path but /void, the files /void needs and the API to th
     assert.deepEqual(serve(APP, path).outcome, { file: path }, path);
   }
   for (const path of RESUME_PATHS) {
-    assert.deepEqual(serve(APP, path).outcome, { redirect: 308, location: `https://${SITE}${path}` }, path);
+    // 307, not 308: a browser may keep a 308, and the sandbox may want these paths one day.
+    assert.deepEqual(serve(APP, path).outcome, { redirect: 307, location: `https://${SITE}${path}` }, path);
   }
   for (const path of [...SIGN_IN_API, "/api/auth/anything"]) {
     assert.deepEqual(serve(APP, path).outcome, GATE, path);
@@ -145,7 +167,9 @@ test("every host rule names src/hosts.ts's production pair, by exact match", () 
   assert.ok(conditions.length > 0);
   for (const condition of conditions) {
     // A string value would be a regex (and adds ?host= to a rewrite); eq is an exact match.
-    assert.deepEqual(condition, { type: "host", value: { eq: APP } });
+    const { eq } = condition.value;
+    assert.ok(eq === APP || eq === SITE, JSON.stringify(condition));
+    assert.deepEqual(condition, { type: "host", value: { eq } });
   }
 });
 
@@ -167,14 +191,7 @@ test("every app path gets a CSP that keeps code same-origin and pins fetch origi
     }
   }
 
-  const csp = cspHeaders[0].value;
-  const entries = csp.split(";").map((directive): [string, string] => {
-    const [name, ...sources] = directive.trim().split(/\s+/);
-    return [name.toLowerCase(), sources.join(" ")];
-  });
-  const directives = new Map(entries);
-  // Browsers use a repeated directive's first copy; the Map keeps the last.
-  assert.equal(directives.size, entries.length, "repeated CSP directive");
+  const directives = cspDirectives(cspHeaders[0].value);
   assert.deepEqual(
     Object.fromEntries(
       ["script-src", "style-src", "connect-src", "object-src"].map((name) => [

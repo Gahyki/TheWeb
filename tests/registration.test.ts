@@ -116,7 +116,7 @@ describe("the registration routes", () => {
   });
 
   test("Better Auth's own allowlist also lets only the eight routes through", async () => {
-    const settings = parseAuthConfig(authEnv(), [ORIGIN]);
+    const settings = parseAuthConfig(authEnv());
     assert.ok("config" in settings);
     const httpAuth = createAuth(settings.config, memoryAdapter(emptyMemoryDb()));
     const send = (path: string, method = "POST") =>
@@ -136,7 +136,7 @@ describe("the registration routes", () => {
   });
 
   test("the password is hashed only after a correct code", async (t) => {
-    const settings = parseAuthConfig(authEnv(), [ORIGIN]);
+    const settings = parseAuthConfig(authEnv());
     assert.ok("config" in settings);
     const httpAuth = createAuth(settings.config, memoryAdapter(emptyMemoryDb()));
     const context = await httpAuth.$context;

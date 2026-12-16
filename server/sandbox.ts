@@ -30,6 +30,7 @@ export function createSandbox(getAuth: () => Auth | undefined, ownerEmail: strin
     response.setHeader("Content-Security-Policy", SANDBOX_CSP);
     response.setHeader("X-Robots-Tag", "noindex");
     response.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
+    // send keeps a Cache-Control that is already set, so the browser keeps none of the sandbox's files.
     response.setHeader("Cache-Control", "no-store");
     // /void is the resume's page; one that reaches the gate is misrouted, and must not redirect to itself.
     if ((request.method !== "GET" && request.method !== "HEAD") || request.path === "/void") {
@@ -56,22 +57,15 @@ export function createSandbox(getAuth: () => Auth | undefined, ownerEmail: strin
   });
 
   router.get("/", (_request, response, next) => {
-    response.setHeader("Cache-Control", "private, no-store");
     response.sendFile("index.html", { root: dir }, (error) => error && next(error));
   });
 
   router.use(
     SANDBOX_ASSETS,
-    (_request, response, next) => {
-      // Never kept by the browser, so a signed-out page can't load a copy without the gate. send keeps a Cache-Control that is already set.
-      response.setHeader("Cache-Control", "private, no-store");
-      next();
-    },
     express.static(join(dir, SANDBOX_ASSETS), { index: false, redirect: false, dotfiles: "ignore", fallthrough: true }),
   );
 
   router.use((_request, response) => {
-    response.setHeader("Cache-Control", "no-store");
     sendText(response, 404, "Not found.");
   });
 

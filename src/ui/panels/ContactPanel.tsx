@@ -78,11 +78,16 @@ export function ContactForm({ large = false }: { large?: boolean }) {
     return (
       <p className={`${large ? "text-sm" : "text-xs"} font-light text-white/60`}>
         Send a message from{" "}
-        <a href={page} target="_blank" rel="noopener" className="text-cyan-100/70 transition-colors hover:text-white">
+        <a
+          href={page}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="text-cyan-100/70 transition-colors hover:text-white focus:outline-hidden focus-visible:ring-1 focus-visible:ring-white/60"
+        >
           {new URL(page).host}
-          {ROUTE_PATHS.sun}
-        </a>{" "}
-        (opens a new tab).
+          {ROUTE_PATHS.sun} (opens a new tab)
+        </a>
+        .
       </p>
     );
   }

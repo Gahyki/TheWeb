@@ -79,7 +79,7 @@ export function parseOwnerEmail(value: string): string {
  * Reads the sign-in settings. All four unset means sign-in is simply off;
  * any of them set but incomplete or invalid is an error, and sign-in stays off.
  */
-export function parseAuthConfig(env: NodeJS.ProcessEnv, trustedOrigins: Iterable<string>): AuthConfigResult {
+export function parseAuthConfig(env: NodeJS.ProcessEnv): AuthConfigResult {
   const present = REQUIRED.filter((name) => env[name]);
   if (present.length === 0) {
     return { unset: true };
@@ -96,7 +96,7 @@ export function parseAuthConfig(env: NodeJS.ProcessEnv, trustedOrigins: Iterable
         secret: parseSecret(env.BETTER_AUTH_SECRET as string),
         databaseUrl: parseDatabaseUrl(env.DATABASE_URL as string),
         ownerEmail: parseOwnerEmail(env.AUTH_OWNER_EMAIL as string),
-        trustedOrigins: [...new Set([baseURL, ...trustedOrigins])],
+        trustedOrigins: [baseURL],
       },
     };
   } catch (error) {

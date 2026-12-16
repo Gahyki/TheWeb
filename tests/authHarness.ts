@@ -1,4 +1,4 @@
-import { createHmac, randomBytes } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
 import type { RequestListener } from "node:http";
 import type { BetterAuthOptions } from "better-auth";
@@ -11,6 +11,9 @@ import { REGISTER_FINISH_PATH, REGISTER_START_PATH, type RegisterStartResponse }
 import { type GlobalBudget, HOUR } from "../server/signInBudget.js";
 import { beginTotpEnrollment, createOwner, finishTotpEnrollment } from "../scripts/ownerSetup.js";
 import { serveAt, startApiServer } from "./apiServer.js";
+import { totpCode } from "./totp.js";
+
+export { totpCode };
 
 export const ORIGIN = "http://localhost:5173";
 export const OWNER_EMAIL = "owner@example.com";
@@ -40,22 +43,6 @@ export const migrations = async () => (await migrationFiles()).map((file) => fil
 /** The middle of the current clock hour, for a frozen clock that keys rows by the hour. */
 export const midHour = () => (Math.floor(Date.now() / HOUR) + 0.5) * HOUR;
 
-/** RFC 6238 code for an otpauth:// URI, as an authenticator app would compute it. */
-export function totpCode(uri: string, at = Date.now()) {
-  const secret = new URL(uri).searchParams.get("secret") ?? "";
-  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
-  let bits = "";
-  for (const char of secret.replace(/=+$/, "").toUpperCase()) {
-    bits += alphabet.indexOf(char).toString(2).padStart(5, "0");
-  }
-  const key = Buffer.from((bits.match(/.{8}/g) ?? []).map((byte) => Number.parseInt(byte, 2)));
-  const counter = Buffer.alloc(8);
-  counter.writeBigUInt64BE(BigInt(Math.floor(at / 1000 / 30)));
-  const digest = createHmac("sha1", key).update(counter).digest();
-  const offset = digest[digest.length - 1] & 0xf;
-  return ((digest.readUInt32BE(offset) & 0x7fffffff) % 1_000_000).toString().padStart(6, "0");
-}
-
 /** name=value pairs from Set-Cookie, skipping cookies being cleared. */
 export function cookiesOf(source: Response | Headers) {
   const headers = source instanceof Headers ? source : source.headers;
@@ -80,7 +67,7 @@ export async function startAuthApi(
   signInBudget = TEST_BUDGET,
   sendAlert?: SendAlert,
 ) {
-  const settings = parseAuthConfig(env, [ORIGIN]);
+  const settings = parseAuthConfig(env);
   if (!("config" in settings)) {
     throw new Error("Test auth settings are invalid.");
   }

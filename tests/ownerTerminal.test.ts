@@ -8,7 +8,7 @@ import { createAuth } from "../server/betterAuth.js";
 import { decryptTotpSecret } from "../server/totpSecret.js";
 import { DEFAULT_SITE, PASTE_SECRET } from "../scripts/ownerScript.js";
 import { UNREADABLE_SECRET_STOP } from "../scripts/ownerSetup.js";
-import { authEnv, OWNER_EMAIL, OWNER_PASSWORD, ORIGIN, startAuthApi, startLiveSite, totpCode } from "./authHarness.js";
+import { authEnv, OWNER_EMAIL, OWNER_PASSWORD, startAuthApi, startLiveSite, totpCode } from "./authHarness.js";
 import { freshDatabase, skipPostgres } from "./postgresHarness.js";
 
 /** A prompt, and what to type once the screen ends with it (a function answers from what is on screen). */
@@ -96,7 +96,7 @@ describe("the owner scripts on a terminal, with nothing exported", { skip: skipP
     const secret = randomBytes(32).toString("hex");
     const live = await startLiveSite(database.pool, { BETTER_AUTH_SECRET: secret });
     t.after(() => live.close());
-    const settings = parseAuthConfig({ ...authEnv(), BETTER_AUTH_SECRET: secret }, [ORIGIN]);
+    const settings = parseAuthConfig({ ...authEnv(), BETTER_AUTH_SECRET: secret });
     assert.ok("config" in settings);
     const auth = createAuth(settings.config, database.pool, "script");
     if (owner) {

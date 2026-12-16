@@ -21,22 +21,18 @@ function useRouterSync() {
     const unsubscribe = useSiteStore.subscribe((state, previous) => {
       const route = routeOf(state);
       if (route !== routeOf(previous)) {
+        // Scrolling, Back/Forward and the no-WebGL switch replace the entry; clicks and keys add one.
+        const replace = state.viewSource === "scroll" || traversing || (state.degraded && !previous.degraded);
         // The app host has only /void; the rest is the site's. A held registration closes in place, as leaving would lose it.
         if (host.role === "app" && route !== "blackHole" && shownRegistration() === null) {
-          window.location.assign(`${host.site}${ROUTE_PATHS[route]}`);
+          window.location[replace ? "replace" : "assign"](`${host.site}${ROUTE_PATHS[route]}`);
           return;
         }
         // Compare routes, not raw paths: a non-canonical URL (e.g. /contact/)
         // must not trigger a push after Back, which would kill forward
         // history mid-traversal.
         if (routeFromPath(window.location.pathname) !== route) {
-          // Scrolling through sections rewrites the URL without flooding
-          // history; clicks and keys still create real entries.
-          if (
-            state.viewSource === "scroll" ||
-            traversing ||
-            (state.degraded && !previous.degraded)
-          ) {
+          if (replace) {
             window.history.replaceState({}, "", ROUTE_PATHS[route]);
           } else {
             window.history.pushState({}, "", ROUTE_PATHS[route]);

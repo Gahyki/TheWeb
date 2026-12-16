@@ -114,7 +114,7 @@ export async function openScriptAuth(
     const settings = prompts.interactive
       ? await askSettings(prompts, env, { owner, secret }, openOnce)
       : await shellSettings(prompts, env, secret);
-    const parsed = parseAuthConfig(settings, []);
+    const parsed = parseAuthConfig(settings);
     if (!("config" in parsed)) {
       throw new Error(
         "error" in parsed ? parsed.error : "Set BETTER_AUTH_URL, BETTER_AUTH_SECRET, DATABASE_URL and AUTH_OWNER_EMAIL.",

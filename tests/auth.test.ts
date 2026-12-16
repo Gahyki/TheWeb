@@ -50,11 +50,11 @@ describe("auth settings", () => {
   const valid = authEnv();
 
   test("all four unset means sign-in is off, not an error", () => {
-    assert.deepEqual(parseAuthConfig({}, []), { unset: true });
+    assert.deepEqual(parseAuthConfig({}), { unset: true });
   });
 
   test("a partial setup is an error", () => {
-    const result = parseAuthConfig({ BETTER_AUTH_URL: "https://example.com" }, []);
+    const result = parseAuthConfig({ BETTER_AUTH_URL: "https://example.com" });
     assert.ok("error" in result);
     assert.match(result.error, /BETTER_AUTH_SECRET/);
   });
@@ -73,37 +73,34 @@ describe("auth settings", () => {
     ["AUTH_OWNER_EMAIL", "not-an-email"],
   ] as const) {
     test(`rejects ${name}=${value}`, () => {
-      assert.ok("error" in parseAuthConfig({ ...valid, [name]: value }, []));
+      assert.ok("error" in parseAuthConfig({ ...valid, [name]: value }));
     });
   }
 
   test("http is allowed for localhost and *.localhost only, and the database rule is unchanged", () => {
     for (const url of ["http://localhost:5173", "http://127.0.0.1:4173", "http://app.localhost:4176", "http://site.localhost"]) {
-      const result = parseAuthConfig({ ...valid, BETTER_AUTH_URL: url }, []);
+      const result = parseAuthConfig({ ...valid, BETTER_AUTH_URL: url });
       assert.ok("config" in result, url);
       assert.equal(result.config.baseURL, new URL(url).origin);
     }
     for (const url of ["http://app.localhost.example.com", "http://applocalhost", "http://localhost.example.com", "http://app.gahyki.com"]) {
-      const result = parseAuthConfig({ ...valid, BETTER_AUTH_URL: url }, []);
+      const result = parseAuthConfig({ ...valid, BETTER_AUTH_URL: url });
       assert.ok("error" in result, url);
       assert.match(result.error, /must use https/, url);
     }
-    assert.ok("error" in parseAuthConfig({ ...valid, DATABASE_URL: "postgres://user:pass@db.localhost/app" }, []));
+    assert.ok("error" in parseAuthConfig({ ...valid, DATABASE_URL: "postgres://user:pass@db.localhost/app" }));
   });
 
   test("remote databases get verified TLS; the owner email is normalized", () => {
-    const result = parseAuthConfig(
-      {
-        ...valid,
-        DATABASE_URL: "postgres://user:pass@db.example.com/app?sslmode=require",
-        AUTH_OWNER_EMAIL: " Owner@Example.com ",
-      },
-      ["http://127.0.0.1:5173"],
-    );
+    const result = parseAuthConfig({
+      ...valid,
+      DATABASE_URL: "postgres://user:pass@db.example.com/app?sslmode=require",
+      AUTH_OWNER_EMAIL: " Owner@Example.com ",
+    });
     assert.ok("config" in result);
     assert.equal(new URL(result.config.databaseUrl).searchParams.get("sslmode"), "verify-full");
     assert.equal(result.config.ownerEmail, "owner@example.com");
-    assert.deepEqual(result.config.trustedOrigins, [ORIGIN, "http://127.0.0.1:5173"]);
+    assert.deepEqual(result.config.trustedOrigins, [ORIGIN]);
   });
 });
 
@@ -241,7 +238,7 @@ describe("owner sign-in", () => {
   });
 
   test("Better Auth's own allowlist also refuses script-only endpoints", async () => {
-    const settings = parseAuthConfig(authEnv(), [ORIGIN]);
+    const settings = parseAuthConfig(authEnv());
     assert.ok("config" in settings);
     const httpAuth = createAuth(settings.config, memoryAdapter(emptyMemoryDb()));
     for (const path of ["/two-factor/enable", "/sign-up/email", "/change-password"]) {
@@ -451,7 +448,7 @@ describe("which sign-in requests reach the database", () => {
 
   for (const cookie of [undefined, "theme=dark", "__Secure-better-auth.two_factor=x", "better-auth.session_token=x"]) {
     test(`cookieless requests get Better Auth's own answers without it (${cookie ?? "no cookies"})`, async () => {
-      const settings = parseAuthConfig(env, [site]);
+      const settings = parseAuthConfig(env);
       assert.ok("config" in settings);
       const alone = createAuth(settings.config, memoryAdapter(emptyMemoryDb()));
       const before = database.connects();

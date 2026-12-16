@@ -1,26 +1,18 @@
 import { expect } from "@playwright/test";
+import { totpCode } from "../../tests/totp";
 import { waitForSunPhase } from "../helpers";
-import { APP, readAccounts, SITE, totpCode } from "./accounts";
-import { expectSandbox, test } from "./appHost";
+import { APP, newInvite, SITE } from "./accounts";
+import { expectSandbox, register, test } from "./appHost";
 
 test("a real invite registers, shows the backup codes until Sign in, then signs in to the sandbox", async ({ page }) => {
-  const [invite] = readAccounts().invites;
+  const invite = await newInvite();
   const password = "a long passphrase for the app host";
   await page.goto(`${SITE}/void#invite=${invite.token}`);
   await expect(page).toHaveURL(`${APP}/void`);
   await waitForSunPhase(page, "formed");
+  const key = await register(page, invite, password);
   const dialog = page.getByRole("dialog", { name: "Create account" });
-  await expect(dialog.getByLabel("Email")).toHaveValue(invite.email);
-  await dialog.getByLabel("Password", { exact: true }).fill(password);
-  await dialog.getByLabel("Repeat password").fill(password);
-  await dialog.getByRole("button", { name: "Continue" }).click();
-
-  const key = (await dialog.getByText(/^(?:[A-Z2-7]{4} )+[A-Z2-7]{1,4}$/).textContent()) ?? "";
-  await dialog.getByLabel("Code", { exact: true }).fill(totpCode(key));
-  await dialog.getByRole("button", { name: "Create account" }).click();
-
   const codes = dialog.getByRole("list", { name: "Backup codes" });
-  await expect(codes.getByRole("listitem")).toHaveCount(10);
   // Nothing moves on by itself: the codes stay until their Sign in.
   await page.waitForTimeout(1_500);
   await expect(page).toHaveURL(`${APP}/void`);

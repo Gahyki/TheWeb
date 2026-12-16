@@ -9,7 +9,7 @@ import { createAuth } from "../server/betterAuth.js";
 import { showQr, terminalPrompts } from "../scripts/ownerScript.js";
 import { createOwner, enrollTotp } from "../scripts/ownerSetup.js";
 import { renderTerminalQr } from "../scripts/terminalQr.js";
-import { authEnv, emptyMemoryDb, ORIGIN, OWNER_EMAIL, OWNER_PASSWORD, totpCode } from "./authHarness.js";
+import { authEnv, emptyMemoryDb, OWNER_EMAIL, OWNER_PASSWORD, totpCode } from "./authHarness.js";
 import { entryOf, readQr } from "./qrRead.js";
 
 const URI =
@@ -106,7 +106,7 @@ describe("the QR code in the terminal", () => {
   });
 
   test("owner:create shows it right after the 'Add this' line, for the key it enrolls, named Gahyki: and the email; the printed lines stay the same", async () => {
-    const settings = parseAuthConfig(authEnv(), [ORIGIN]);
+    const settings = parseAuthConfig(authEnv());
     assert.ok("config" in settings);
     const auth = createAuth(settings.config, memoryAdapter(emptyMemoryDb()), "script");
     await createOwner(auth, OWNER_EMAIL, OWNER_PASSWORD);

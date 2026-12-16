@@ -57,7 +57,7 @@ const notOwnerToCreate = (email: string) => ({
 });
 
 function scriptAuth(database: BetterAuthOptions["database"]) {
-  const settings = parseAuthConfig(authEnv(), [ORIGIN]);
+  const settings = parseAuthConfig(authEnv());
   assert.ok("config" in settings);
   return { auth: createAuth(settings.config, database, "script"), config: settings.config };
 }

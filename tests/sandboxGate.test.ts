@@ -22,6 +22,7 @@ import {
   OWNER_PASSWORD,
   totpCode,
 } from "./authHarness.js";
+import { cspDirectives } from "./csp.js";
 import { interceptedMemory, MEMBER_EMAIL } from "./registrationHarness.js";
 
 const env = authEnv();
@@ -132,6 +133,26 @@ function assertToSignIn(reply: Reply, label: string) {
 
 const PAGES = ["/", "/sandbox-assets/x.js", "/x", "/index.html", "/sandbox-assets/missing.js", "/system", "/apiary"];
 
+test("the sandbox's CSP allows only its own files, nothing inline, no plugins, base or framing", () => {
+  const directives = cspDirectives(SANDBOX_CSP);
+  const pinned = ["default-src", "script-src", "style-src", "connect-src", "form-action", "object-src", "base-uri", "frame-ancestors"];
+  assert.deepEqual(Object.fromEntries(pinned.map((name) => [name, directives.get(name)])), {
+    "default-src": "'self'",
+    "script-src": "'self'",
+    "style-src": "'self'",
+    "connect-src": "'self'",
+    "form-action": "'self'",
+    "object-src": "'none'",
+    "base-uri": "'none'",
+    "frame-ancestors": "'none'",
+  });
+  for (const [name, sources] of directives) {
+    for (const source of sources.split(" ").filter(Boolean)) {
+      assert.ok(source === "'self'" || source === "'none'" || (name === "img-src" && source === "data:"), `${name} ${source}`);
+    }
+  }
+});
+
 describe("the sandbox", () => {
   const db = emptyMemoryDb();
   const signedIn = rowsFor(db);
@@ -176,7 +197,7 @@ describe("the sandbox", () => {
       assert.equal(page.status, 200, label);
       assert.equal(page.body, PAGE, label);
       assert.match(String(page.headers["content-type"]), /^text\/html/, label);
-      assert.equal(page.headers["cache-control"], "private, no-store", label);
+      assert.equal(page.headers["cache-control"], "no-store", label);
       assertSandboxHeaders(page, label);
       const head = await raw(api.baseUrl, "/", { method: "HEAD", headers: { cookie } });
       assert.equal(head.status, 200, label);
@@ -186,7 +207,7 @@ describe("the sandbox", () => {
       assert.equal(script.status, 200, label);
       assert.equal(script.body, SCRIPT, label);
       assert.match(String(script.headers["content-type"]), /javascript/, label);
-      assert.equal(script.headers["cache-control"], "private, no-store", label);
+      assert.equal(script.headers["cache-control"], "no-store", label);
       assertSandboxHeaders(script, label);
       // Rechecking a held copy still meets the gate.
       const validators: Record<string, string>[] = [
@@ -413,7 +434,7 @@ describe("the sandbox after a real sign-in", () => {
 
   before(async () => {
     build = await sandboxBuild();
-    const settings = parseAuthConfig(env, []);
+    const settings = parseAuthConfig(env);
     assert.ok("config" in settings);
     scriptAuth = createAuth(settings.config, memoryAdapter(db), "script");
     api = await startApiServer(createApp({ env, authDatabase: memoryAdapter(db), sandboxDir: build.dir }));

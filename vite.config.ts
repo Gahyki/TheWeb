@@ -2,7 +2,7 @@ import type { IncomingMessage } from "node:http";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig, type Plugin } from "vite";
-import { HOST_PAIRS, hostRole } from "./src/hosts.ts";
+import { HOST_PAIRS, hostRole, vercelSource } from "./src/hosts.ts";
 import vercel from "./vercel.json" with { type: "json" };
 
 const apiTarget = process.env.API_PROXY_TARGET ?? "http://127.0.0.1:3001";
@@ -37,11 +37,11 @@ function servedByVite(request: IncomingMessage) {
   return !appHost || /^\/(?:void|favicon\.svg|robots\.txt|assets\/.+)$/.test(url.pathname);
 }
 
-/** vercel.json's rules for the app host alone, with their sources as tests/vercelConfig.test.ts reads them. */
+/** vercel.json's rules for the app host alone. */
 const appHostRules = <Rule extends { source: string; has?: { value: { eq: string } }[] }>(rules: Rule[]) =>
   rules
     .filter((rule) => rule.has?.some((condition) => condition.value.eq === HOST_PAIRS[0].app))
-    .map((rule) => ({ ...rule, pattern: new RegExp(`^${rule.source.replace(/:(\w+)\(/g, "(?:")}$`) }));
+    .map((rule) => ({ ...rule, pattern: vercelSource(rule.source) }));
 const toSite = appHostRules(vercel.redirects);
 const signInApi = appHostRules(vercel.rewrites).filter((rule) => rule.source.startsWith("/api/"));
 

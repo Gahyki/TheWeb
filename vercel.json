@@ -25,11 +25,11 @@
   "redirects": [
     {
       "source": "/void",
-      "missing": [
+      "has": [
         {
           "type": "host",
           "value": {
-            "eq": "app.gahyki.com"
+            "eq": "www.gahyki.com"
           }
         }
       ],
@@ -47,7 +47,7 @@
         }
       ],
       "destination": "https://www.gahyki.com/:page",
-      "permanent": true
+      "permanent": false
     }
   ],
   "rewrites": [

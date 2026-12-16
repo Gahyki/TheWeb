@@ -502,6 +502,13 @@ function ownerScopingTests(open: () => Promise<BetterAuthOptions["database"]>) {
           await assert.rejects(script(prompts, { owner, env: shell }), { message });
           assert.deepEqual(prompts.log, []);
         }
+        // owner:reset's yes or no can't supply these, so it isn't asked; yes needs no secret.
+        if (message !== "Missing BETTER_AUTH_SECRET.") {
+          const reset = typed([], false);
+          const secret = async (exported: string | undefined) => (await chooseResetSecret(reset, exported)).secret;
+          await assert.rejects(script(reset, { owner: "database", env: shell, secret }), { message });
+          assert.deepEqual(reset.log, []);
+        }
       }
       assert.deepEqual([connected, ended], [[], 0]);
     });
@@ -576,7 +583,7 @@ function ownerScopingTests(open: () => Promise<BetterAuthOptions["database"]>) {
       await assert.rejects(reset(typed(["no", ""]), { ...shell, BETTER_AUTH_SECRET: "too short" }), short);
     });
 
-    test("owner:reset off a terminal: no takes the shell's secret without asking for it, and is an error without one", async () => {
+    test("owner:reset off a terminal: no takes the shell's secret without asking for it, and a missing or wrong other setting stops before yes or no", async () => {
       const env = { BETTER_AUTH_URL: ORIGIN, DATABASE_URL_UNPOOLED: PASTED_DATABASE, AUTH_OWNER_EMAIL: OWNER_EMAIL };
       const choose = (prompts: ReturnType<typeof typed>, shell: NodeJS.ProcessEnv) =>
         script(prompts, { owner: "database", env: shell, secret: async (secret) => (await chooseResetSecret(prompts, secret)).secret });
@@ -589,8 +596,26 @@ function ownerScopingTests(open: () => Promise<BetterAuthOptions["database"]>) {
       assert.deepEqual(kept.log, [YES_NO]);
       const yes = typed(["yes"], false);
       assert.match((await choose(yes, env)).config.secret, /^[0-9a-f]{64}$/);
-      // Off a terminal the owner's email isn't read from the database.
-      await assert.rejects(choose(typed(["yes"], false), { ...env, AUTH_OWNER_EMAIL: undefined }), { message: "Missing AUTH_OWNER_EMAIL." });
+      // Yes ignores an exported secret that isn't valid; no checks it once it keeps it.
+      const short = { ...env, BETTER_AUTH_SECRET: "too short" };
+      assert.match((await choose(typed(["yes"], false), short)).config.secret, /^[0-9a-f]{64}$/);
+      const message = "BETTER_AUTH_SECRET must be a random value of at least 32 characters.";
+      await assert.rejects(choose(typed(["no"], false), short), { message });
+      // A wrong exported setting stops before yes or no, as a missing one does.
+      const wrong: [NodeJS.ProcessEnv, string][] = [
+        [{ ...env, BETTER_AUTH_URL: "http://example.com" }, "BETTER_AUTH_URL must use https (http is allowed only for localhost)."],
+        [{ ...env, DATABASE_URL_UNPOOLED: "mysql://root@db.example.com/site" }, "DATABASE_URL must be a postgres:// connection string."],
+        [{ ...env, AUTH_OWNER_EMAIL: "not an email" }, "AUTH_OWNER_EMAIL must be an email address."],
+      ];
+      for (const [shell, stop] of wrong) {
+        const stopped = typed([], false);
+        await assert.rejects(choose(stopped, shell), { message: stop });
+        assert.deepEqual(stopped.log, []);
+      }
+      // Off a terminal the owner's email isn't read from the database; the error names every unset setting.
+      const noEmail = typed([], false);
+      await assert.rejects(choose(noEmail, { ...env, AUTH_OWNER_EMAIL: undefined }), { message: "Missing BETTER_AUTH_SECRET, AUTH_OWNER_EMAIL." });
+      assert.deepEqual(noEmail.log, []);
     });
 
     test("the owner's email from the database is the one account with the owner role", async () => {

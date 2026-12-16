@@ -262,9 +262,12 @@ describe("the owner scripts on a terminal, with nothing exported", { skip: skipP
     // Ctrl-C at the first prompt stops it. stderr goes through the pipe too, so the lines keep their order.
     const piped = await onTerminal("sign-out-owner", [[URL_PROMPT, "\u0003"]], { through: "2>&1 | cat" });
     assert.ok(piped.shown.startsWith(`${URL_PROMPT}\nStopped.\n`), piped.shown);
-    const fromFile = await onTerminal("sign-out-owner", [], { through: "< /dev/null" });
-    exited(fromFile, 1);
-    assert.equal(fromFile.shown, "Error: Set BETTER_AUTH_URL, BETTER_AUTH_SECRET, DATABASE_URL and AUTH_OWNER_EMAIL.\n");
+    const missing = "Error: Set BETTER_AUTH_URL, BETTER_AUTH_SECRET, DATABASE_URL and AUTH_OWNER_EMAIL.\n";
+    for (const script of ["sign-out-owner", "reset-owner"]) {
+      const fromFile = await onTerminal(script, [], { through: "< /dev/null" });
+      exited(fromFile, 1);
+      assert.equal(fromFile.shown, missing);
+    }
   });
 
   test("npm run owner:reset, no: asks first, then for the secret hidden, keeps it, and stops with nothing changed for one that can't read the TOTP secret", async (t) => {

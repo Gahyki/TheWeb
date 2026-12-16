@@ -90,7 +90,10 @@ const postgres: Connect = (databaseUrl) => {
 export type ScriptOptions = {
   /** Where the owner's email comes from when AUTH_OWNER_EMAIL is unset: asked (owner:create), or the owner account's. */
   owner: "ask" | "database";
-  /** Decides BETTER_AUTH_SECRET in place of the shell's or a pasted one (owner:reset), first; it gets the shell's. */
+  /**
+   * Decides BETTER_AUTH_SECRET in place of the shell's or a pasted one (owner:reset); it gets the shell's. On a
+   * terminal it runs first; off one, once the other settings are exported and check out.
+   */
   secret?: (shell: string | undefined) => Promise<string | undefined>;
   env?: NodeJS.ProcessEnv;
   connect?: Connect;
@@ -110,12 +113,7 @@ export async function openScriptAuth(
   try {
     const settings = prompts.interactive
       ? await askSettings(prompts, env, { owner, secret }, openOnce)
-      : {
-          BETTER_AUTH_URL: env.BETTER_AUTH_URL,
-          BETTER_AUTH_SECRET: secret ? await secret(env.BETTER_AUTH_SECRET) : env.BETTER_AUTH_SECRET,
-          DATABASE_URL: await databaseUrlOf(env, prompts),
-          AUTH_OWNER_EMAIL: env.AUTH_OWNER_EMAIL,
-        };
+      : await shellSettings(prompts, env, secret);
     const parsed = parseAuthConfig(settings, []);
     if (!("config" in parsed)) {
       throw new Error(
@@ -135,18 +133,8 @@ export async function openScriptAuth(
   }
 }
 
-/**
- * On a terminal: checks the exported settings before any question, then asks for the others in this order:
- * BETTER_AUTH_URL, the database URL, the owner's email, BETTER_AUTH_SECRET. A `secret` callback (owner:reset) runs
- * before them.
- */
-async function askSettings(
-  prompts: ScriptPrompts,
-  env: NodeJS.ProcessEnv,
-  { owner, secret }: ScriptOptions,
-  open: Connect,
-) {
-  const { ask, say } = prompts;
+/** Checks the values exported in the shell. */
+function checkExported(env: NodeJS.ProcessEnv, secret: ScriptOptions["secret"]) {
   const exported: [string | undefined, (value: string) => string][] = [
     [env.BETTER_AUTH_URL, parseBaseUrl],
     [env.DATABASE_URL_UNPOOLED || env.DATABASE_URL, parseDatabaseUrl],
@@ -159,6 +147,39 @@ async function askSettings(
       parse(value);
     }
   }
+}
+
+/**
+ * Off a terminal: the shell's settings. owner:reset's yes or no can't supply the others, so it is asked only once
+ * they are exported and check out; a missing one is left to parseAuthConfig's error.
+ */
+async function shellSettings(prompts: ScriptPrompts, env: NodeJS.ProcessEnv, secret: ScriptOptions["secret"]) {
+  const settings: NodeJS.ProcessEnv = {
+    BETTER_AUTH_URL: env.BETTER_AUTH_URL,
+    BETTER_AUTH_SECRET: env.BETTER_AUTH_SECRET,
+    DATABASE_URL: await databaseUrlOf(env, prompts),
+    AUTH_OWNER_EMAIL: env.AUTH_OWNER_EMAIL,
+  };
+  if (secret && settings.BETTER_AUTH_URL && settings.DATABASE_URL && settings.AUTH_OWNER_EMAIL) {
+    checkExported(env, secret);
+    settings.BETTER_AUTH_SECRET = await secret(env.BETTER_AUTH_SECRET);
+  }
+  return settings;
+}
+
+/**
+ * On a terminal: checks the exported settings before any question, then asks for the others in this order:
+ * BETTER_AUTH_URL, the database URL, the owner's email, BETTER_AUTH_SECRET. A `secret` callback (owner:reset) runs
+ * before them.
+ */
+async function askSettings(
+  prompts: ScriptPrompts,
+  env: NodeJS.ProcessEnv,
+  { owner, secret }: ScriptOptions,
+  open: Connect,
+) {
+  const { ask, say } = prompts;
+  checkExported(env, secret);
   const settings: NodeJS.ProcessEnv = {
     BETTER_AUTH_URL: env.BETTER_AUTH_URL,
     BETTER_AUTH_SECRET: secret ? parseSecret((await secret(env.BETTER_AUTH_SECRET)) ?? "") : env.BETTER_AUTH_SECRET,

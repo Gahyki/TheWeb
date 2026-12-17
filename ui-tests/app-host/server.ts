@@ -60,7 +60,7 @@ const app = createApp({
   authDatabase: database,
   signInBudget: plenty,
   registerBudget: plenty,
-  // Never GitHub: the specs stub /api/github anyway.
+  // Never GitHub: most specs stub /api/github, and switch.spec runs without stubs to keep the HTTP cache on.
   githubFetch: () => Promise.reject(new Error("No network in the app-host tests.")),
   // The preview's build, as the landing, the same page it serves at /void.
   appDir: fileURLToPath(new URL(`../../${APP_BUILD_DIR}`, import.meta.url)),

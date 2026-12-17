@@ -10,9 +10,9 @@ import type { AccountRole } from "./registrationContract.js";
 export const SANDBOX_CSP =
   "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
 
-/** vercel.json's CSP, which the site's page runs under at /void; vercel.json's headers don't reach the landing. */
+/** vercel.json's CSP for the app host, which the site's page runs under at /void; vercel.json's headers don't reach the landing. */
 export const SITE_CSP =
-  "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests";
+  "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' https://www.gahyki.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests";
 
 /** Where vite.sandbox.config.ts puts the hashed files. */
 export const SANDBOX_ASSETS = "/sandbox-assets";

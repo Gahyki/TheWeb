@@ -1,6 +1,5 @@
 import { expect, test } from "@playwright/test";
-import vercel from "../../vercel.json" with { type: "json" };
-import { waitForArrival, waitForSunPhase } from "../helpers";
+import { deployedCsp, type Violation, waitForArrival, waitForSunPhase, watchCsp } from "../helpers";
 
 /**
  * Production smoke (the "prod" project): the built bundle under
@@ -8,34 +7,23 @@ import { waitForArrival, waitForSunPhase } from "../helpers";
  * real API.
  */
 
-type Violation = { directive: string; blocked: string };
-
-const DEPLOYED_CSP = vercel.headers
-  .flatMap((rule) => rule.headers)
-  .find((header) => header.key === "Content-Security-Policy")?.value;
+/** The prod project's host, 127.0.0.1, is neither of the pair's. */
+const DEPLOYED_CSP = deployedCsp("http://127.0.0.1");
 
 let errors: string[] = [];
+let violations: Violation[] = [];
 
 test.beforeEach(async ({ page }) => {
   errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
-  await page.addInitScript(() => {
-    const violations: Violation[] = [];
-    (window as unknown as { __csp: Violation[] }).__csp = violations;
-    document.addEventListener("securitypolicyviolation", (event) =>
-      violations.push({ directive: event.violatedDirective, blocked: event.blockedURI }),
-    );
-  });
+  violations = await watchCsp(page);
   // The real route would call GitHub.
   await page.route("**/api/github", (route) =>
     route.fulfill({ json: { repos: [], contributions: null } }),
   );
 });
 
-test.afterEach(async ({ page }) => {
-  const violations = await page.evaluate(
-    () => (window as unknown as { __csp: Violation[] }).__csp,
-  );
+test.afterEach(() => {
   expect(violations, "CSP violations").toEqual([]);
   expect(errors, "page errors").toEqual([]);
 });
@@ -52,6 +40,21 @@ test("the home page loads the vendor chunks and renders under the deployed CSP",
   expect(DEPLOYED_CSP).toBeTruthy();
   expect(response?.headers()["content-security-policy"]).toBe(DEPLOYED_CSP);
   await waitForArrival(page, "earth");
+
+  // Said before the stylesheet, so a frame drawn before it is dark, never white.
+  const scheme = await page.evaluate(() => {
+    const head = [...document.head.children];
+    const meta = head.findIndex((element) => element.matches('meta[name="color-scheme"][content="dark"]'));
+    const sample = document.createElement("div");
+    sample.style.backgroundColor = "Canvas";
+    document.body.append(sample);
+    const canvas = getComputedStyle(sample).backgroundColor;
+    sample.remove();
+    return { meta, stylesheet: head.findIndex((element) => element.matches('link[rel="stylesheet"]')), canvas };
+  });
+  expect(scheme.meta, "the color-scheme meta").toBeGreaterThanOrEqual(0);
+  expect(scheme.meta, "the color-scheme meta, before the stylesheet").toBeLessThan(scheme.stylesheet);
+  expect(scheme.canvas, "the browser's own page color").toBe("rgb(18, 18, 18)");
 
   const modules = await page
     .locator('script[type="module"], link[rel="modulepreload"]')

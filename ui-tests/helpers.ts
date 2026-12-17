@@ -3,6 +3,36 @@
 import { expect, type Locator, type Page } from "@playwright/test";
 import jsQR from "jsqr";
 import type { SceneState } from "../src/handOffMarker";
+import { forLocalPair, holdsOn } from "../src/hosts";
+import vercel from "../vercel.json" with { type: "json" };
+
+/** A CSP violation: the directive it broke and what it blocked. */
+export type Violation = { directive: string; blocked: string };
+
+/** Every CSP violation on each page of this tab from now on. */
+export async function watchCsp(page: Page) {
+  const violations: Violation[] = [];
+  await page.exposeFunction("__reportCsp", (violation: Violation) => violations.push(violation));
+  await page.addInitScript(() => {
+    document.addEventListener("securitypolicyviolation", (event) =>
+      (window as unknown as { __reportCsp: (violation: Violation) => void }).__reportCsp({
+        directive: event.effectiveDirective,
+        blocked: event.blockedURI,
+      }),
+    );
+  });
+  return violations;
+}
+
+/** vercel.json's CSP for `origin`'s host, with a local pair's origins in place of production's. */
+export function deployedCsp(origin: string) {
+  const url = new URL(origin);
+  const policy = vercel.headers
+    .filter((rule) => holdsOn(rule, url.hostname))
+    .flatMap((rule) => rule.headers)
+    .find(({ key }) => key === "Content-Security-Policy")?.value;
+  return policy === undefined ? undefined : forLocalPair(policy, url);
+}
 
 /** Mirror of the `window.__pose` test hook written by CameraDirector. */
 export type Pose = {
@@ -524,6 +554,10 @@ export type SunFrame = Pick<Sun, "phase" | "progress" | "infall" | "x" | "y" | "
   dim: Record<string, number> | null;
   /** Whether this page had asked for another page by then. */
   leaving: boolean;
+  /** When it was drawn, in ms since 1970, comparable across pages. */
+  at: number;
+  /** The opacity of the black a page fades through when it moves to the other host's, or null while there is none. */
+  curtain: number | null;
 };
 
 /**
@@ -551,7 +585,8 @@ export async function recordSunFrames(
     w.__sunFrames = frames;
     let current = w.__sun;
     let leaving = false;
-    navigation.addEventListener("navigate", (event) => {
+    // Absent where a test takes the Navigation API away; `leaving` then stays false.
+    window.navigation?.addEventListener("navigate", (event) => {
       leaving ||= !event.destination.sameDocument;
     });
     // Recorded at the write itself, so the form state is from the same moment
@@ -562,6 +597,7 @@ export async function recordSunFrames(
       set: (sun: Sun) => {
         current = sun;
         const form = document.querySelector<HTMLElement>('[role="dialog"]');
+        const curtain = document.querySelector("[data-curtain]");
         const frame: SunFrame = {
           phase: sun.phase,
           progress: sun.progress,
@@ -580,6 +616,8 @@ export async function recordSunFrames(
           hole: w.__hole ? w.__hole.ring && w.__hole.disk : null,
           dim: w.__dim ? { ...w.__dim } : null,
           leaving,
+          at: performance.timeOrigin + performance.now(),
+          curtain: curtain ? Number(getComputedStyle(curtain).opacity) : null,
         };
         if (send) {
           w.__sendSunFrame(frame);

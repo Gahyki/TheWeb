@@ -1,32 +1,17 @@
 import { readdirSync } from "node:fs";
 import { expect, type Page } from "@playwright/test";
-import vercel from "../../vercel.json" with { type: "json" };
 import { SANDBOX_CSP } from "../../server/appGate";
-import { waitForSunPhase } from "../helpers";
+import { deployedCsp, waitForSunPhase, watchCsp } from "../helpers";
 import { APP, newMember, PREVIEW_PORT, readOwner, SITE } from "./accounts";
 import { documentLoads, expectLanding, expectSandbox, signIn, test } from "./appHost";
 
-type Violation = { directive: string; blocked: string };
-
-const DEPLOYED_CSP = vercel.headers
-  .flatMap((rule) => rule.headers)
-  .find((header) => header.key === "Content-Security-Policy")?.value;
+const DEPLOYED_CSP = deployedCsp(APP);
 
 /** CSP violations on every page the test opens, and the origin of every request. */
 async function watch(page: Page) {
-  const violations: Violation[] = [];
   const origins = new Set<string>();
   page.on("request", (request) => origins.add(new URL(request.url()).origin));
-  await page.exposeFunction("__reportCsp", (violation: Violation) => violations.push(violation));
-  await page.addInitScript(() => {
-    document.addEventListener("securitypolicyviolation", (event) =>
-      (window as unknown as { __reportCsp: (violation: Violation) => void }).__reportCsp({
-        directive: event.violatedDirective,
-        blocked: event.blockedURI,
-      }),
-    );
-  });
-  return { violations, origins };
+  return { violations: await watchCsp(page), origins };
 }
 
 async function openVoid(page: Page) {

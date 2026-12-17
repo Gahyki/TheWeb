@@ -12,17 +12,51 @@ export const HOST_PAIRS = [
  */
 export type HostRole = { role: "site"; app: string } | { role: "app"; site: string } | { role: "single" };
 
-export function hostRole({ protocol, hostname, port }: { protocol: string; hostname: string; port: string }): HostRole {
-  const origin = (host: string) => `${protocol}//${host}${port ? `:${port}` : ""}`;
+type Address = { protocol: string; hostname: string; port: string };
+
+/** `host`'s origin, with the scheme and port of the address given. */
+const originOf = ({ protocol, port }: Address, host: string) => `${protocol}//${host}${port ? `:${port}` : ""}`;
+
+export function hostRole(location: Address): HostRole {
   for (const pair of HOST_PAIRS) {
-    if (hostname === pair.site) {
-      return { role: "site", app: origin(pair.app) };
+    if (location.hostname === pair.site) {
+      return { role: "site", app: originOf(location, pair.app) };
     }
-    if (hostname === pair.app) {
-      return { role: "app", site: origin(pair.site) };
+    if (location.hostname === pair.app) {
+      return { role: "app", site: originOf(location, pair.site) };
     }
   }
   return { role: "single" };
+}
+
+const [PRODUCTION, ...LOCAL] = HOST_PAIRS;
+
+/** The local pair `hostname` is one of, if any. */
+const localPairOf = (hostname: string) => LOCAL.find((pair) => hostname === pair.site || hostname === pair.app);
+
+/** The production host whose rules `hostname` gets: a local pair's host stands for production's of the same role; any other host for itself. */
+export function productionHost(hostname: string) {
+  const pair = localPairOf(hostname);
+  return pair ? (hostname === pair.site ? PRODUCTION.site : PRODUCTION.app) : hostname;
+}
+
+type HostCondition = { value: { eq: string } };
+
+/** Whether a vercel.json rule's host conditions hold on `hostname`, or on production's host for a local pair's. */
+export function holdsOn(rule: { has?: readonly HostCondition[]; missing?: readonly HostCondition[] }, hostname: string) {
+  const host = productionHost(hostname);
+  return (rule.has ?? []).every((condition) => condition.value.eq === host) && (rule.missing ?? []).every((condition) => condition.value.eq !== host);
+}
+
+/** `text` with production's origins swapped for those of the local pair `location` is on, with its scheme and port; as is on any other host. */
+export function forLocalPair(text: string, location: Address) {
+  const pair = localPairOf(location.hostname);
+  if (!pair) {
+    return text;
+  }
+  return text
+    .replaceAll(`https://${PRODUCTION.site}`, originOf(location, pair.site))
+    .replaceAll(`https://${PRODUCTION.app}`, originOf(location, pair.app));
 }
 
 /**

@@ -45,7 +45,7 @@ export async function runRoleScript(
     throw new Error(`${email} isn't a member or premium account; only those change role.`);
   }
   if (user.role === command.role) {
-    say(`${email} is already ${command.role}.`);
+    say(`${email} is already a ${command.role} account.`);
     return 0;
   }
   // Only a member or premium row changes, so this can never touch the owner's.
@@ -60,6 +60,6 @@ export async function runRoleScript(
   if (!updated) {
     throw new Error(`${email}'s account changed while this ran; nothing changed. Run the command again.`);
   }
-  say(`${email} is now ${command.role}; it was ${user.role}. Their sessions stay, and their next page uses the new role.`);
+  say(`${email} is now a ${command.role} account; it was a ${user.role} account. Their sessions stay, and their next page uses the new role.`);
   return 0;
 }

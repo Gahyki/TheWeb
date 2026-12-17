@@ -115,6 +115,7 @@ export async function createInvite(
   role: InviteRole = "member",
   now = Date.now(),
 ) {
+  // Before the cancel below, so a caller that gets past the type can't end the email's open invite.
   if (!isInviteRole(role)) {
     throw new Error("An invite is for a member or premium account; the owner can't be invited.");
   }

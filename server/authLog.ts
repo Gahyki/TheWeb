@@ -42,8 +42,6 @@ export const UNREADABLE_MEMBER_TOTP_SECRET =
   "Sign-in: BETTER_AUTH_SECRET can't read this member's TOTP secret; it isn't the secret used when they registered. See Members in docs/owner-sign-in.md.";
 export const UNREADABLE_PREMIUM_TOTP_SECRET =
   "Sign-in: BETTER_AUTH_SECRET can't read this premium account's TOTP secret; it isn't the secret used when they registered. See Members in docs/owner-sign-in.md.";
-/** Accounts whose codes send no email and take no wrong-code slot, by name: a code whose account isn't known still mails. */
-const NOT_OWNER: ReadonlySet<AccountRole | null> = new Set(["premium", "member"]);
 const REGISTERED: Readonly<Record<InviteRole, string>> = { member: "New member registered", premium: "New premium account registered" };
 
 export type SendAlert = (subject: string, text: string) => Promise<void>;
@@ -131,8 +129,8 @@ function alertFor(event: AuthEvent, answer: Answer, now: number, firstWrongCode:
         ` see Members in docs/owner-sign-in.md.\n\nEmail (from the invite): ${answer.email}${client}`,
     };
   }
-  // Premium accounts' and members' sign-ins send no email.
-  if (SECOND_FACTOR_PATHS.has(event.path) && event.status === 200 && !NOT_OWNER.has(event.account)) {
+  // Premium accounts' and members' sign-ins send no email; a code whose account isn't known still mails.
+  if (SECOND_FACTOR_PATHS.has(event.path) && event.status === 200 && !isInviteRole(event.account)) {
     const kind = event.path.endsWith("backup-code") ? "backup code" : "TOTP code";
     return { subject: "Owner sign-in", text: `A correct ${kind} was accepted at ${when}. ${recovery}${client}` };
   }
@@ -185,7 +183,7 @@ async function explainCodeCheckFault(auth: Auth, user: CodeStepUser) {
 export function createSignInLog(sendAlert: SendAlert | undefined, ownerEmail: string | undefined) {
   let prunedHour: number | undefined;
 
-  /** The account an answer is for, when it is known; never from a register body. */
+  /** The account an answer is for, when it is known. Never from a register request's body: a finished registration's role is its answer's, which the invite wrote. */
   async function accountOf(
     auth: Auth,
     request: Request,
@@ -238,7 +236,7 @@ export function createSignInLog(sendAlert: SendAlert | undefined, ownerEmail: st
     // Premium accounts' and members' wrong codes take no slot, so they can't quiet the owner's.
     const firstWrongCode =
       WRONG_CODE.has(event.code ?? "") &&
-      !NOT_OWNER.has(event.account) &&
+      !isInviteRole(event.account) &&
       (await takeSlot(adapter, slot, 1, hourEnd).catch((error: unknown) => {
         claimFailed(error);
         return true;

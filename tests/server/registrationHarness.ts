@@ -47,7 +47,7 @@ export function wrongCode(uri: string, at = Date.now()) {
   }
 }
 
-type Call = { model?: string; data?: Record<string, unknown>; where?: { field: string; value: unknown }[] };
+type Call = { model?: string; data?: Record<string, unknown>; where?: { field: string; value: unknown }[]; join?: Record<string, unknown> };
 /** Runs every adapter call, `inTransaction` or not, through `around`; return `call()` to let it through. */
 export type Around = (method: string, input: Call, call: () => Promise<unknown>, inTransaction: boolean) => Promise<unknown>;
 

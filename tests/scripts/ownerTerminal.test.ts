@@ -268,7 +268,8 @@ describe("the owner scripts on a terminal, with nothing exported", { skip: skipP
     exited(premium, 0);
     assert.equal(
       premium.shown,
-      `${settings}member@example.com is now premium; it was member. Their sessions stay, and their next page uses the new role.\n`,
+      `${settings}member@example.com is now a premium account; it was a member account. Their sessions stay, and their next` +
+        " page uses the new role.\n",
     );
     assert.deepEqual(await stored(), [{ name: "Premium", role: "premium" }]);
     const owner = await role([OWNER_EMAIL, "member"]);

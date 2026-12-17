@@ -1,4 +1,6 @@
+import { readdir } from "node:fs/promises";
 import { isAPIError } from "better-auth/api";
+import { Pool } from "pg";
 import type { AuthConfig } from "../server/authConfig.js";
 import type { Auth } from "../server/betterAuth.js";
 import { setupKeyOf } from "../server/registrationContract.js";
@@ -25,6 +27,26 @@ function cookieHeader(responseHeaders: Headers) {
   return new Headers({ cookie: cookies.join("; ") });
 }
 
+const TO_MIGRATE = "The database is missing a migration; run npm run db:migrate.";
+
+/** db/migrations/*.sql that a Postgres database's "schemaMigration" doesn't list; none without that table. */
+async function unappliedMigrations(database: unknown) {
+  if (!(database instanceof Pool)) {
+    return [];
+  }
+  let applied: Set<string>;
+  try {
+    applied = new Set((await database.query<{ name: string }>('select "name" from "schemaMigration"')).rows.map((row) => row.name));
+  } catch (error) {
+    if ((error as { code?: unknown }).code === "42P01") {
+      return [];
+    }
+    throw error;
+  }
+  const files = await readdir(new URL("../db/migrations/", import.meta.url));
+  return files.filter((name) => name.endsWith(".sql") && !applied.has(name)).sort();
+}
+
 /** The auth context, once the database has the schema this code expects. */
 async function checkedContext(auth: Auth) {
   const context = await auth.$context;
@@ -34,9 +56,14 @@ async function checkedContext(auth: Auth) {
     if (error instanceof Error && (error as { code?: unknown }).code === "SCHEMA_MISMATCH") {
       // Better Auth's own help names its CLI, not this repo's migrations.
       const [found] = error.message.split("\n\n  help:");
-      throw new Error(`The database is missing a migration; run npm run db:migrate.\n\n${found}`);
+      throw new Error(`${TO_MIGRATE}\n\n${found}`);
     }
     throw error;
+  }
+  // Better Auth's check sees only tables and columns, not a migration like 0004 that changes a check.
+  const missing = await unappliedMigrations(context.options.database);
+  if (missing.length > 0) {
+    throw new Error(`${TO_MIGRATE}\n\nNot applied yet: ${missing.join(", ")}.`);
   }
   return context;
 }
@@ -442,7 +469,7 @@ function newSecretWarning(members: number, premium: number) {
       ? "No members or premium accounts are registered, so no one else is locked out."
       : `${accounts.join(" and ")} can't sign in with it either, because their TOTP` +
         ` ${members + premium === 1 ? "secret needs" : "secrets need"} the old one: remove them and invite them again` +
-        " (Members in docs/owner-sign-in.md).";
+        " with the same role (Members in docs/owner-sign-in.md).";
   return (
     "\nWith a new BETTER_AUTH_SECRET, production can't check your new codes until Vercel has it. Once it does, every" +
     ` session ends, premium accounts' and members' too. ${lockedOut} An invitee who already started must open their link again.`

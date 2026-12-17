@@ -370,9 +370,13 @@ function ownerScopingTests(open: () => Promise<BetterAuthOptions["database"]>) {
 
     test("owner:reset with a new secret counts premium accounts with the members", async () => {
       const { internalAdapter } = await auth.$context;
-      const premium = await internalAdapter.createUser(
-        { email: "premium@example.com", name: "Premium", emailVerified: false, role: "premium", twoFactorEnabled: true },
-        { method: "email-password" },
+      const premium = await Promise.all(
+        ["premium@example.com", "premium.two@example.com"].map((email) =>
+          internalAdapter.createUser(
+            { email, name: "Premium", emailVerified: false, role: "premium", twoFactorEnabled: true },
+            { method: "email-password" },
+          ),
+        ),
       );
       const count = async (members: number) => {
         const secret = makeSecret();
@@ -387,11 +391,12 @@ function ownerScopingTests(open: () => Promise<BetterAuthOptions["database"]>) {
       await internalAdapter.deleteUser(memberIds[1] ?? "");
       assert.match(
         await count(1),
-        / every session ends, premium accounts' and members' too\. 1 member and 1 premium account can't sign in with it either, because their TOTP secrets need the old one: remove them and invite them again /,
+        / every session ends, premium accounts' and members' too\. 1 member and 2 premium accounts can't sign in with it either, because their TOTP secrets need the old one: remove them and invite them again with the same role \(Members in docs\/owner-sign-in\.md\)\. /,
       );
       await internalAdapter.deleteUser(memberIds[0] ?? "");
+      await internalAdapter.deleteUser(premium[1]?.id ?? "");
       assert.match(await count(0), / 1 premium account can't sign in with it either, because their TOTP secret needs the old one/);
-      await internalAdapter.deleteUser(premium.id);
+      await internalAdapter.deleteUser(premium[0]?.id ?? "");
       assert.match(await count(0), / No members or premium accounts are registered, so no one else is locked out\. /);
     });
 

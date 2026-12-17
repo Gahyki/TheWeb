@@ -9,6 +9,7 @@ import { registration } from "./registration.js";
 import {
   ACCOUNT_ROLES,
   type AccountRole,
+  isInviteRole,
   PASSWORD_MAX_LENGTH,
   PASSWORD_MIN_LENGTH,
   REGISTER_CHECK_PATH,
@@ -85,7 +86,7 @@ export function roleOf(user: { email: string; role?: unknown } | null | undefine
   if (user?.role === "owner") {
     return user.email === ownerEmail ? "owner" : null;
   }
-  return (user?.role === "premium" || user?.role === "member") && user.email !== ownerEmail ? user.role : null;
+  return user && isInviteRole(user.role) && user.email !== ownerEmail ? user.role : null;
 }
 
 /**

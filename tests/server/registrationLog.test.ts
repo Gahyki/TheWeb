@@ -330,6 +330,35 @@ describe("counted rows in the sign-in log", () => {
   });
 });
 
+describe("a sign-in log whose role read fails", () => {
+  test("still writes a correct password's row, with no account", async () => {
+    const db = emptyMemoryDb();
+    let failRead = false;
+    // Sign-in reads the user with its accounts; the log reads it alone.
+    const database = interceptedMemory(db, (method, input, call) =>
+      failRead && method === "findOne" && input.model === "user" && !input.join?.account
+        ? Promise.reject(new Error("Connection terminated unexpectedly"))
+        : call(),
+    );
+    const harness = await startRegistrationApi(database);
+    try {
+      await harness.setUpOwner();
+      const premium = await harness.register("premium@example.com", MEMBER_PASSWORD, "premium");
+      (db.authEvent as unknown as Row[]).length = 0;
+      failRead = true;
+      const answer = await harness.post("/sign-in/email", { email: premium.email, password: MEMBER_PASSWORD });
+      failRead = false;
+      assert.equal(answer.status, 200);
+      assert.deepEqual(
+        (db.authEvent as unknown as Row[]).map((row) => [row.path, row.status, row.account ?? null]),
+        [["/sign-in/email", 200, null]],
+      );
+    } finally {
+      await harness.api.close();
+    }
+  });
+});
+
 describe("working out a code check's user", () => {
   test("uses the very Request auth.handler got, and a made-up cookie reads nothing", async () => {
     const db = emptyMemoryDb();

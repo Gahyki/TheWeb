@@ -42,16 +42,16 @@ function roleTests(open: () => Promise<{ auth: Auth; users: () => Promise<Record
   test("premium makes a member premium, member makes them a member again, and the name follows", async () => {
     assert.deepEqual(await run(auth, [` ${MEMBER.toUpperCase()} `, "premium"]), {
       code: 0,
-      said: [`${MEMBER} is now premium; it was member. Their sessions stay, and their next page uses the new role.`],
+      said: [`${MEMBER} is now a premium account; it was a member account. Their sessions stay, and their next page uses the new role.`],
     });
     assert.deepEqual(await accounts(), [
       { email: MEMBER, name: "Premium", role: "premium" },
       { email: OWNER_EMAIL, name: "Owner", role: "owner" },
     ]);
-    assert.deepEqual(await run(auth, [MEMBER, "premium"]), { code: 0, said: [`${MEMBER} is already premium.`] });
+    assert.deepEqual(await run(auth, [MEMBER, "premium"]), { code: 0, said: [`${MEMBER} is already a premium account.`] });
     assert.deepEqual(await run(auth, [MEMBER, "member"]), {
       code: 0,
-      said: [`${MEMBER} is now member; it was premium. Their sessions stay, and their next page uses the new role.`],
+      said: [`${MEMBER} is now a member account; it was a premium account. Their sessions stay, and their next page uses the new role.`],
     });
     assert.deepEqual(await accounts(), [
       { email: MEMBER, name: "Member", role: "member" },

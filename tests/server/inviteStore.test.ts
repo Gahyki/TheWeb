@@ -68,11 +68,14 @@ function inviteStoreTests(open: () => Promise<{ auth: Auth; rows: Rows }>) {
   });
 
   test("the owner, a taken email, a non-email and an email sign-in refuses can't be invited, nor anyone as the owner", async () => {
+    // An open invite for the email, which the refused one leaves as it is.
+    await createInvite(context, OWNER_EMAIL, "someone@example.com", "member", NOW);
     const before = JSON.stringify(await rows());
     await assert.rejects(createInvite(context, OWNER_EMAIL, "someone@example.com", "owner" as InviteRole, NOW), {
       message: "An invite is for a member or premium account; the owner can't be invited.",
     });
     assert.equal(JSON.stringify(await rows()), before);
+    await cancelInvite(context, "someone@example.com", NOW);
     await assert.rejects(createInvite(context, OWNER_EMAIL, OWNER_EMAIL, "member", NOW), /owner/);
     await assert.rejects(createInvite(context, "someone@example.com", OWNER_EMAIL.toUpperCase(), "member", NOW), /already exists/);
     for (const email of ["not an email", "josé@example.com", "friend@example.c", "a!b@example.com"]) {

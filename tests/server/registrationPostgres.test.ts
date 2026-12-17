@@ -98,7 +98,7 @@ describe("registration on Postgres", { skip: skipPostgres }, () => {
     assert.equal((await api.me(ownerIn.cookie)).status, 200);
   });
 
-  test("a premium invite registers a premium account on Postgres, logged as premium; the docs' SQL signs it out and removes it", async () => {
+  test("a premium invite registers a premium account on Postgres, logged as premium; the docs' SQL shows its role, signs it out and removes it", async () => {
     assert.ok(harness && database);
     const email = "premium@example.com";
     const premium = await harness.register(email, MEMBER_PASSWORD, "premium");
@@ -110,8 +110,10 @@ describe("registration on Postgres", { skip: skipPostgres }, () => {
     const docs = await readFile(new URL("../../docs/owner-sign-in.md", import.meta.url), "utf8");
     const [signOut] = docs.match(/delete from "session" where [^`]*/) ?? [];
     const [remove] = docs.match(/delete from "user" where [^`]*/) ?? [];
-    assert.ok(signOut && remove, "the docs' SQL is missing");
+    const [role] = docs.match(/select "role" from "user" where [^`]*/) ?? [];
+    assert.ok(signOut && remove && role, "the docs' SQL is missing");
     const { pool } = database;
+    assert.deepEqual((await pool.query(role.replace("someone@example.com", "Premium@Example.com"))).rows, [{ role: "premium" }]);
     const run = async (sql: string, address: string) => (await pool.query(sql.replace("someone@example.com", address))).rowCount;
     assert.equal(await run(signOut, email), 1);
     assert.equal((await harness.me(signedIn.cookie)).status, 401);

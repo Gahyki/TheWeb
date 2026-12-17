@@ -1,6 +1,7 @@
 import { expect, type Page, type TestInfo } from "@playwright/test";
 import { totpCode } from "../../tests/helpers/totp";
 import { test as base, testWithoutStubs as baseWithoutStubs } from "../fixtures";
+import { expectSeen } from "../helpers";
 import { type Account, APP, type Invite } from "./accounts";
 
 let clients = 0;
@@ -35,7 +36,16 @@ export async function signIn(page: Page, account: Account) {
   await form.getByRole("button", { name: "Verify" }).click();
 }
 
-/** The landing at "/": the signed-in panel for `account`, its menu where the resume's tabs go, and none of the resume's chrome. */
+/** The landing's cards: a nav of links named by its "Apps" heading. */
+export const cards = (page: Page) => page.getByRole("navigation", { name: "Apps" });
+
+/** The card titled `title`, a link named by it. */
+export const card = (page: Page, title: string) => cards(page).getByRole("link", { name: title, exact: true });
+
+/** The Sandbox card's line. */
+export const SANDBOX_LINE = "A starter page for experiments.";
+
+/** The landing at "/": the signed-in panel for `account`, its cards after it, and none of the resume's chrome. */
 export async function expectLanding(page: Page, account: Pick<Account, "email">, role: "Owner" | "Premium" | "Member") {
   await expect(page).toHaveURL(`${APP}/`);
   const panel = page.getByRole("dialog", { name: "Account" });
@@ -43,8 +53,19 @@ export async function expectLanding(page: Page, account: Pick<Account, "email">,
   await expect(panel.getByText(account.email, { exact: true })).toBeVisible();
   await expect(panel.getByText(role, { exact: true })).toBeVisible();
   await expect(panel.getByRole("button", { name: "Sign out" })).toBeVisible();
-  await expect(page.getByRole("navigation", { name: "Menu" }).getByRole("link")).toHaveText(["Sandbox"]);
-  await expect(page.getByRole("navigation", { name: "Sections" })).toHaveCount(0);
+  await expect(panel.getByRole("heading", { name: "Apps" })).toBeVisible();
+  const apps = panel.getByRole("navigation", { name: "Apps" });
+  await expect(apps.getByRole("listitem")).toHaveCount(1);
+  const sandbox = apps.getByRole("link");
+  await expect(sandbox).toHaveAccessibleName("Sandbox");
+  await expect(sandbox).toHaveAccessibleDescription(SANDBOX_LINE);
+  await expect(sandbox).toHaveAttribute("href", "/sandbox");
+  const [title, line] = [sandbox.getByText("Sandbox", { exact: true }), sandbox.getByText(SANDBOX_LINE, { exact: true })];
+  await expect(title).toBeVisible();
+  await expect(line).toBeVisible();
+  await expectSeen(title, line);
+  // The Apps nav alone: neither the resume's tabs nor a menu.
+  await expect(page.getByRole("navigation")).toHaveCount(1);
   await expect(page.locator("[data-closer]")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "gahyki" })).toHaveAttribute("aria-current", "page");
   await expect(page).toHaveTitle("Gahyki");

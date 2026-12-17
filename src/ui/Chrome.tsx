@@ -1,16 +1,15 @@
 import { routeOf } from "../router";
 import { BODY_MAP, BODY_ORDER } from "../scene/config";
 import { useSiteStore } from "../state/store";
-import { LandingChrome } from "./landing/LandingChrome";
 import { MobileChrome } from "./mobile/MobileChrome";
-import { TOP_NAV, TOP_TAB, TopBar } from "./TopBar";
+import { TopBar } from "./TopBar";
 
-/** Persistent minimal chrome: wordmark, section nav, back affordance; on the app host's landing, the wordmark and its menu. */
+/** Persistent minimal chrome: wordmark, section nav, back affordance; on the app host's landing, the wordmark alone. */
 export function Chrome() {
   const isMobile = useSiteStore((state) => state.isMobile);
-  const landing = useSiteStore((state) => state.landing);
+  const landing = useSiteStore((state) => state.landing !== null);
   if (landing) {
-    return <LandingChrome menu={landing.menu} />;
+    return <TopBar />;
   }
   return isMobile ? <MobileChrome /> : <DesktopChrome />;
 }
@@ -23,14 +22,19 @@ function DesktopChrome() {
   return (
     <>
       <TopBar>
-        <nav aria-label="Sections" className={TOP_NAV}>
+        <nav
+          aria-label="Sections"
+          className="pointer-events-auto flex max-w-[72%] flex-wrap justify-end gap-x-4 gap-y-2 sm:max-w-none sm:gap-6"
+        >
           {BODY_ORDER.map((id) => (
             <button
               key={id}
               type="button"
               onClick={() => navigate(id)}
               aria-current={view === id ? "page" : undefined}
-              className={`${TOP_TAB} ${view === id ? "text-white" : "text-white/40 hover:text-white/80"}`}
+              className={`text-[10px] uppercase tracking-[0.3em] transition-colors duration-300 focus:outline-hidden focus-visible:ring-1 focus-visible:ring-white/60 ${
+                view === id ? "text-white" : "text-white/40 hover:text-white/80"
+              }`}
             >
               {BODY_MAP[id].sectionLabel}
             </button>

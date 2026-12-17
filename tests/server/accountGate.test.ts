@@ -4,7 +4,7 @@ import { after, before, describe, test } from "node:test";
 import { memoryAdapter } from "better-auth/adapters/memory";
 import { createApp } from "../../server/app.js";
 import { startApiServer } from "../helpers/apiServer.js";
-import { authEnv, emptyMemoryDb, OWNER_EMAIL } from "../helpers/authHarness.js";
+import { authEnv, emptyMemoryDb, OWNER_EMAIL, SANDBOX_MENU } from "../helpers/authHarness.js";
 import { interceptedMemory, MEMBER_EMAIL } from "./registrationHarness.js";
 
 const env = authEnv();
@@ -57,9 +57,9 @@ describe("/api/me", () => {
     t.mock.method(console, "warn", () => {});
     const other = "someone@example.com";
     for (const [account, expected] of [
-      [{ role: "owner", email: OWNER_EMAIL }, { email: OWNER_EMAIL, role: "owner", menu: [{ path: "/sandbox", label: "Sandbox" }] }],
-      [{ role: "member", email: MEMBER_EMAIL }, { email: MEMBER_EMAIL, role: "member", menu: [{ path: "/sandbox", label: "Sandbox" }] }],
-      [{ role: "premium", email: PREMIUM_EMAIL }, { email: PREMIUM_EMAIL, role: "premium", menu: [{ path: "/sandbox", label: "Sandbox" }] }],
+      [{ role: "owner", email: OWNER_EMAIL }, { email: OWNER_EMAIL, role: "owner", menu: SANDBOX_MENU }],
+      [{ role: "member", email: MEMBER_EMAIL }, { email: MEMBER_EMAIL, role: "member", menu: SANDBOX_MENU }],
+      [{ role: "premium", email: PREMIUM_EMAIL }, { email: PREMIUM_EMAIL, role: "premium", menu: SANDBOX_MENU }],
       [{ role: "owner", email: other }, "not_allowed"],
       [{ role: "member", email: OWNER_EMAIL }, "not_allowed"],
       [{ role: "premium", email: OWNER_EMAIL }, "not_allowed"],

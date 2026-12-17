@@ -3,7 +3,7 @@ import { expect, type Page } from "@playwright/test";
 import { SANDBOX_CSP } from "../../server/appGate";
 import { deployedCsp, waitForSunPhase, watchCsp } from "../helpers";
 import { APP, newMember, PREVIEW_PORT, readOwner, SITE } from "./accounts";
-import { documentLoads, expectLanding, expectSandbox, signIn, test } from "./appHost";
+import { card, documentLoads, expectLanding, expectSandbox, signIn, test } from "./appHost";
 
 const DEPLOYED_CSP = deployedCsp(APP);
 
@@ -43,7 +43,7 @@ for (const [who, role] of [
   ["owner", "Owner"],
   ["member", "Member"],
 ] as const) {
-  test(`the ${who} signs in at /void, lands on the landing, opens the sandbox from its menu, and Sign out ends it`, async ({
+  test(`the ${who} signs in at /void, lands on the landing, opens the sandbox from its card, and Sign out ends it`, async ({
     page,
   }) => {
     const account = who === "owner" ? readOwner() : await newMember();
@@ -64,7 +64,7 @@ for (const [who, role] of [
     await expectLanding(page, account, role);
 
     const sandbox = page.waitForResponse(`${APP}/sandbox`);
-    await page.getByRole("navigation", { name: "Menu" }).getByRole("link", { name: "Sandbox" }).click();
+    await card(page, "Sandbox").click();
     await expectSandbox(page, account, role);
     expect((await sandbox).headers()["content-security-policy"]).toBe(SANDBOX_CSP);
 

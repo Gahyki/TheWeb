@@ -15,7 +15,7 @@ import {
   setupKeyOf,
 } from "../../server/registrationContract.js";
 import { startApiServer } from "../helpers/apiServer.js";
-import { authEnv, emptyMemoryDb, ORIGIN, OWNER_EMAIL, OWNER_PASSWORD, totpCode } from "../helpers/authHarness.js";
+import { authEnv, emptyMemoryDb, ORIGIN, OWNER_EMAIL, OWNER_PASSWORD, SANDBOX_MENU, totpCode } from "../helpers/authHarness.js";
 import { entryOf } from "../helpers/qrRead.js";
 import {
   checkCancelWhileInUse,
@@ -298,7 +298,7 @@ describe("the registration routes", () => {
     assert.equal(totp.second.status, 200);
     const me = await harness.me(totp.cookie);
     assert.equal(me.status, 200);
-    assert.deepEqual(await me.json(), { email: MEMBER_EMAIL, role: "member", menu: [{ path: "/sandbox", label: "Sandbox" }] });
+    assert.deepEqual(await me.json(), { email: MEMBER_EMAIL, role: "member", menu: SANDBOX_MENU });
     const session = await fetch(`${harness.api.baseUrl}/api/auth/get-session`, { headers: { cookie: totp.cookie } });
     assert.equal((await session.json())?.user?.role, "member");
 
@@ -333,7 +333,7 @@ describe("the registration routes", () => {
       assert.deepEqual(await (await harness.me(signedIn.cookie)).json(), {
         email,
         role: "premium",
-        menu: [{ path: "/sandbox", label: "Sandbox" }],
+        menu: SANDBOX_MENU,
       });
     }
   });
@@ -491,14 +491,14 @@ describe("the registration routes", () => {
     }
     assert.equal(ownerRows(), before);
     const me = await harness.me(owner.cookie);
-    assert.deepEqual(await me.json(), { email: OWNER_EMAIL, role: "owner", menu: [{ path: "/sandbox", label: "Sandbox" }] });
+    assert.deepEqual(await me.json(), { email: OWNER_EMAIL, role: "owner", menu: SANDBOX_MENU });
     // The owner's key still signs in; the member's is the member's own.
     assert.equal(
       (await harness.signIn(OWNER_EMAIL, OWNER_PASSWORD, { path: "/two-factor/verify-totp", code: totpCode(ownerURI) })).second.status,
       200,
     );
     const member = await harness.signIn(email, MEMBER_PASSWORD, { path: "/two-factor/verify-totp", code: totpCode(totpURI) });
-    assert.deepEqual(await (await harness.me(member.cookie)).json(), { email, role: "member", menu: [{ path: "/sandbox", label: "Sandbox" }] });
+    assert.deepEqual(await (await harness.me(member.cookie)).json(), { email, role: "member", menu: SANDBOX_MENU });
   });
 
   test("a cross-site, origin-less or navigating request is 403 before the invite is read", async () => {

@@ -1,5 +1,4 @@
 import { create } from "zustand";
-import type { MenuItem } from "../../server/registrationContract.js";
 
 export type BodyId = "sun" | "saturn" | "jupiter" | "mars" | "earth";
 export type View = "overview" | BodyId;
@@ -30,10 +29,10 @@ type SiteState = {
   degraded: boolean;
   blackHole: BlackHole;
   /**
-   * The app host's landing at "/", with the menu /api/me sent; with no menu, at "/" or /void as it opens,
-   * while /api/me answers. It keeps the black hole open, but /void's way out still plays.
+   * The app host's landing at "/", or at "/" or /void as it opens, while /api/me answers.
+   * It keeps the black hole open, but /void's way out still plays.
    */
-  landing: { at: "/" | "/void"; menu: readonly MenuItem[] } | null;
+  landing: { at: "/" | "/void" } | null;
   /** Counts the times a landing the browser kept showed again; each mounts the sign-in afresh, which checks /api/me. */
   landingRechecks: number;
   navigate: (view: View) => void;

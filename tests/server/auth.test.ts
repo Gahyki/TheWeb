@@ -41,6 +41,7 @@ import {
   ownerAnswers,
   printedRecord,
   resetPrompts,
+  SANDBOX_MENU,
   startAuthApi,
   totpCode,
 } from "../helpers/authHarness.js";
@@ -182,7 +183,7 @@ describe("owner sign-in", () => {
     assert.equal(second.status, 200);
     const response = await harness.me(cookieHeader(cookies));
     assert.equal(response.status, 200);
-    assert.deepEqual(await response.json(), { email: OWNER_EMAIL, role: "owner", menu: [{ path: "/sandbox", label: "Sandbox" }] });
+    assert.deepEqual(await response.json(), { email: OWNER_EMAIL, role: "owner", menu: SANDBOX_MENU });
   });
 
   test("password + backup code reaches /api/me, and each code works once", async () => {

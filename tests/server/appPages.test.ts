@@ -15,22 +15,16 @@ test("every account role is ranked: member, then premium, then owner, and each o
   });
 });
 
-test("the menu is each role's pages, in the list's order", () => {
+test("the menu is each role's pages, in the list's order, each as its card: a link to the page, its title and its line", () => {
   const pages: AppPage[] = [
-    { path: "/a", label: "A", minimumRole: "owner" },
-    { path: "/b", label: "B", minimumRole: "member" },
-    { path: "/c", label: "C", minimumRole: "premium" },
+    { path: "/a", label: "A", description: "Line A.", minimumRole: "owner" },
+    { path: "/b", label: "B", description: "Line B.", minimumRole: "member" },
+    { path: "/c", label: "C", description: "Line C.", minimumRole: "premium" },
   ];
-  assert.deepEqual(menuFor("member", pages), [{ path: "/b", label: "B" }]);
-  assert.deepEqual(menuFor("premium", pages), [
-    { path: "/b", label: "B" },
-    { path: "/c", label: "C" },
-  ]);
-  assert.deepEqual(menuFor("owner", pages), [
-    { path: "/a", label: "A" },
-    { path: "/b", label: "B" },
-    { path: "/c", label: "C" },
-  ]);
+  const card = (name: string) => ({ href: `/${name.toLowerCase()}`, label: name, description: `Line ${name}.` });
+  assert.deepEqual(menuFor("member", pages), [card("B")]);
+  assert.deepEqual(menuFor("premium", pages), [card("B"), card("C")]);
+  assert.deepEqual(menuFor("owner", pages), [card("A"), card("B"), card("C")]);
   assert.deepEqual(menuFor("owner", []), []);
 });
 
@@ -42,11 +36,17 @@ test("a page is found only at its exact path", () => {
 });
 
 test("today the sandbox is the first page, and every page opens for members, so premium accounts see what members see", () => {
-  assert.deepEqual(APP_PAGES[0], { path: "/sandbox", label: "Sandbox", minimumRole: "member" });
+  assert.deepEqual(APP_PAGES[0], {
+    path: "/sandbox",
+    label: "Sandbox",
+    description: "A starter page for experiments.",
+    minimumRole: "member",
+  });
   assert.deepEqual(
     APP_PAGES.filter((page) => page.minimumRole !== "member"),
     [],
   );
+  assert.deepEqual(menuFor("premium"), menuFor("member"));
 });
 
 test("no page sits at the landing, /void, the resume's paths or the API", () => {
@@ -55,5 +55,17 @@ test("no page sits at the landing, /void, the resume's paths or the API", () => 
     assert.match(path, /^\/[a-z][a-z0-9-]*$/, path);
     assert.ok(!taken.has(path) && path !== "/api", path);
     assert.equal(APP_PAGES.filter((page) => page.path === path).length, 1, path);
+  }
+});
+
+test("every page's card has a title of at most 16 characters and a line of at most 32, about one line of a desktop or phone card", () => {
+  for (const { path, label, description } of APP_PAGES) {
+    for (const text of [label, description]) {
+      // "." stops at a line break: one line, with no space at either end.
+      assert.match(text, /^\S(?:.*\S)?$/, path);
+    }
+    // In a wide fallback font, one line each in a desktop card, an upright 320px phone's, and a phone's on its side
+    // from 640px wide; on a 568px-wide phone on its side, the line can take two.
+    assert.ok(label.length <= 16 && description.length <= 32, path);
   }
 });

@@ -1,5 +1,4 @@
-// The app host's landing at "/": the black hole, the signed-in panel and the account's menu, in the page /void loads.
-import type { MenuItem } from "../../../server/registrationContract.js";
+// The app host's landing at "/": the black hole and the signed-in panel with the account's cards, in the page /void loads.
 import { hostRole } from "../../hosts";
 import { ROUTE_PATHS, ROUTE_TITLES, routeFromPath } from "../../router";
 import { useSiteStore } from "../../state/store";
@@ -13,7 +12,7 @@ const atLanding = () => useSiteStore.getState().landing?.at === LANDING_PATH;
 
 /**
  * The path main.tsx routes by. On the app host, "/" and /void, as the site's sun opens it too, and /void
- * opened again in this page show the black hole with the landing's chrome (no menu yet) until /api/me
+ * opened again in this page show the black hole with the landing's chrome, the wordmark alone, until /api/me
  * answers (SignInDialog caps the wait), so a signed-in account doesn't see the form or the resume's tabs
  * first; an invite link's registration ends that at once.
  */
@@ -22,7 +21,7 @@ export function bootLanding(location: Location) {
   if (hostRole(location).role !== "app" || (!landing && routeFromPath(location.pathname) !== "blackHole")) {
     return location.pathname;
   }
-  useSiteStore.setState({ landing: { at: landing ? LANDING_PATH : "/void", menu: [] } });
+  useSiteStore.setState({ landing: { at: landing ? LANDING_PATH : "/void" } });
   subscribeRegistration(() => {
     if (shownRegistration() !== null && useSiteStore.getState().landing) {
       leaveLanding();
@@ -30,7 +29,7 @@ export function bootLanding(location: Location) {
   });
   useSiteStore.subscribe((state, previous) => {
     if (previous.blackHole === "off" && state.blackHole !== "off" && !state.landing && shownRegistration() === null) {
-      useSiteStore.setState({ landing: { at: "/void", menu: [] } });
+      useSiteStore.setState({ landing: { at: "/void" } });
     }
   });
   // Capture, so they run before App's handlers.
@@ -53,10 +52,7 @@ function keepLanding(event: PopStateEvent | PageTransitionEvent) {
     }
     event.stopImmediatePropagation();
     if ("persisted" in event) {
-      useSiteStore.setState((state) => ({
-        landing: { at: LANDING_PATH, menu: [] },
-        landingRechecks: state.landingRechecks + 1,
-      }));
+      useSiteStore.setState((state) => ({ landingRechecks: state.landingRechecks + 1 }));
     }
   } else if (window.location.pathname === LANDING_PATH) {
     window.history.replaceState({}, "", ROUTE_PATHS.blackHole);
@@ -64,8 +60,8 @@ function keepLanding(event: PopStateEvent | PageTransitionEvent) {
 }
 
 /** Signed in on the app host: the landing takes /void's place, in this page and its history entry. */
-export function showLanding({ menu }: { menu: readonly MenuItem[] }) {
-  useSiteStore.setState({ landing: { at: LANDING_PATH, menu } });
+export function showLanding() {
+  useSiteStore.setState({ landing: { at: LANDING_PATH } });
   if (window.location.pathname !== LANDING_PATH) {
     window.history.replaceState({}, "", LANDING_PATH);
   }

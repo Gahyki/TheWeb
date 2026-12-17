@@ -4,7 +4,7 @@ import { after, afterEach, beforeEach, describe, test } from "node:test";
 import { inspect } from "node:util";
 import { listInvites, newInviteToken, type OpenInvite, readInvite } from "../../server/inviteStore.js";
 import { REGISTER_FINISH_PATH, REGISTER_START_PATH, setupKeyOf } from "../../server/registrationContract.js";
-import { authEnv, cookieHeader, cookiesOf, OWNER_EMAIL, OWNER_PASSWORD, totpCode } from "../helpers/authHarness.js";
+import { authEnv, cookieHeader, cookiesOf, OWNER_EMAIL, OWNER_PASSWORD, SANDBOX_MENU, totpCode } from "../helpers/authHarness.js";
 import { freshDatabase, skipPostgres } from "../helpers/postgresHarness.js";
 import {
   checkCancelWhileInUse,
@@ -49,7 +49,7 @@ describe("registration on Postgres", { skip: skipPostgres }, () => {
     assert.deepEqual(await query('select "role" from "user" order by "role"'), [{ role: "member" }, { role: "owner" }]);
     assert.deepEqual(await query(`select "id" from "verification" where "value" like '{"kind":"invite",%'`), []);
     const signedIn = await harness.signIn(member.email, member.password, { path: "/two-factor/verify-totp", code: totpCode(member.totpURI) });
-    assert.deepEqual(await (await harness.me(signedIn.cookie)).json(), { email: MEMBER_EMAIL, role: "member", menu: [{ path: "/sandbox", label: "Sandbox" }] });
+    assert.deepEqual(await (await harness.me(signedIn.cookie)).json(), { email: MEMBER_EMAIL, role: "member", menu: SANDBOX_MENU });
     const backup = await harness.signIn(member.email, member.password, { path: "/two-factor/verify-backup-code", code: member.backupCodes[0] });
     assert.equal((await harness.me(backup.cookie)).status, 200);
     const events = await query(`select "path", "status", "account" from "authEvent" where "path" like '/register/%' order by "createdAt"`);
@@ -105,7 +105,7 @@ describe("registration on Postgres", { skip: skipPostgres }, () => {
     assert.deepEqual(await accounts(email), [{ role: "premium", twoFactorEnabled: true, verified: true, providerId: "credential" }]);
     assert.deepEqual(await query(`select "account" from "authEvent" where "path" = '/register/finish'`), [{ account: "premium" }]);
     const signedIn = await harness.signIn(email, MEMBER_PASSWORD, { path: "/two-factor/verify-totp", code: totpCode(premium.totpURI) });
-    assert.deepEqual(await (await harness.me(signedIn.cookie)).json(), { email, role: "premium", menu: [{ path: "/sandbox", label: "Sandbox" }] });
+    assert.deepEqual(await (await harness.me(signedIn.cookie)).json(), { email, role: "premium", menu: SANDBOX_MENU });
 
     const docs = await readFile(new URL("../../docs/owner-sign-in.md", import.meta.url), "utf8");
     const [signOut] = docs.match(/delete from "session" where [^`]*/) ?? [];

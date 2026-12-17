@@ -56,11 +56,14 @@ type Fields = { twoFactorRedirect: boolean; email: string | null; role: AccountR
 /** A path on this host: one "/", then no "/" or "\", and no space or control character, which a URL may drop. */
 const HOST_PATH = /^\/(?![/\\])[^\s\p{Cc}]*$/u;
 
-/** /api/me's menu items with a label and a path on this host. */
+/** /api/me's menu items with a label, a description and a link to a path on this host. */
 const menuOf = (value: unknown): MenuItem[] =>
   (Array.isArray(value) ? value : []).flatMap((item: Partial<Record<keyof MenuItem, unknown>> | null) =>
-    typeof item?.label === "string" && typeof item.path === "string" && HOST_PATH.test(item.path)
-      ? [{ path: item.path, label: item.label }]
+    typeof item?.label === "string" &&
+    typeof item.description === "string" &&
+    typeof item.href === "string" &&
+    HOST_PATH.test(item.href)
+      ? [{ href: item.href, label: item.label, description: item.description }]
       : [],
   );
 

@@ -1,7 +1,7 @@
 import { expect, type Page, type Route } from "@playwright/test";
 import { waitForSunPhase } from "../helpers";
 import { APP, newMember } from "./accounts";
-import { expectLanding, expectSandbox, signIn, test } from "./appHost";
+import { card, expectLanding, expectSandbox, signIn, test } from "./appHost";
 
 async function openSandbox(page: Page) {
   const member = await newMember();
@@ -9,7 +9,7 @@ async function openSandbox(page: Page) {
   await waitForSunPhase(page, "formed");
   await signIn(page, member);
   await expectLanding(page, member, "Member");
-  await page.getByRole("navigation", { name: "Menu" }).getByRole("link", { name: "Sandbox" }).click();
+  await card(page, "Sandbox").click();
   await expectSandbox(page, member, "Member");
   return member;
 }

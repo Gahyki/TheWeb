@@ -14,8 +14,8 @@ export const isInviteRole = (value: unknown): value is InviteRole => INVITE_ROLE
 /** How the pages name each role. */
 export const ROLE_LABELS: Readonly<Record<AccountRole, string>> = { owner: "Owner", premium: "Premium", member: "Member" };
 
-/** An app-host page the account may open, as its menu lists it. */
-export type MenuItem = { path: string; label: string };
+/** An item of the account's menu: an app it may open, which the app host's landing shows as a card with its title and one line. `href` is a path on the app host; the page takes nothing else yet. */
+export type MenuItem = { href: string; label: string; description: string };
 
 /** GET /api/me's 200 body; `menu` is server/appPages.ts's list for the role. */
 export type MeResponse = { email: string; role: AccountRole; menu: MenuItem[] };

@@ -2,18 +2,13 @@ import type { IncomingMessage } from "node:http";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig, type Plugin } from "vite";
-import { HOST_PAIRS, hostRole, vercelDestination, vercelSource } from "./src/hosts.ts";
+import { forLocalPair, HOST_PAIRS, holdsOn, hostRole, vercelDestination, vercelSource } from "./src/hosts.ts";
 import vercel from "./vercel.json" with { type: "json" };
 
 const apiTarget = process.env.API_PROXY_TARGET ?? "http://127.0.0.1:3001";
 
-/** vercel.json's site-wide response headers (not its per-host ones), so `vite preview` serves the deployed CSP. */
-const deployedHeaders = Object.fromEntries(
-  vercel.headers
-    .filter((rule) => rule.source === "/(.*)" && !("has" in rule) && !("missing" in rule))
-    .flatMap((rule) => rule.headers)
-    .map(({ key, value }) => [key, value]),
-);
+/** vercel.json's header rules, so `vite preview` serves the deployed CSP and caching. */
+const deployedHeaders = vercel.headers.map((rule) => ({ rule, pattern: vercelSource(rule.source) }));
 
 /** The address the request was sent to, or null when its Host can't be read. */
 function addressOf(request: IncomingMessage) {
@@ -45,23 +40,21 @@ const toSite = appHostRules(vercel.redirects);
 const signInApi = appHostRules(vercel.rewrites)
   .filter((rule) => rule.source.startsWith("/api/"))
   .map((rule) => vercelSource(rule.source));
-const PRODUCTION_SITE = `https://${HOST_PAIRS[0].site}`;
 
-/** The app host's redirect for `path`, with production's site swapped for the local `site`, or undefined. */
-function siteRedirect(path: string, site: string) {
+/** The app host's redirect for `url`, to its local pair's site, or undefined. */
+function siteRedirect(url: URL) {
   for (const rule of toSite) {
-    const location = vercelDestination(rule, path);
+    const location = vercelDestination(rule, url.pathname);
     if (location !== null) {
-      const target = URL.parse(location);
-      const local = target?.origin === PRODUCTION_SITE && `${site}${target.pathname}${target.search}${target.hash}`;
-      return { status: rule.permanent ? 308 : 307, location: local || location };
+      return { status: rule.permanent ? 308 : 307, location: forLocalPair(location, url) };
     }
   }
 }
 
 /**
  * The rest of the split, ahead of the proxy: an app host sends the resume's pages to its site, and a
- * site host has no sign-in API, as vercel.json's redirects and app-host-only rewrites have it.
+ * site host has no sign-in API, as vercel.json's redirects and app-host-only rewrites have it. What
+ * Vite answers gets vercel.json's headers.
  */
 const hostRules: Plugin = {
   name: "host-rules",
@@ -70,12 +63,20 @@ const hostRules: Plugin = {
       const url = addressOf(request);
       const host = url ? hostRole(url) : undefined;
       const path = url?.pathname ?? "";
-      const redirect = host?.role === "app" ? siteRedirect(path, host.site) : undefined;
+      const redirect = url && host?.role === "app" ? siteRedirect(url) : undefined;
       if (redirect) {
         response.writeHead(redirect.status, { Location: redirect.location }).end();
       } else if (host?.role === "site" && signInApi.some((pattern) => pattern.test(path))) {
         response.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" }).end("Not found.");
       } else {
+        if (url && servedByVite(request) && !/^\/api(?:\/|$)/.test(path)) {
+          for (const { rule } of deployedHeaders.filter(({ rule, pattern }) => pattern.test(path) && holdsOn(rule, url.hostname))) {
+            for (const { key, value } of rule.headers) {
+              // The local pair's CSP names its own origins.
+              response.setHeader(key, forLocalPair(value, url));
+            }
+          }
+        }
         next();
       }
     });
@@ -123,7 +124,6 @@ export default defineConfig({
   preview: {
     // Vercel sends no CORS headers; these add Vary: Origin, which changes what the browser reuses from its cache.
     cors: false,
-    headers: deployedHeaders,
     // In order: the first key that matches wins.
     proxy: {
       "/api": apiTarget,
@@ -131,6 +131,15 @@ export default defineConfig({
         target: apiTarget,
         changeOrigin: true,
         bypass: (request) => (servedByVite(request) ? request.url : undefined),
+        // The gate's CSP for the landing names production's hosts; the local pair's names its own.
+        configure: (proxy) =>
+          proxy.on("proxyRes", (proxied, request) => {
+            const url = addressOf(request);
+            const policy = proxied.headers["content-security-policy"];
+            if (url && typeof policy === "string") {
+              proxied.headers["content-security-policy"] = forLocalPair(policy, url);
+            }
+          }),
       },
     },
   },

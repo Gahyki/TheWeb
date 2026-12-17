@@ -1,25 +1,29 @@
-import { expect, type Page } from "@playwright/test";
+import { expect, type Page, type TestInfo } from "@playwright/test";
 import { totpCode } from "../../tests/helpers/totp";
-import { test as base } from "../fixtures";
+import { test as base, testWithoutStubs as baseWithoutStubs } from "../fixtures";
 import { type Account, APP, type Invite } from "./accounts";
 
 let clients = 0;
 
 /**
- * The UI fixtures, with each test its own client address: every request reaches the API through
- * one proxy, and Better Auth's per-IP limits would otherwise share one bucket across tests.
+ * Gives each test its own client address: every request reaches the API through one proxy, and
+ * Better Auth's per-IP limits would otherwise share one bucket across tests.
  */
-export const test = base.extend<{ clientAddress: string }>({
-  clientAddress: [
-    async ({ page }, use, testInfo) => {
-      clients += 1;
-      const address = `10.${testInfo.workerIndex % 256}.${clients % 256}.1`;
-      await page.setExtraHTTPHeaders({ "x-forwarded-for": address });
-      await use(address);
-    },
-    { auto: true },
-  ],
-});
+async function clientAddress({ page }: { page: Page }, use: (address: string) => Promise<void>, testInfo: TestInfo) {
+  clients += 1;
+  const address = `10.${testInfo.workerIndex % 256}.${clients % 256}.1`;
+  await page.setExtraHTTPHeaders({ "x-forwarded-for": address });
+  await use(address);
+}
+
+/** The UI fixtures, with each test its own client address. */
+export const test = base.extend<{ clientAddress: string }>({ clientAddress: [clientAddress, { auto: true }] });
+
+/** That test without the fixtures' API stubs, whose page.route() turns off the HTTP cache. */
+export const testWithoutStubs = baseWithoutStubs.extend<{ clientAddress: string }>({ clientAddress: [clientAddress, { auto: true }] });
+
+/** For a URL change that waits out a transition: CI's software WebGL plays it about 6x slow. */
+export const AFTER_TRANSITION = { timeout: 30_000 };
 
 /** Password, then a TOTP code, on the app host's /void. */
 export async function signIn(page: Page, account: Account) {
@@ -63,6 +67,9 @@ export const sameDocument = (page: Page) =>
 export async function keep(page: Page, url: string) {
   let asked = false;
   await page.route(url, (route) => {
+    if (!route.request().isNavigationRequest()) {
+      return route.continue();
+    }
     asked = true;
     return route.fulfill({ status: 204 });
   });

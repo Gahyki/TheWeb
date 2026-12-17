@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { resolveConfig } from "vite";
 import { APP_PAGES } from "../../server/appPages.js";
 import { BUILD_DIRS, SITE_CSP } from "../../server/appGate.js";
-import { HOST_PAIRS, vercelDestination, vercelSource } from "../../src/hosts.js";
+import { HOST_PAIRS, holdsOn, vercelDestination, vercelSource } from "../../src/hosts.js";
 import { ROUTE_PATHS } from "../../src/router.js";
 import { cspDirectives } from "../helpers/csp.js";
 
@@ -26,21 +26,22 @@ const vercel: VercelConfig = JSON.parse(await readFile(new URL("../../vercel.jso
 const { site: SITE, app: APP } = HOST_PAIRS[0];
 const PREVIEW = "theweb-git-main-gahyki.vercel.app";
 
-/** What dist/ holds after a build: index.html, public/'s files, and hashed files under assets/. */
+/** What dist/ holds after a build: index.html, public/'s files, and hashed files under assets/ (here, made-up names). */
 const PUBLIC_FILES = (await readdir(new URL("../../public/", import.meta.url))).map((name) => `/${name}`);
-const isStatic = (path: string) => path === "/index.html" || PUBLIC_FILES.includes(path) || /^\/assets\/[^/]+$/.test(path);
+const BUILT_FILES = ["/assets/index-a1.js", "/assets/index-b2.css", "/assets/three-vendor-c3.js"];
+const isStatic = (path: string) => path === "/index.html" || PUBLIC_FILES.includes(path) || BUILT_FILES.includes(path);
 /** One function per api/*.ts file, answering on every host. */
 const FUNCTIONS = (await readdir(new URL("../../api/", import.meta.url))).map((name) =>
   name === "index.ts" ? "/api" : `/api/${name.replace(/\.ts$/, "")}`,
 );
 
-const hostIs = (condition: Condition, host: string) => {
-  assert.equal(condition.type, "host", "the model reads only host conditions");
-  return condition.value.eq === host;
+/** Whether a rule's conditions, all on the host, hold on `host`: src/hosts.ts's holdsOn, which `vite preview` and the UI tests use too. */
+const appliesTo = (rule: Conditional, host: string) => {
+  for (const condition of [...(rule.has ?? []), ...(rule.missing ?? [])]) {
+    assert.equal(condition.type, "host", "the model reads only host conditions");
+  }
+  return holdsOn(rule, host);
 };
-const appliesTo = (rule: Conditional, host: string) =>
-  (rule.has ?? []).every((condition) => hostIs(condition, host)) &&
-  (rule.missing ?? []).every((condition) => !hostIs(condition, host));
 
 type Outcome = { file: string } | { fn: string } | { redirect: number; location: string } | { status: 404 };
 const fileOrFunction = (path: string): Outcome | undefined =>
@@ -49,29 +50,32 @@ const fileOrFunction = (path: string): Outcome | undefined =>
 /**
  * vercel.json in Vercel's order (@vercel/routing-utils' getTransformedRoutes): routes, redirects,
  * headers, then the filesystem (dist/ and api/*.ts, with index.html for "/"), then the first
- * matching rewrite. A function sees the request's own path. `headers` are vercel.json's keys only.
+ * matching rewrite. A function sees the request's own path. `headers` are vercel.json's keys only,
+ * and `values` what it sets them to.
  */
-function serve(host: string, path: string): { outcome: Outcome; headers: string[] } {
+function serve(host: string, path: string): { outcome: Outcome; headers: string[]; values: Record<string, string> } {
   for (const route of vercel.routes) {
     if (new RegExp(route.src).test(path) && appliesTo(route, host)) {
-      return { outcome: fileOrFunction(route.dest) ?? { status: 404 }, headers: [] };
+      return { outcome: fileOrFunction(route.dest) ?? { status: 404 }, headers: [], values: {} };
     }
   }
   for (const redirect of vercel.redirects) {
     const location = vercelDestination(redirect, path);
     if (location !== null && appliesTo(redirect, host)) {
-      return { outcome: { redirect: redirect.permanent ? 308 : 307, location }, headers: [] };
+      return { outcome: { redirect: redirect.permanent ? 308 : 307, location }, headers: [], values: {} };
     }
   }
-  const headers = vercel.headers
+  const set = vercel.headers
     .filter((rule) => vercelSource(rule.source).test(path) && appliesTo(rule, host))
-    .flatMap((rule) => rule.headers.map((header) => header.key));
+    .flatMap((rule) => rule.headers);
+  const headers = set.map((header) => header.key);
+  const values = Object.fromEntries(set.map((header) => [header.key, header.value]));
   const found = fileOrFunction(path === "/" ? "/index.html" : path);
   if (found) {
-    return { outcome: found, headers };
+    return { outcome: found, headers, values };
   }
   const rewrite = vercel.rewrites.find((candidate) => vercelSource(candidate.source).test(path) && appliesTo(candidate, host));
-  return { outcome: (rewrite && fileOrFunction(rewrite.destination)) ?? { status: 404 }, headers };
+  return { outcome: (rewrite && fileOrFunction(rewrite.destination)) ?? { status: 404 }, headers, values };
 }
 
 const RESUME = { file: "/index.html" };
@@ -200,36 +204,65 @@ test("vercel.json's build command writes the files the function bundles", async 
   assert.equal(vercel.outputDirectory, BUILD_DIRS.appDir);
 });
 
-test("every app path gets a CSP that keeps code same-origin and pins fetch origins", () => {
-  const isCsp = (header: { key: string }) => header.key.toLowerCase() === "content-security-policy";
-  const cspHeaders = vercel.headers.flatMap((candidate) => candidate.headers).filter(isCsp);
-  // The checks below read one CSP, so no rule may add another.
-  assert.equal(cspHeaders.length, 1, "want exactly one CSP header");
+test("hashed files under /assets/ are kept a year on every host; every other path, and the gate's, keeps revalidating", () => {
+  const cacheControl = (host: string, path: string) => serve(host, path).values["Cache-Control"];
   for (const host of [SITE, APP, PREVIEW]) {
-    for (const path of ["/system", "/void", "/nope", "/contact/", "/assets/index-a1.js"]) {
-      const { outcome, headers } = serve(host, path);
-      if ("file" in outcome) {
-        assert.ok(headers.includes("Content-Security-Policy"), `${host}${path}`);
-      }
+    for (const path of BUILT_FILES) {
+      assert.deepEqual(serve(host, path).outcome, { file: path }, `${host}${path}`);
+      assert.equal(cacheControl(host, path), "public, max-age=31536000, immutable", `${host}${path}`);
+    }
+    // Vercel's own default for these, public, max-age=0, must-revalidate, stays.
+    for (const path of ["/", "/index.html", "/void", "/system", "/experience", "/favicon.svg", "/robots.txt", "/nope", "/assets", "/assets/", ...API_FUNCTIONS]) {
+      assert.equal(cacheControl(host, path), undefined, `${host}${path}`);
     }
   }
+  // The gate answers these with no-store itself, and vercel.json adds nothing over it.
+  for (const path of ["/", "/index.html", "/nope", "/sandbox-assets/index-a1.js", "/api/me", "/api/auth/get-session"]) {
+    assert.equal(cacheControl(APP, path), undefined, path);
+  }
+});
 
-  // The gate sends the same CSP with the landing, which vercel.json's headers don't reach.
-  assert.equal(SITE_CSP, cspHeaders[0].value);
+test("a missing /assets/ file gets the year-long Cache-Control too: www and previews answer it with index.html, app with its gate", () => {
+  // As for a page load that straddles a deploy.
+  const missing = "/assets/index-z9.js";
+  assert.deepEqual(serve(SITE, missing).outcome, RESUME);
+  assert.deepEqual(serve(PREVIEW, missing).outcome, RESUME);
+  // Which Cache-Control the browser gets here, with the gate's no-store, is Vercel's merge: an after-deploy check.
+  assert.deepEqual(serve(APP, missing).outcome, GATE);
+  for (const host of [SITE, APP, PREVIEW]) {
+    assert.equal(serve(host, missing).values["Cache-Control"], "public, max-age=31536000, immutable", host);
+  }
+});
 
-  const directives = cspDirectives(cspHeaders[0].value);
-  assert.deepEqual(
-    Object.fromEntries(
-      ["script-src", "style-src", "connect-src", "object-src"].map((name) => [
-        name,
-        directives.get(name),
-      ]),
-    ),
-    {
-      "script-src": "'self'",
-      "style-src": "'self'",
-      "connect-src": "'self'",
-      "object-src": "'none'",
-    },
-  );
+test("every page gets one CSP that keeps code same-origin; only www and app may also fetch from the other of the two", () => {
+  // The other host's page and files, asked for early when moving between the hosts. app's names all of www, as a
+  // source for www's "/" would match every path anyway.
+  const connect: Record<string, string> = {
+    [SITE]: `'self' https://${APP}${ROUTE_PATHS.blackHole} https://${APP}/assets/`,
+    [APP]: `'self' https://${SITE}`,
+    [PREVIEW]: "'self'",
+  };
+  const policies = new Set<string>();
+  for (const host of [SITE, APP, PREVIEW]) {
+    for (const path of ["/", "/system", "/void", "/nope", "/contact/", "/assets/index-a1.js", "/favicon.svg"]) {
+      const { outcome, headers, values } = serve(host, path);
+      if (!("file" in outcome)) {
+        continue;
+      }
+      // A second CSP would be enforced too, so each host's rule is the only one there.
+      assert.equal(headers.filter((key) => key.toLowerCase() === "content-security-policy").length, 1, `${host}${path}`);
+      const directives = cspDirectives(values["Content-Security-Policy"]);
+      assert.deepEqual(
+        Object.fromEntries(["script-src", "style-src", "connect-src", "object-src"].map((name) => [name, directives.get(name)])),
+        { "script-src": "'self'", "style-src": "'self'", "connect-src": connect[host], "object-src": "'none'" },
+        `${host}${path}`,
+      );
+      directives.delete("connect-src");
+      policies.add(JSON.stringify([...directives]));
+    }
+  }
+  assert.equal(policies.size, 1, "the hosts' policies differ only in connect-src");
+
+  // The gate sends the app host's CSP with the landing, which vercel.json's headers don't reach.
+  assert.equal(SITE_CSP, serve(APP, "/void").values["Content-Security-Policy"]);
 });

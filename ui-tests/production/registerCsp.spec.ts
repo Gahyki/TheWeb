@@ -1,15 +1,11 @@
 import { expect, test } from "@playwright/test";
-import vercel from "../../vercel.json" with { type: "json" };
 import { qrDrawing } from "../../src/ui/signIn/qrPath";
-import { lightOf, readQrShot, waitForSunPhase } from "../helpers";
+import { deployedCsp, lightOf, readQrShot, waitForSunPhase, watchCsp } from "../helpers";
 
 /** The registration's QR in the built bundle, under vercel.json's headers (the "prod" project); the API is stubbed. */
 
-type Violation = { directive: string; blocked: string };
-
-const DEPLOYED_CSP = vercel.headers
-  .flatMap((rule) => rule.headers)
-  .find((header) => header.key === "Content-Security-Policy")?.value;
+/** The prod project's host, 127.0.0.1, is neither of the pair's. */
+const DEPLOYED_CSP = deployedCsp("http://127.0.0.1");
 const TOKEN = "aB3dE5gH7jK9mN1pQ3sT5vW7yZ9bC1dE";
 const EMAIL = "member@example.com";
 const PASSWORD = "correct horse battery 42";
@@ -27,13 +23,7 @@ test("the registration draws its QR under the deployed CSP, from the page alone,
     }
   });
   page.on("request", (request) => origins.add(new URL(request.url()).origin));
-  await page.addInitScript(() => {
-    const violations: Violation[] = [];
-    (window as unknown as { __csp: Violation[] }).__csp = violations;
-    document.addEventListener("securitypolicyviolation", (event) =>
-      violations.push({ directive: event.violatedDirective, blocked: event.blockedURI }),
-    );
-  });
+  const violations = await watchCsp(page);
   await page.route("**/api/github", (route) => route.fulfill({ json: { repos: [], contributions: null } }));
   await page.route("**/api/me", (route) => route.fulfill({ status: 401, json: { error: "Sign in to continue.", code: "signed_out" } }));
   await page.route("**/api/auth/register/check", (route) => route.fulfill({ json: { email: EMAIL } }));
@@ -61,7 +51,7 @@ test("the registration draws its QR under the deployed CSP, from the page alone,
   expect(lit / pixels, "share of light pixels").toBeLessThan(0.85);
   expect(await readQrShot(page, shot), "a QR reader reads the setup URI off the screen").toBe(TOTP_URI);
 
-  expect(await page.evaluate(() => (window as unknown as { __csp: Violation[] }).__csp), "CSP violations").toEqual([]);
+  expect(violations, "CSP violations").toEqual([]);
   expect(consoleErrors.filter((message) => /Content Security Policy/i.test(message)), "CSP console errors").toEqual([]);
   expect(errors, "page errors").toEqual([]);
   expect([...origins], "requests stay on the page's origin").toEqual([new URL(page.url()).origin]);

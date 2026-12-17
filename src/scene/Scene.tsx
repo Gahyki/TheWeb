@@ -1,7 +1,7 @@
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import gsap from "gsap";
 import { useEffect, useRef } from "react";
-import { leaving, openedFromHandOff } from "../crossHost";
+import { leaving, openedFromHandOff, sceneShown } from "../crossHost";
 import { MOBILE_MEDIA_QUERY } from "../mediaQueries";
 import { useSiteStore } from "../state/store";
 import { medianPeriod, pacingActive, shouldRender, vsyncsPerRender } from "./framePacing";
@@ -54,13 +54,15 @@ function FrameCap({ activeFps, idleFps }: { activeFps: number; idleFps: number }
         // Sample animation state at the render's own timestamp. Manual
         // tick keeps GSAP's lag smoothing (stall protection) intact.
         gsap.ticker.tick();
-        // A move to the other host is a pause: the page that asked holds its scene while it waits, and the page
-        // opened from it starts on its first frame, not on the time its load took.
-        if (leaving() || (lastRender === 0 && openedFromHandOff())) {
+        // A move to the other host is a pause: the page that asked holds its scene while it fades and waits, and the
+        // page opened from it starts on its first frame, not on the time its load took.
+        const first = lastRender === 0;
+        if (leaving() || (first && openedFromHandOff())) {
           held += time - lastRender;
         }
         lastRender = time;
         advance((time - held) / 1000);
+        sceneShown();
       }
     };
     handle = requestAnimationFrame(loop);

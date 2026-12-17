@@ -258,7 +258,7 @@ export async function checkCancelWhileInUse(harness: RegistrationApi) {
     assert.equal(await codeOf(await harness.finish(raced.token, MEMBER_PASSWORD, totpCode(racedURI))), "200"),
   );
   await assert.rejects(createInvite(finishMidReplace, config.ownerEmail, raced.email), {
-    message: `An account already exists for ${raced.email}.`,
+    message: `An account already exists for ${raced.email}. To make it a member account, run npm run owner:role ${raced.email} member.`,
   });
   assert.equal(await open(raced.email), 0);
 

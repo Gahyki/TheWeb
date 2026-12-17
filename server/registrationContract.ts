@@ -1,7 +1,7 @@
 // What the registration routes, the owner scripts and the /void page share. No imports: the page bundles this file.
 
-/** Every account's role. The owner scripts make the one owner; invites make the rest. */
-export const ACCOUNT_ROLES = ["owner", "premium", "member"] as const;
+/** Every account's role, lowest first, as server/appPages.ts ranks them. The owner scripts make the one owner; invites make the rest. */
+export const ACCOUNT_ROLES = ["member", "premium", "owner"] as const;
 export type AccountRole = (typeof ACCOUNT_ROLES)[number];
 
 /** The roles an invite can give: never the owner's. */

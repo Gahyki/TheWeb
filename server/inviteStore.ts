@@ -130,7 +130,7 @@ export async function createInvite(
   const { cancelled } = await cancelInvite(context, address, now);
   // After the cancel, so a finish that used the old invite meanwhile is seen.
   if (await context.internalAdapter.findUserByEmail(address)) {
-    throw new Error(`An account already exists for ${address}.`);
+    throw new Error(`An account already exists for ${address}. To make it a ${role} account, run npm run owner:role ${address} ${role}.`);
   }
   const token = newInviteToken();
   const expiresAt = new Date(now + INVITE_TTL_MS);

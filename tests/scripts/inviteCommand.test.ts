@@ -161,7 +161,10 @@ describe("npm run owner:invite", () => {
     const unchanged = stored();
     await assert.rejects(run(context, config, [OWNER_EMAIL.toUpperCase()]), /That is the owner's email/);
     await assert.rejects(run(context, config, ["taken@example.com"]), {
-      message: "An account already exists for taken@example.com.",
+      message: "An account already exists for taken@example.com. To make it a member account, run npm run owner:role taken@example.com member.",
+    });
+    await assert.rejects(run(context, config, [" Taken@example.com ", "premium"]), {
+      message: "An account already exists for taken@example.com. To make it a premium account, run npm run owner:role taken@example.com premium.",
     });
     for (const email of ["not-an-email", "josé@example.com"]) {
       await assert.rejects(run(context, config, [email]), { message: "That is not an email address." });

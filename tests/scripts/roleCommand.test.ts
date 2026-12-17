@@ -7,7 +7,17 @@ import { parseAuthConfig } from "../../server/authConfig.js";
 import { type Auth, createAuth } from "../../server/betterAuth.js";
 import { parseRoleArgs, ROLE_USAGE, runRoleScript } from "../../scripts/roleCommand.js";
 import { createOwner } from "../../scripts/ownerSetup.js";
-import { authEnv, cookieHeader, cookiesOf, emptyMemoryDb, OWNER_EMAIL, OWNER_PASSWORD, startAuthApi, totpCode } from "../helpers/authHarness.js";
+import {
+  authEnv,
+  cookieHeader,
+  cookiesOf,
+  emptyMemoryDb,
+  OWNER_EMAIL,
+  OWNER_PASSWORD,
+  SANDBOX_MENU,
+  startAuthApi,
+  totpCode,
+} from "../helpers/authHarness.js";
 import { freshDatabase, skipPostgres } from "../helpers/postgresHarness.js";
 
 const MEMBER = "member@example.com";
@@ -167,12 +177,11 @@ describe("a role change and a signed-in account", () => {
       assert.equal(second.status, 200);
       const cookie = cookieHeader(cookiesOf(second));
       const me = async () => (await api.me(cookie)).json();
-      const menu = [{ path: "/sandbox", label: "Sandbox" }];
-      assert.deepEqual(await me(), { email: MEMBER, role: "member", menu });
+      assert.deepEqual(await me(), { email: MEMBER, role: "member", menu: SANDBOX_MENU });
       assert.equal((await run(api.scriptAuth, [MEMBER, "premium"])).code, 0);
-      assert.deepEqual(await me(), { email: MEMBER, role: "premium", menu });
+      assert.deepEqual(await me(), { email: MEMBER, role: "premium", menu: SANDBOX_MENU });
       assert.equal((await run(api.scriptAuth, [MEMBER, "member"])).code, 0);
-      assert.deepEqual(await me(), { email: MEMBER, role: "member", menu });
+      assert.deepEqual(await me(), { email: MEMBER, role: "member", menu: SANDBOX_MENU });
     } finally {
       await api.api.close();
     }

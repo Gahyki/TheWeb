@@ -1,11 +1,14 @@
 // The app host's pages past its landing, and the lowest role that opens each: the gate in appGate.ts
-// enforces this list by path, and /api/me sends each account the part of it its role may open.
+// enforces this list by path, and /api/me sends each account the part of it its role may open, as the landing's cards.
 import { ACCOUNT_ROLES, type AccountRole, type MenuItem } from "./registrationContract.js";
 
-export type AppPage = MenuItem & { minimumRole: AccountRole };
+/** `label` is its card's title and `description` the card's one line. */
+export type AppPage = { path: string; label: string; description: string; minimumRole: AccountRole };
 
-/** In menu order; each page links back to the landing. */
-export const APP_PAGES: readonly AppPage[] = [{ path: "/sandbox", label: "Sandbox", minimumRole: "member" }];
+/** In card order; each page links back to the landing. */
+export const APP_PAGES: readonly AppPage[] = [
+  { path: "/sandbox", label: "Sandbox", description: "A starter page for experiments.", minimumRole: "member" },
+];
 
 export function rankAtLeast(role: AccountRole, minimum: AccountRole) {
   return ACCOUNT_ROLES.indexOf(role) >= ACCOUNT_ROLES.indexOf(minimum);
@@ -18,5 +21,7 @@ export function pageAt(path: string, pages: readonly AppPage[] = APP_PAGES) {
 
 /** The pages `role` may open, in order, as /api/me sends them. */
 export function menuFor(role: AccountRole, pages: readonly AppPage[] = APP_PAGES): MenuItem[] {
-  return pages.filter((page) => rankAtLeast(role, page.minimumRole)).map(({ path, label }) => ({ path, label }));
+  return pages
+    .filter((page) => rankAtLeast(role, page.minimumRole))
+    .map(({ path, label, description }) => ({ href: path, label, description }));
 }

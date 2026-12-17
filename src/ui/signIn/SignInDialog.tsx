@@ -13,6 +13,7 @@ import {
 import { ROLE_LABELS } from "../../../server/registrationContract.js";
 import { signInBeside, useSiteStore } from "../../state/store";
 import { fieldClasses, labelClasses, submitClasses } from "../fields";
+import { LandingCards } from "../landing/LandingCards";
 import { Reveal } from "../Reveal";
 import { PasswordField } from "./PasswordField";
 import { createSignIn, MESSAGES, type SignInState } from "./signIn";
@@ -201,10 +202,12 @@ export function DialogColumn({
   const large = useSiteStore((state) => state.isMobile);
   const beside = useSiteStore(signInBeside);
   const reducedMotion = useSiteStore((state) => state.reducedMotion);
+  // The landing's chrome has neither the bottom bar nor the back button.
+  const resumeChrome = useSiteStore((state) => state.landing === null);
   const sidewaysPhone = large && beside;
   return (
     <div
-      className={`pointer-events-none fixed inset-0 z-20 flex overflow-y-auto ${beside ? "" : "flex-col"} ${
+      className={`pointer-events-none fixed inset-0 z-20 flex overflow-y-auto ${beside ? "" : "flex-col"} ${resumeChrome ? "" : "[--tab-bar:0px]"} ${
         sidewaysPhone
           ? "pt-[calc(12px+env(safe-area-inset-top))] pb-[calc(var(--tab-bar)+env(safe-area-inset-bottom)+12px)] scroll-pb-[calc(var(--tab-bar)+env(safe-area-inset-bottom)+12px)]"
           : large
@@ -226,7 +229,11 @@ export function DialogColumn({
         onInput={onActivity}
         className={
           beside
-            ? `my-auto ml-auto w-[46%] max-w-xl ${sidewaysPhone ? "pl-4 pr-[calc(72px+env(safe-area-inset-right))]" : "px-10"}`
+            ? `my-auto ml-auto w-[46%] max-w-xl ${
+                sidewaysPhone
+                  ? `pl-4 ${resumeChrome ? "pr-[calc(72px+env(safe-area-inset-right))]" : "pr-[calc(16px+env(safe-area-inset-right))]"}`
+                  : "px-10"
+              }`
             : // 111px: in a 256px-tall window scrolled to the top, the fields start where the black hole's disk ends.
               "relative mt-auto w-full px-5 pt-[111px] pb-[calc(var(--tab-bar)+env(safe-area-inset-bottom)+20px)]"
         }
@@ -288,13 +295,11 @@ function withoutMessages(state: SignInState): SignInState {
     : { step: state.step };
 }
 
-export type SignedIn = Extract<SignInState, { step: "signedIn" }>;
-
 /** The app host's landing, which takes over once signed in. */
 export type LandingHooks = {
   /** Holds the form until the check at load signs in, or calls onSignedOut when it finds no account or CHECK_WAIT_SECONDS pass. */
   awaitCheck: boolean;
-  onSignedIn: (account: SignedIn) => void;
+  onSignedIn: () => void;
   /** After Sign out, or a check at load that found no account in time. */
   onSignedOut: () => void;
 };
@@ -308,7 +313,7 @@ function firstControl(root: HTMLElement | null) {
   return root?.querySelector<HTMLElement>('[name="code"], [data-account], [data-sign-out]');
 }
 
-/** The sign-in, for any account. `email` is the Email field's starting text, from a registration; with `landing`, the signed-in panel is the app host's landing. */
+/** The sign-in, for any account. `email` is the Email field's starting text, from a registration; with `landing`, the signed-in panel is the app host's landing, with the account's cards. */
 export default function SignInDialog({
   shown: holeFormed,
   opener,
@@ -392,7 +397,7 @@ export default function SignInDialog({
   useLayoutEffect(() => {
     if (account) {
       wasSignedIn.current = true;
-      landing?.onSignedIn(account);
+      landing?.onSignedIn();
     } else if (wasSignedIn.current) {
       wasSignedIn.current = false;
       landing?.onSignedOut();
@@ -543,6 +548,7 @@ export default function SignInDialog({
         )}
       </Reveal>
       <StatusLines shown={shown} status={progress ?? notice} error={error} errorId={errorId} errorRef={errorRef} />
+      {landing && account && <LandingCards items={account.menu} shown={shown} />}
     </DialogColumn>
   );
 }

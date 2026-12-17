@@ -22,7 +22,7 @@ const refused = (status: number, code: string) => reply(status, { message: "Refu
 
 const CODE_STEP = reply(200, { twoFactorRedirect: true, twoFactorMethods: ["totp"] });
 const SIGNED_IN = reply(200, { token: "session-token", user: { id: "u1", email: EMAIL } });
-const MENU = [{ path: "/sandbox", label: "Sandbox" }];
+const MENU = [{ href: "/sandbox", label: "Sandbox", description: "A starter page for experiments." }];
 const OWNER = reply(200, { email: EMAIL, role: "owner", menu: MENU });
 const RATE_LIMITED = { message: "Too many requests. Please try again later." };
 
@@ -394,25 +394,31 @@ test("premium accounts and members sign in like the owner, and the signed-in sta
   }
 });
 
-test("the signed-in state carries /api/me's menu in order, keeping only labelled paths on this host", async () => {
+test("the signed-in state carries /api/me's menu in order, keeping only items with a title, a line and a link to a path on this host", async () => {
+  const item = (href: unknown, label: unknown = "Other", description: unknown = "Its line.") => ({ href, label, description });
   const sent = [
-    { path: "/sandbox", label: "Sandbox" },
-    { path: "//elsewhere.example/x", label: "Other host" },
-    { path: "/\\elsewhere.example", label: "Other host" },
+    item("/sandbox", "Sandbox", "A starter page for experiments."),
+    item("//elsewhere.example/x"),
+    item("/\\elsewhere.example"),
     // A URL drops tabs and newlines, so each of these is //elsewhere.example/x.
-    { path: "/\t/elsewhere.example/x", label: "Other host" },
-    { path: "/\n/elsewhere.example/x", label: "Other host" },
-    { path: "/\r\\elsewhere.example/x", label: "Other host" },
-    { path: "https://elsewhere.example/", label: "Other host" },
-    { path: "/no-label" },
+    item("/\t/elsewhere.example/x"),
+    item("/\n/elsewhere.example/x"),
+    item("/\r\\elsewhere.example/x"),
+    // Not yet: an app on its own subdomain.
+    item("https://notes.gahyki.com/"),
+    item("https://elsewhere.example/"),
+    { href: "/no-label", description: "Its line." },
+    { href: "/no-line", label: "No line" },
+    item("/numbers", 1, 2),
+    { path: "/sandbox", label: "Sandbox", description: "A path, not an href." },
     null,
     "/text",
-    { path: "/notes", label: "Notes", minimumRole: "member" },
+    { ...item("/notes", "Notes", "Short notes."), minimumRole: "member" },
   ];
   for (const [label, menu, expected] of [
-    ["a mixed menu", sent, [{ path: "/sandbox", label: "Sandbox" }, { path: "/notes", label: "Notes" }]],
+    ["a mixed menu", sent, [MENU[0], { href: "/notes", label: "Notes", description: "Short notes." }]],
     ["no menu", undefined, []],
-    ["a menu that isn't a list", { path: "/sandbox", label: "Sandbox" }, []],
+    ["a menu that isn't a list", MENU[0], []],
   ] as const) {
     const flow = createSignIn(fakeApi({ "GET /api/me": reply(200, { email: EMAIL, role: "owner", menu }) }).send);
     assert.deepEqual(await flow.check(), { step: "signedIn", email: EMAIL, role: "owner", menu: expected }, label);

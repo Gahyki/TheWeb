@@ -19,6 +19,7 @@ import {
   OWNER_EMAIL,
   OWNER_PASSWORD,
   resetPrompts,
+  SANDBOX_MENU,
   startAuthApi,
   totpCode,
 } from "../helpers/authHarness.js";
@@ -119,7 +120,7 @@ describe("db/migrations on Postgres", { skip: skipPostgres }, () => {
       assert.deepEqual(await (await harness.me(cookieHeader(cookies))).json(), {
         email: OWNER_EMAIL,
         role: "owner",
-        menu: [{ path: "/sandbox", label: "Sandbox" }],
+        menu: SANDBOX_MENU,
       });
     } finally {
       await harness.api.close();

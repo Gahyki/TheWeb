@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { waitForSunPhase } from "../helpers";
 import { APP, newMember } from "./accounts";
-import { expectLanding, expectSandbox, signIn } from "./appHost";
+import { card, expectLanding, expectSandbox, signIn } from "./appHost";
 
 // Playwright's own test, not appHost's: its page.route() stubs would turn off the HTTP cache this checks.
 test("after Sign out, the browser has kept neither the landing nor the sandbox's files, so they go through the gate", async ({ page }) => {
@@ -19,7 +19,7 @@ test("after Sign out, the browser has kept neither the landing nor the sandbox's
   await expectLanding(page, member, "Member");
   await page.reload();
   await expectLanding(page, member, "Member");
-  await page.getByRole("navigation", { name: "Menu" }).getByRole("link", { name: "Sandbox" }).click();
+  await card(page, "Sandbox").click();
   await expectSandbox(page, member, "Member");
   expect(assets.length).toBeGreaterThan(0);
 

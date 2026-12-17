@@ -32,7 +32,15 @@ type Sent = { method: string; path: string; type: string | undefined; body: unkn
 /** Better Auth's error body. */
 const refused = (status: number, code: string): Reply => ({ status, json: { message: "Refused.", code } });
 
-const OWNER: Reply = { status: 200, json: { email: EMAIL, role: "owner" } };
+/** As /api/me sends it, with the app host's menu, which no page here shows. */
+const OWNER: Reply = {
+  status: 200,
+  json: {
+    email: EMAIL,
+    role: "owner",
+    menu: [{ href: "/sandbox", label: "Sandbox", description: "A starter page for experiments." }],
+  },
+};
 const RATE_LIMITED = { message: "Too many requests. Please try again later." };
 
 /** /api/me's refusals, what each says after a code, and how many times it is asked then. */
@@ -666,7 +674,7 @@ test("signed in before the form shows, with focus on the tab that went Back, the
   await expect(dialog.getByRole("status")).toHaveText("");
 });
 
-test("signed in, it shows Signed in, the email, and Sign out in the right-hand half, right of the disk", async ({
+test("signed in, it shows Signed in, the email, and Sign out but no app cards, in the right-hand half, right of the disk", async ({
   page,
 }) => {
   await stubAuth(page, { "/api/me": OWNER });
@@ -677,6 +685,7 @@ test("signed in, it shows Signed in, the email, and Sign out in the right-hand h
   await expect(dialog).toHaveAccessibleName("Sign in");
   await expect(dialog.getByRole("button")).toHaveText(["Sign out"]);
   await expect(dialog.locator("input")).toHaveCount(0);
+  await expect(dialog.getByRole("link"), "no app cards, which only the app host's landing shows").toHaveCount(0);
 
   const { width } = page.viewportSize() ?? { width: 0 };
   const box = await dialog.boundingBox();

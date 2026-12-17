@@ -19,6 +19,8 @@ export const ORIGIN = "http://localhost:5173";
 export const OWNER_EMAIL = "owner@example.com";
 export const OWNER_PASSWORD = "correct horse battery staple";
 export const NEW_PASSWORD = "a different long passphrase";
+/** /api/me's menu for every account today: server/appPages.ts's one page, as its card. */
+export const SANDBOX_MENU = [{ href: "/sandbox", label: "Sandbox", description: "A starter page for experiments." }];
 
 export function authEnv(): NodeJS.ProcessEnv {
   return {

@@ -564,7 +564,9 @@ describe("each page's minimum role", () => {
       premium: signedIn({ role: "premium", email: PREMIUM_EMAIL }),
       member: signedIn({ role: "member", email: MEMBER_EMAIL }),
     };
-    const sandbox = (minimumRole: AppPage["minimumRole"]): AppPage[] => [{ path: "/sandbox", label: "Sandbox", minimumRole }];
+    const sandbox = (minimumRole: AppPage["minimumRole"]): AppPage[] => [
+      { path: "/sandbox", label: "Sandbox", description: "Its card's line.", minimumRole },
+    ];
     const cases: [string, AppPage[], Record<keyof typeof accounts, boolean>][] = [
       ["member", sandbox("member"), { owner: true, premium: true, member: true }],
       ["premium", sandbox("premium"), { owner: true, premium: true, member: false }],
@@ -587,7 +589,8 @@ describe("each page's minimum role", () => {
             assertGateHeaders(reply, `${label} ${path}`);
           }
           const me = await raw(api.baseUrl, "/api/me", { headers: { cookie } });
-          assert.deepEqual(JSON.parse(me.body).menu, opens[who] ? [{ path: "/sandbox", label: "Sandbox" }] : [], label);
+          const card = { href: "/sandbox", label: "Sandbox", description: "Its card's line." };
+          assert.deepEqual(JSON.parse(me.body).menu, opens[who] ? [card] : [], label);
         }
         // Signed out, every path is the same 302, so none tells which pages exist.
         for (const path of ["/", "/sandbox", "/sandbox-assets/x.js"]) {

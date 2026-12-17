@@ -2,12 +2,6 @@ import type { ReactNode } from "react";
 import { hostRole } from "../hosts";
 import { useSiteStore } from "../state/store";
 
-/** The box of the desktop nav right of the wordmark: the resume's tabs, or the landing's menu. */
-export const TOP_NAV = "pointer-events-auto flex max-w-[72%] flex-wrap justify-end gap-x-4 gap-y-2 sm:max-w-none sm:gap-6";
-/** An item in it, without its colors. */
-export const TOP_TAB =
-  "text-[10px] uppercase tracking-[0.3em] transition-colors duration-300 focus:outline-hidden focus-visible:ring-1 focus-visible:ring-white/60";
-
 /** On the app host, its landing, which signed out is /void's sign-in; elsewhere, the overview. */
 function goHome() {
   const state = useSiteStore.getState();

@@ -4,11 +4,11 @@ import { useSiteStore } from "../../state/store";
 import { TopBar } from "../TopBar";
 import { PlanetGlyph, SystemGlyph } from "./PlanetGlyph";
 
-/** The phone's bottom bar, which the landing's menu uses too. */
-export const TAB_BAR =
+/** The phone's bottom bar. */
+const TAB_BAR =
   "fixed inset-x-0 bottom-0 z-40 border-t border-white/10 bg-black/75 pb-[env(safe-area-inset-bottom)] backdrop-blur-md";
 /** A tab in it: a full-height target whose focus ring, and forced-colors outline, stay on screen. */
-export const TAB =
+const TAB =
   "flex h-(--tab-bar) w-full items-center justify-center focus:outline-hidden focus:forced-colors:-outline-offset-2 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-white/60 active:bg-white/5";
 
 /**

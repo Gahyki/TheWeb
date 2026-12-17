@@ -337,7 +337,7 @@ export const PASSWORD_STEP_HINTS = [
 ];
 
 /** The page's system color `keyword` as computed, e.g. GrayText, what a disabled control shows under forced colors. */
-export async function systemColor(page: Page, keyword: "GrayText" | "ButtonFace") {
+export async function systemColor(page: Page, keyword: "GrayText" | "ButtonFace" | "Canvas") {
   return page.evaluate((keyword) => {
     const probe = document.body.appendChild(document.createElement("span"));
     probe.style.color = keyword;

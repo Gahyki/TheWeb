@@ -1,4 +1,4 @@
-import { expect, type Page, type TestInfo } from "@playwright/test";
+import { expect, type Locator, type Page, type TestInfo } from "@playwright/test";
 import { totpCode } from "../../tests/helpers/totp";
 import { test as base, testWithoutStubs as baseWithoutStubs } from "../fixtures";
 import { expectSeen } from "../helpers";
@@ -39,14 +39,21 @@ export async function signIn(page: Page, account: Account) {
 /** The landing's cards: a nav of links named by its "Apps" heading. */
 export const cards = (page: Page) => page.getByRole("navigation", { name: "Apps" });
 
-/** The cards' heading, where focus starts on the landing. */
-export const appsHeading = (page: Page) => page.getByRole("heading", { name: "Apps" });
+/** The cards' heading, the landing's title, where focus starts. */
+export const appsHeading = (page: Page) => page.getByRole("heading", { name: "Apps", level: 1 });
 
 /** The card titled `title`, a link named by it. */
 export const card = (page: Page, title: string) => cards(page).getByRole("link", { name: title, exact: true });
 
 /** The Sandbox card's line. */
 export const SANDBOX_LINE = "A starter page for experiments.";
+
+/** Where `part` is drawn. */
+export async function boxOf(part: Locator) {
+  const box = await part.boundingBox();
+  expect(box, `${part} drawn`).not.toBeNull();
+  return box ?? { x: 0, y: 0, width: 0, height: 0 };
+}
 
 /** The landing's Account button, at the top right. */
 export const accountButton = (page: Page) => page.getByRole("button", { name: "Account", exact: true });

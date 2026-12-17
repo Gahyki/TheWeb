@@ -6,6 +6,7 @@ import {
   accountPanel,
   accountPanelOf,
   appsHeading,
+  boxOf,
   card,
   documentLoads,
   expectLanding,
@@ -308,13 +309,6 @@ test("with reduced motion, the Account button and its panel show at once, withou
   });
   expect(opacity, "fully drawn at once").toBe(1);
 });
-
-/** Where `part` is drawn. */
-async function boxOf(part: Locator) {
-  const box = await part.boundingBox();
-  expect(box, `${part} drawn`).not.toBeNull();
-  return box ?? { x: 0, y: 0, width: 0, height: 0 };
-}
 
 /** The longest email the sign-in tests show, which wraps. */
 const LONG_EMAIL = "first.middle.lastname.owner@subdomain.example.com";

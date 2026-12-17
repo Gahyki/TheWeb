@@ -58,14 +58,15 @@ test("no page sits at the landing, /void, the resume's paths or the API", () => 
   }
 });
 
-test("every page's card has a title of at most 16 characters and a line of at most 32, about one line of a desktop or phone card", () => {
+test("every page's card has a title of at most 16 characters and a line of at most 32, about one line each in a desktop or phone card", () => {
   for (const { path, label, description } of APP_PAGES) {
     for (const text of [label, description]) {
       // "." stops at a line break: one line, with no space at either end.
       assert.match(text, /^\S(?:.*\S)?$/, path);
     }
-    // In a wide fallback font, one line each in a desktop card, an upright 320px phone's, and a phone's on its side
-    // from 640px wide; on a 568px-wide phone on its side, the line can take two.
+    // In a wide fallback font, about one line each in a desktop card from 769px wide, an upright 320px phone's, a touch
+    // tablet's and a phone's on its side from 640px wide (on a 568px-wide one, the line can take two). Wide letters can
+    // still wrap, so ui-tests/app-host/landing.spec.ts checks each page's card.
     assert.ok(label.length <= 16 && description.length <= 32, path);
   }
 });

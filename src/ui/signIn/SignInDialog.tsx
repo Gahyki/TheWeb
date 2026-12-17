@@ -186,6 +186,7 @@ export function useStepFocus<S extends Step>({
 /** The dialog's column, beside the black hole or stacked under it: non-modal, so the tabs, the pill, and Escape all close it. Unlabeled, as on the landing, it is no dialog. */
 export function DialogColumn({
   label,
+  cards = false,
   shown,
   rootRef,
   onActivity,
@@ -193,6 +194,8 @@ export function DialogColumn({
   children,
 }: {
   label?: string;
+  /** Holds the landing's cards: beside the black hole, the right half of the screen; under it, a wider column. */
+  cards?: boolean;
   shown: boolean;
   rootRef: RefObject<HTMLDivElement | null>;
   onActivity: () => void;
@@ -206,7 +209,7 @@ export function DialogColumn({
   // The landing's chrome has neither the bottom bar nor the back button, but has the Account button at the top right.
   const resumeChrome = useSiteStore((state) => state.landing === null);
   const sidewaysPhone = large && beside;
-  // In the phone layout (768px wide or less, or touch), the landing scrolls focus to below the Account button (12px, its 44px, 12px). On a phone on its side the column keeps 68px above and below too: one that fits stays centred on the black hole, and a taller one starts below the button. A desktop's landing has neither, so a short window can put a card under the button (TODO.md).
+  // In the phone layout (768px wide or less, or touch), the landing scrolls focus to below the Account button (12px, its 44px, 12px). On a phone on its side the column keeps 68px above and below too: one that fits stays centred on the black hole, and a taller one starts below the button. On a desktop the cards end 16px left of the button, so none is ever under it.
   const sidewaysEdges = resumeChrome
     ? "pt-[calc(12px+env(safe-area-inset-top))] pb-[calc(var(--tab-bar)+env(safe-area-inset-bottom)+12px)]"
     : "pt-[calc(68px+env(safe-area-inset-top))] pb-[calc(68px+env(safe-area-inset-bottom))]";
@@ -233,10 +236,13 @@ export function DialogColumn({
         onInput={onActivity}
         className={
           beside
-            ? `my-auto ml-auto w-[46%] max-w-xl ${
+            ? `my-auto ml-auto ${cards ? "w-1/2" : "w-[46%] max-w-xl"} ${
                 sidewaysPhone
                   ? `pl-4 ${resumeChrome ? "pr-[calc(72px+env(safe-area-inset-right))]" : "pr-[calc(16px+env(safe-area-inset-right))]"}`
-                  : "px-10"
+                  : cards
+                    ? // 80px: the Account button's 28px margin, its 36px, and 16px.
+                      "py-7 pl-8 pr-20 lg:pl-12"
+                    : "px-10"
               }`
             : // 111px: in a 256px-tall window scrolled to the top, the fields start where the black hole's disk ends.
               "relative mt-auto w-full px-5 pt-[111px] pb-[calc(var(--tab-bar)+env(safe-area-inset-bottom)+20px)]"
@@ -251,7 +257,7 @@ export function DialogColumn({
           />
         )}
         <div
-          className={`relative flex flex-col ${beside ? "" : "mx-auto max-w-xl"} ${large ? "gap-4" : "gap-5"} ${
+          className={`relative flex flex-col ${beside ? (cards ? "mx-auto w-full max-w-[46rem]" : "") : `mx-auto ${cards ? "max-w-2xl" : "max-w-xl"}`} ${large ? "gap-4" : "gap-5"} ${
             shown ? "pointer-events-auto" : ""
           }`}
         >
@@ -526,6 +532,7 @@ export default function SignInDialog({
       )}
       <DialogColumn
         label={onLanding ? undefined : "Sign in"}
+        cards={onLanding}
         shown={shown}
         rootRef={rootRef}
         onActivity={noteActivity}

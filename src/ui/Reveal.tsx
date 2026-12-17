@@ -58,26 +58,7 @@ export function Reveal({
   );
 }
 
-/** A panel's small label; `as="h2"` makes it a heading, and `focusStart` focusable, not a Tab stop, for the sign-in column to start focus on. */
-export function Eyebrow({
-  as: Tag = "p",
-  id,
-  focusStart = false,
-  children,
-}: {
-  as?: "p" | "h2";
-  id?: string;
-  focusStart?: boolean;
-  children: ReactNode;
-}) {
-  return (
-    <Tag
-      id={id}
-      tabIndex={focusStart ? -1 : undefined}
-      data-focus-start={focusStart || undefined}
-      className="font-mono text-[10px] uppercase tracking-[0.4em] text-cyan-100/50 focus:outline-hidden"
-    >
-      {children}
-    </Tag>
-  );
+/** A panel's small label. */
+export function Eyebrow({ children }: { children: ReactNode }) {
+  return <p className="font-mono text-[10px] uppercase tracking-[0.4em] text-cyan-100/50">{children}</p>;
 }

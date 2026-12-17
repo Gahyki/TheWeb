@@ -5,7 +5,7 @@ import { memoryAdapter } from "better-auth/adapters/memory";
 import { parseAuthConfig } from "../../server/authConfig.js";
 import { createApp } from "../../server/app.js";
 import { createAuth, HTTP_AUTH_ROUTES } from "../../server/betterAuth.js";
-import { cancelInvite, createInvite, listInvites, newInviteToken, parseInvite, readInvite } from "../../server/inviteStore.js";
+import { cancelInvite, createInvite, inviteIdentifier, listInvites, newInviteToken, parseInvite, readInvite } from "../../server/inviteStore.js";
 import {
   REGISTER_CHECK_PATH,
   REGISTER_ERRORS,
@@ -309,6 +309,55 @@ describe("the registration routes", () => {
     assert.notEqual(reused.second.status, 200);
     const passwordOnly = await harness.post("/sign-in/email", { email: MEMBER_EMAIL, password: MEMBER_PASSWORD });
     assert.equal((await passwordOnly.json()).twoFactorRedirect, true);
+  });
+
+  test("a premium invite registers a premium account, which signs in and opens what members open", async () => {
+    const email = "premium@example.com";
+    const { token, role } = await harness.invite(email, "premium");
+    assert.equal(role, "premium");
+    assert.deepEqual(await (await harness.check(token)).json(), { email });
+    const totpURI = await harness.startSetup(token);
+    const finished = await harness.finish(token, MEMBER_PASSWORD, totpCode(totpURI));
+    assert.equal(finished.status, 200);
+    const { backupCodes, ...rest } = await finished.json();
+    assert.deepEqual(rest, { email, role: "premium" });
+    const user = rows(db, "user").find((row) => row.email === email) ?? {};
+    assert.deepEqual([user.name, user.role, user.emailVerified, user.twoFactorEnabled], ["Premium", "premium", false, true]);
+
+    for (const secondFactor of [
+      { path: "/two-factor/verify-totp", code: totpCode(totpURI) },
+      { path: "/two-factor/verify-backup-code", code: backupCodes[0] },
+    ]) {
+      const signedIn = await harness.signIn(email, MEMBER_PASSWORD, secondFactor);
+      assert.equal(signedIn.second.status, 200, secondFactor.path);
+      assert.deepEqual(await (await harness.me(signedIn.cookie)).json(), {
+        email,
+        role: "premium",
+        menu: [{ path: "/sandbox", label: "Sandbox" }],
+      });
+    }
+  });
+
+  test("an invite that says it is the owner's, or has an unknown role, is no invite; one with no role is a member's", async () => {
+    const { internalAdapter } = harness.context;
+    const plant = async (email: string, role?: string) => {
+      const token = newInviteToken();
+      const value = JSON.stringify({ kind: "invite", email, ...(role === undefined ? {} : { role }), createdAt: Date.now(), wrongCodes: 0 });
+      await internalAdapter.createVerificationValue({ identifier: inviteIdentifier(token), value, expiresAt: new Date(Date.now() + 60_000) });
+      return token;
+    };
+    for (const role of ["owner", "admin"]) {
+      const token = await plant(`as-${role}@example.com`, role);
+      for (const path of STEPS) {
+        await refused(await harness.post(path, stepBody(path, token)), "INVALID_INVITE");
+      }
+    }
+    const older = await plant("older@example.com");
+    const totpURI = await harness.startSetup(older);
+    const finished = await harness.finish(older, MEMBER_PASSWORD, totpCode(totpURI));
+    assert.equal((await finished.json()).role, "member");
+    assert.equal(rows(db, "user").find((row) => row.email === "older@example.com")?.role, "member");
+    assert.equal(rows(db, "user").filter((row) => String(row.email).startsWith("as-")).length, 0);
   });
 
   test("extra body fields set nothing: the account is the invited email, a member, with two-factor on", async () => {

@@ -694,7 +694,7 @@ test("signed in, it shows Signed in, the email, and Sign out in the right-hand h
   await expect(page.getByRole("button", { name: "gahyki" })).toBeFocused();
 });
 
-test("a member's session shows the email and Member; the owner's shows no role", async ({ page }) => {
+test("a member's session shows the email and Member, a premium one Premium; the owner's shows no role", async ({ page }) => {
   const member = "member@example.com";
   const api = await stubAuth(page, { "/api/me": { status: 200, json: { email: member, role: "member" } } });
   let dialog = await openVoid(page);
@@ -702,10 +702,18 @@ test("a member's session shows the email and Member; the owner's shows no role",
   await expect(dialog.getByText(member, { exact: true })).toBeVisible();
   await expect(dialog.getByText("Member", { exact: true })).toBeVisible();
 
+  api.replies["/api/me"] = { status: 200, json: { email: "premium@example.com", role: "premium" } };
+  dialog = await openVoid(page);
+  await expect(dialog.getByRole("button", { name: "Sign out" })).toBeFocused();
+  await expect(dialog.getByText("premium@example.com", { exact: true })).toBeVisible();
+  await expect(dialog.getByText("Premium", { exact: true })).toBeVisible();
+  await expect(dialog.getByText("Member", { exact: true })).toHaveCount(0);
+
   api.replies["/api/me"] = OWNER;
   dialog = await openVoid(page);
   await expect(dialog.getByRole("button", { name: "Sign out" })).toBeFocused();
   await expect(dialog.getByText("Member", { exact: true })).toHaveCount(0);
+  await expect(dialog.getByText("Premium", { exact: true })).toHaveCount(0);
 
   api.replies["/api/me"] = { status: 200, json: { email: EMAIL } };
   dialog = await openVoid(page);

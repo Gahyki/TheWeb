@@ -3,11 +3,14 @@ import { spawnSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { after, describe, test } from "node:test";
 import { createOTP } from "@better-auth/utils/otp";
+import { betterAuth } from "better-auth";
 import { generateRandomString, symmetricEncrypt } from "better-auth/crypto";
 import { parseAuthConfig } from "../../server/authConfig.js";
-import { createAuth } from "../../server/betterAuth.js";
+import { createAuth, createAuthOptions } from "../../server/betterAuth.js";
+import { ACCOUNT_ROLES } from "../../server/registrationContract.js";
 import { runInviteScript } from "../../scripts/inviteCommand.js";
 import { checkOwner, createOwnerIfMissing, requireOwner, resetOwner, signOutEverywhere } from "../../scripts/ownerSetup.js";
+import { runRoleScript } from "../../scripts/roleCommand.js";
 import {
   authEnv,
   cookieHeader,
@@ -27,6 +30,7 @@ const dbMigrate = (url: string) =>
     cwd: new URL("../..", import.meta.url),
     env: { PATH: process.env.PATH ?? "", DATABASE_URL_UNPOOLED: url },
     encoding: "utf8",
+    timeout: 30_000,
   });
 
 describe("db/migrations on Postgres", { skip: skipPostgres }, () => {
@@ -135,6 +139,111 @@ describe("db/migrations on Postgres", { skip: skipPostgres }, () => {
     assert.deepEqual(applied, (await migrationFiles()).slice(0, 2).map((file) => file.name));
     const role = await pool.query(`select 1 from information_schema.columns where "table_name" = 'user' and "column_name" = 'role'`);
     assert.equal(role.rowCount, 0);
+  });
+
+  test("0004 lets an account be premium and keeps one owner and the member default; the release before still runs on it and reads premium as premium", async () => {
+    const database = await migratedTo(3);
+    const { pool } = database;
+    const insert = (id: string, role?: string) =>
+      role === undefined
+        ? pool.query(`insert into "user" ("id", "name", "email", "emailVerified") values ($1, $1, $2, false)`, [id, `${id}@example.com`])
+        : pool.query(`insert into "user" ("id", "name", "email", "emailVerified", "role") values ($1, $1, $2, false, $3)`, [
+            id,
+            `${id}@example.com`,
+            role,
+          ]);
+    await insert("owner", "owner");
+    await assert.rejects(insert("early", "premium"), /user_role_check/);
+
+    const migrated = dbMigrate(database.url);
+    assert.equal(migrated.status, 0, migrated.stderr);
+    assert.match(migrated.stdout, /^Applied 0004_premium_role\.sql\.$/m);
+    await insert("premium", "premium");
+    await insert("member", "member");
+    await insert("unset");
+    await assert.rejects(insert("second", "owner"), /user_one_owner_idx/);
+    assert.deepEqual((await pool.query(`select "id", "role" from "user" order by "id"`)).rows, [
+      { id: "member", role: "member" },
+      { id: "owner", role: "owner" },
+      { id: "premium", role: "premium" },
+      { id: "unset", role: "member" },
+    ]);
+
+    // The release before declares the role as owner or member only. Better Auth checks columns, not values, so it
+    // starts, writes as before, and hands its roleOf the stored "premium", which that roleOf refuses.
+    const settings = parseAuthConfig(authEnv());
+    assert.ok("config" in settings);
+    const current = createAuthOptions(settings.config, pool, "script");
+    const before = betterAuth({
+      ...current,
+      user: { additionalFields: { role: { type: ["owner", "member"], required: true, input: false } } },
+    });
+    const context = await before.$context;
+    await context.explicitSchemaCheck?.();
+    await context.internalAdapter.createUser(
+      { email: "new@example.com", name: "Member", emailVerified: false, role: "member" },
+      { method: "email-password" },
+    );
+    const session = await context.internalAdapter.createSession("premium");
+    assert.equal((await context.internalAdapter.findSession(session.token))?.user.role, "premium");
+  });
+
+  test("on a database at 0003, owner:invite and owner:role say to migrate and change nothing; after db:migrate both work", async () => {
+    const database = await migratedTo(3);
+    const { pool } = database;
+    const settings = parseAuthConfig(authEnv());
+    assert.ok("config" in settings);
+    const auth = createAuth(settings.config, pool, "script");
+    const insert = `insert into "user" ("id", "name", "email", "emailVerified", "role") values ($1, $2, $3, false, $4)`;
+    await pool.query(insert, ["owner", "Owner", OWNER_EMAIL, "owner"]);
+    await pool.query(insert, ["member", "Member", "member@example.com", "member"]);
+    const said: string[] = [];
+    const say = (text: string) => said.push(text);
+    const unapplied = (await migrationFiles()).slice(3).map((file) => file.name);
+    const toMigrate = { message: `The database is missing a migration; run npm run db:migrate.\n\nNot applied yet: ${unapplied.join(", ")}.` };
+    await assert.rejects(runInviteScript(auth, settings.config, ["premium@example.com", "premium"], say), toMigrate);
+    await assert.rejects(runRoleScript(auth, settings.config, ["member@example.com", "premium"], say), toMigrate);
+    assert.deepEqual(said, []);
+    assert.equal((await pool.query('select 1 from "verification"')).rowCount, 0);
+
+    const migrated = dbMigrate(database.url);
+    assert.equal(migrated.status, 0, migrated.stderr);
+    assert.equal(await runInviteScript(auth, settings.config, ["premium@example.com", "premium"], say), 0);
+    assert.equal(await runRoleScript(auth, settings.config, ["member@example.com", "premium"], say), 0);
+    assert.deepEqual((await pool.query(`select "id", "role" from "user" order by "id"`)).rows, [
+      { id: "member", role: "premium" },
+      { id: "owner", role: "owner" },
+    ]);
+  });
+
+  test("db:migrate gives up on a table another transaction holds, and leaves the database as it was", async () => {
+    const database = await migratedTo(3);
+    const holder = await database.pool.connect();
+    try {
+      await holder.query("begin");
+      await holder.query('select count(*) from "user"');
+      const stopped = dbMigrate(database.url);
+      assert.notEqual(stopped.status, 0);
+      assert.match(stopped.stderr, /canceling statement due to lock timeout/);
+    } finally {
+      await holder.query("rollback");
+      holder.release();
+    }
+    const applied = (await database.pool.query('select "name" from "schemaMigration" order by "name"')).rows.map((row) => row.name);
+    assert.deepEqual(applied, (await migrationFiles()).slice(0, 3).map((file) => file.name));
+    const migrated = dbMigrate(database.url);
+    assert.equal(migrated.status, 0, migrated.stderr);
+    assert.match(migrated.stdout, /^Applied 0004_premium_role\.sql\.$/m);
+  });
+
+  test("a migrated database allows each role in ACCOUNT_ROLES and refuses another, so a new role needs its migration", async () => {
+    const { pool } = await migratedTo((await migrationFiles()).length);
+    const insert = (role: string) =>
+      pool.query(`insert into "user" ("id", "name", "email", "emailVerified", "role") values ($1, $1, $2, false, $1)`, [role, `${role}@example.com`]);
+    for (const role of ACCOUNT_ROLES) {
+      await insert(role);
+    }
+    await assert.rejects(insert("admin"), /user_role_check/);
   });
 
   test("after 0003, an owner made by an owner script from before invites is a member; the docs' SQL makes it the owner again", async () => {

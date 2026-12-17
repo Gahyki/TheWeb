@@ -32,7 +32,7 @@ export async function signIn(page: Page, account: Account) {
 }
 
 /** The landing at "/": the signed-in panel for `account`, its menu where the resume's tabs go, and none of the resume's chrome. */
-export async function expectLanding(page: Page, account: Pick<Account, "email">, role: "Owner" | "Member") {
+export async function expectLanding(page: Page, account: Pick<Account, "email">, role: "Owner" | "Premium" | "Member") {
   await expect(page).toHaveURL(`${APP}/`);
   const panel = page.getByRole("dialog", { name: "Account" });
   await expect(panel.getByText("Signed in", { exact: true })).toBeVisible();
@@ -47,7 +47,7 @@ export async function expectLanding(page: Page, account: Pick<Account, "email">,
 }
 
 /** The sandbox at /sandbox, showing `account`. */
-export async function expectSandbox(page: Page, account: Pick<Account, "email">, role: "Owner" | "Member") {
+export async function expectSandbox(page: Page, account: Pick<Account, "email">, role: "Owner" | "Premium" | "Member") {
   await expect(page).toHaveURL(`${APP}/sandbox`);
   await expect(page.getByRole("heading", { name: "Sandbox" })).toBeVisible();
   await expect(page.getByText(account.email, { exact: true })).toBeVisible();

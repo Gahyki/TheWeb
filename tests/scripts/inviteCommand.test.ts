@@ -51,9 +51,9 @@ describe("npm run owner:invite", () => {
     );
   });
 
-  test("anything but <email>, list or cancel <email> prints the usage, exits 1 and writes nothing", async () => {
+  test("anything but <email> with no role, member or premium, list or cancel <email> prints the usage, exits 1 and writes nothing", async () => {
     const unchanged = stored();
-    for (const args of [[], ["list", "extra"], ["cancel"], ["cancel", MEMBER, "extra"], [MEMBER, "extra"]]) {
+    for (const args of [[], ["list", "extra"], ["cancel"], ["cancel", MEMBER, "extra"], [MEMBER, "extra"], [MEMBER, "owner"], [MEMBER, "Premium"], [MEMBER, "premium", "extra"]]) {
       assert.deepEqual(await run(context, config, args), { code: 1, said: [INVITE_USAGE] }, args.join(" "));
     }
     assert.equal(stored(), unchanged);
@@ -64,7 +64,7 @@ describe("npm run owner:invite", () => {
     assert.equal(code, 0);
     const token = tokenOf(said);
     assert.deepEqual(said, [
-      `Invite for ${MEMBER}: works until ${printed(NOW + INVITE_TTL_MS)} (7 days), once.`,
+      `Invite for ${MEMBER} (member): works until ${printed(NOW + INVITE_TTL_MS)} (7 days), once.`,
       `  ${ORIGIN}/void#invite=${token}`,
       `Send it yourself; anyone with the link can register as ${MEMBER}.`,
     ]);
@@ -74,9 +74,20 @@ describe("npm run owner:invite", () => {
     assert.deepEqual((await readInvite(context, token, NOW))?.record, {
       kind: "invite",
       email: MEMBER,
+      role: "member",
       createdAt: NOW,
       wrongCodes: 0,
     });
+  });
+
+  test("premium makes a premium invite, and member the same as none", async () => {
+    const premium = await run(context, config, ["premium@example.com", "premium"]);
+    assert.equal(premium.code, 0);
+    assert.equal(premium.said[0], `Invite for premium@example.com (premium): works until ${printed(NOW + INVITE_TTL_MS)} (7 days), once.`);
+    assert.equal((await readInvite(context, tokenOf(premium.said), NOW))?.record.role, "premium");
+    const member = await run(context, config, ["plain@example.com", "member"]);
+    assert.equal(member.said[0], `Invite for plain@example.com (member): works until ${printed(NOW + INVITE_TTL_MS)} (7 days), once.`);
+    assert.equal((await readInvite(context, tokenOf(member.said), NOW))?.record.role, "member");
   });
 
   test("a second invite for the email says the first one no longer works, and it doesn't", async () => {
@@ -88,8 +99,8 @@ describe("npm run owner:invite", () => {
     assert.ok(await readInvite(context, tokenOf(said), NOW + 1));
   });
 
-  test("list shows each open invite, oldest first, and no token", async () => {
-    await run(context, config, [MEMBER]);
+  test("list shows each open invite with its role, oldest first, and no token", async () => {
+    await run(context, config, [MEMBER, "premium"]);
     await run(context, config, ["other@example.com"], NOW + 1);
     const { said: started } = await run(context, config, ["started@example.com"], NOW + 2);
     await run(context, config, ["newer@example.com"], NOW + 3);
@@ -103,6 +114,7 @@ describe("npm run owner:invite", () => {
       value: serializeInvite({
         kind: "invite",
         email: "started@example.com",
+        role: "member",
         createdAt: NOW + 2,
         wrongCodes: 2,
         setup: { secret: "encrypted", backupCodes: "encrypted" },
@@ -114,10 +126,10 @@ describe("npm run owner:invite", () => {
     assert.equal(code, 0);
     const times = `created ${printed(NOW)}, expires ${printed(NOW + INVITE_TTL_MS)}`;
     assert.deepEqual(said, [
-      `${MEMBER}: ${times}, setup started no, wrong codes 0/5`,
-      `other@example.com: ${times}, setup started no, wrong codes 0/5`,
-      `started@example.com: ${times}, setup started yes, wrong codes 2/5`,
-      `newer@example.com: ${times}, setup started no, wrong codes 0/5`,
+      `${MEMBER} (premium): ${times}, setup started no, wrong codes 0/5`,
+      `other@example.com (member): ${times}, setup started no, wrong codes 0/5`,
+      `started@example.com (member): ${times}, setup started yes, wrong codes 2/5`,
+      `newer@example.com (member): ${times}, setup started no, wrong codes 0/5`,
     ]);
     assert.doesNotMatch(said.join("\n"), /[A-Za-z0-9]{32}/);
     assert.equal(stored(), unchanged);
@@ -146,10 +158,25 @@ describe("npm run owner:invite", () => {
   });
 
   test("the owner's email, a taken email and a non-email are refused, and nothing is written", async () => {
+    await (await auth.$context).internalAdapter.createUser(
+      { email: "premium@example.com", name: "Premium", emailVerified: false, role: "premium" },
+      { method: "email-password" },
+    );
     const unchanged = stored();
     await assert.rejects(run(context, config, [OWNER_EMAIL.toUpperCase()]), /That is the owner's email/);
     await assert.rejects(run(context, config, ["taken@example.com"]), {
-      message: "An account already exists for taken@example.com.",
+      message: "An account already exists for taken@example.com; it is already a member account.",
+    });
+    await assert.rejects(run(context, config, [" Taken@example.com ", "premium"]), {
+      message:
+        "An account already exists for taken@example.com; it is a member account. To make it a premium account, run npm run owner:role taken@example.com premium.",
+    });
+    await assert.rejects(run(context, config, ["premium@example.com"]), {
+      message:
+        "An account already exists for premium@example.com; it is a premium account. To make it a member account, run npm run owner:role premium@example.com member.",
+    });
+    await assert.rejects(run(context, config, ["premium@example.com", "premium"]), {
+      message: "An account already exists for premium@example.com; it is already a premium account.",
     });
     for (const email of ["not-an-email", "josé@example.com"]) {
       await assert.rejects(run(context, config, [email]), { message: "That is not an email address." });
@@ -159,11 +186,13 @@ describe("npm run owner:invite", () => {
 });
 
 describe("npm run owner:invite's arguments", () => {
-  test("are read as <email>, list or cancel <email>, and nothing else", () => {
-    assert.deepEqual(parseInviteArgs([MEMBER]), { action: "invite", email: MEMBER });
+  test("are read as <email> with an optional member or premium, list or cancel <email>, and nothing else", () => {
+    assert.deepEqual(parseInviteArgs([MEMBER]), { action: "invite", email: MEMBER, role: "member" });
+    assert.deepEqual(parseInviteArgs([MEMBER, "member"]), { action: "invite", email: MEMBER, role: "member" });
+    assert.deepEqual(parseInviteArgs([MEMBER, "premium"]), { action: "invite", email: MEMBER, role: "premium" });
     assert.deepEqual(parseInviteArgs(["list"]), { action: "list" });
     assert.deepEqual(parseInviteArgs(["cancel", MEMBER]), { action: "cancel", email: MEMBER });
-    for (const args of [[], ["list", "extra"], ["cancel"], ["cancel", MEMBER, "extra"], [MEMBER, "extra"]]) {
+    for (const args of [[], ["list", "extra"], ["cancel"], ["cancel", MEMBER, "extra"], [MEMBER, "extra"], [MEMBER, "owner"], [MEMBER, "premium", "x"]]) {
       assert.equal(parseInviteArgs(args), null, args.join(" "));
     }
   });
@@ -175,8 +204,10 @@ describe("npm run owner:invite's arguments", () => {
         env: { PATH: process.env.PATH ?? "" },
         encoding: "utf8",
       });
-    const usage = script([]);
-    assert.deepEqual([usage.status, usage.stdout, usage.stderr], [1, `${INVITE_USAGE}\n`, ""]);
+    for (const args of [[], [MEMBER, "owner"]]) {
+      const usage = script(args);
+      assert.deepEqual([usage.status, usage.stdout, usage.stderr], [1, `${INVITE_USAGE}\n`, ""], args.join(" "));
+    }
     const list = script(["list"]);
     assert.equal(list.status, 1);
     assert.equal(list.stderr, "Error: Set BETTER_AUTH_URL, BETTER_AUTH_SECRET, DATABASE_URL and AUTH_OWNER_EMAIL.\n");
@@ -205,6 +236,6 @@ describe("npm run owner:invite needs the owner account", () => {
     await createOwner(auth, OWNER_EMAIL, OWNER_PASSWORD);
     assert.equal(await runInviteScript(auth, config, [MEMBER], say), 0);
     assert.equal(db.verification.length, 1);
-    assert.match(said[0] ?? "", /^Invite for member@example\.com: works until /);
+    assert.match(said[0] ?? "", /^Invite for member@example\.com \(member\): works until /);
   });
 });

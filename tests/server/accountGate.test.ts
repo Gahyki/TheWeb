@@ -9,6 +9,7 @@ import { interceptedMemory, MEMBER_EMAIL } from "./registrationHarness.js";
 
 const env = authEnv();
 const DAY = 24 * 60 * 60_000;
+const PREMIUM_EMAIL = "premium@example.com";
 
 /** The session cookie Better Auth would set for `token`, signed with the test secret. */
 const sessionCookie = (token: string) =>
@@ -58,8 +59,11 @@ describe("/api/me", () => {
     for (const [account, expected] of [
       [{ role: "owner", email: OWNER_EMAIL }, { email: OWNER_EMAIL, role: "owner", menu: [{ path: "/sandbox", label: "Sandbox" }] }],
       [{ role: "member", email: MEMBER_EMAIL }, { email: MEMBER_EMAIL, role: "member", menu: [{ path: "/sandbox", label: "Sandbox" }] }],
+      [{ role: "premium", email: PREMIUM_EMAIL }, { email: PREMIUM_EMAIL, role: "premium", menu: [{ path: "/sandbox", label: "Sandbox" }] }],
       [{ role: "owner", email: other }, "not_allowed"],
       [{ role: "member", email: OWNER_EMAIL }, "not_allowed"],
+      [{ role: "premium", email: OWNER_EMAIL }, "not_allowed"],
+      [{ role: "Premium", email: PREMIUM_EMAIL }, "not_allowed"],
       [{ role: "admin", email: other }, "not_allowed"],
       [{ role: "Owner", email: OWNER_EMAIL }, "not_allowed"],
       [{ role: ["owner"], email: OWNER_EMAIL }, "not_allowed"],
@@ -74,6 +78,7 @@ describe("/api/me", () => {
       [{ role: "owner", email: OWNER_EMAIL, twoFactorEnabled: null }, "two_factor_required"],
       [{ role: "member", email: MEMBER_EMAIL, twoFactorVerified: false }, "two_factor_required"],
       [{ role: "member", email: MEMBER_EMAIL, twoFactorEnabled: false }, "two_factor_required"],
+      [{ role: "premium", email: PREMIUM_EMAIL, twoFactorVerified: false }, "two_factor_required"],
       [{ role: "member", email: MEMBER_EMAIL, expired: true }, "signed_out"],
     ] as [Case, string | object][]) {
       const response = await me(signedIn(account));

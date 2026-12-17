@@ -6,7 +6,7 @@ import { dropRegistration, shownRegistration, subscribeRegistration } from "./in
 import RegisterDialog from "./RegisterDialog";
 import SignInDialog, { type LandingHooks } from "./SignInDialog";
 
-/** On the app host, a signed-in owner or member stays in this page, on the landing, which holds the form while it loads. */
+/** On the app host, any signed-in account stays in this page, on the landing, which holds the form while it loads. */
 const landingHooks = (): LandingHooks | undefined =>
   hostRole(window.location).role === "app"
     ? { awaitCheck: useSiteStore.getState().landing !== null, onSignedIn: showLanding, onSignedOut: leaveLanding }

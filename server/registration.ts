@@ -19,6 +19,7 @@ import {
   type RegisterErrorCode,
   type RegisterFinishResponse,
   type RegisterStartResponse,
+  ROLE_LABELS,
   TOTP_CODE,
   TOTP_ISSUER,
 } from "./registrationContract.js";
@@ -154,7 +155,7 @@ export const registration = (options: RegistrationOptions) =>
               const backupCodes: string[] = JSON.parse(await symmetricDecrypt({ key, data: record.setup.backupCodes }));
               const hash = await context.password.hash(password);
               const user = await context.internalAdapter.createUser(
-                { email: record.email, name: "Member", emailVerified: false, role: "member", twoFactorEnabled: true },
+                { email: record.email, name: ROLE_LABELS[record.role], emailVerified: false, role: record.role, twoFactorEnabled: true },
                 { method: "email-password" },
               );
               await context.internalAdapter.linkAccount({ userId: user.id, providerId: "credential", accountId: user.id, password: hash });
@@ -169,7 +170,7 @@ export const registration = (options: RegistrationOptions) =>
                   failedVerificationCount: 0,
                 },
               });
-              return { email: record.email, backupCodes };
+              return { email: record.email, role: record.role, backupCodes };
             });
           } catch (error) {
             if (isAPIError(error)) {

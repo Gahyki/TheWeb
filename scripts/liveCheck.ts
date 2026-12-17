@@ -177,7 +177,7 @@ function codeStepProblem(answer: Answer, ownClock: boolean, databaseUrl: string,
       `Production couldn't check the code${idOf(answer)}. Most likely its BETTER_AUTH_SECRET isn't this terminal's, which` +
         ` encrypted the TOTP secret; Vercel's runtime logs then say "${UNREADABLE_TOTP_SECRET.split(";")[0]}".` +
         ` To fix it, copy this terminal's BETTER_AUTH_SECRET into Vercel exactly (Production), redeploy, ${RECHECK}.` +
-        " That locks out members who registered with Vercel's value." +
+        " That locks out premium and member accounts registered with Vercel's value." +
         " Keep this terminal's value in your password manager too, so only one secret exists." +
         ` If the logs show a database error for this request instead, fix that, ${RECHECK}.`,
     );

@@ -98,6 +98,30 @@ describe("registration on Postgres", { skip: skipPostgres }, () => {
     assert.equal((await api.me(ownerIn.cookie)).status, 200);
   });
 
+  test("a premium invite registers a premium account on Postgres, logged as premium; the docs' SQL shows its role, signs it out and removes it", async () => {
+    assert.ok(harness && database);
+    const email = "premium@example.com";
+    const premium = await harness.register(email, MEMBER_PASSWORD, "premium");
+    assert.deepEqual(await accounts(email), [{ role: "premium", twoFactorEnabled: true, verified: true, providerId: "credential" }]);
+    assert.deepEqual(await query(`select "account" from "authEvent" where "path" = '/register/finish'`), [{ account: "premium" }]);
+    const signedIn = await harness.signIn(email, MEMBER_PASSWORD, { path: "/two-factor/verify-totp", code: totpCode(premium.totpURI) });
+    assert.deepEqual(await (await harness.me(signedIn.cookie)).json(), { email, role: "premium", menu: [{ path: "/sandbox", label: "Sandbox" }] });
+
+    const docs = await readFile(new URL("../../docs/owner-sign-in.md", import.meta.url), "utf8");
+    const [signOut] = docs.match(/delete from "session" where [^`]*/) ?? [];
+    const [remove] = docs.match(/delete from "user" where [^`]*/) ?? [];
+    const [role] = docs.match(/select "role" from "user" where [^`]*/) ?? [];
+    assert.ok(signOut && remove && role, "the docs' SQL is missing");
+    const { pool } = database;
+    assert.deepEqual((await pool.query(role.replace("someone@example.com", "Premium@Example.com"))).rows, [{ role: "premium" }]);
+    const run = async (sql: string, address: string) => (await pool.query(sql.replace("someone@example.com", address))).rowCount;
+    assert.equal(await run(signOut, email), 1);
+    assert.equal((await harness.me(signedIn.cookie)).status, 401);
+    assert.equal(await run(remove, OWNER_EMAIL), 0);
+    assert.equal(await run(remove, "Premium@Example.com"), 1);
+    assert.deepEqual(await accounts(email), []);
+  });
+
   test("extra body fields set nothing: the account is the invited email, a member, with two-factor on", async () => {
     assert.ok(harness);
     const email = "extra-fields@example.com";

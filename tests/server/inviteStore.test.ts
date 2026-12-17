@@ -15,7 +15,7 @@ import {
   readInvite,
   serializeInvite,
 } from "../../server/inviteStore.js";
-import { INVITE_TTL_MS, inviteLink, readInviteFragment, setupKeyOf } from "../../server/registrationContract.js";
+import { INVITE_TTL_MS, type InviteRole, inviteLink, readInviteFragment, setupKeyOf } from "../../server/registrationContract.js";
 import { createOwner } from "../../scripts/ownerSetup.js";
 import { authEnv, emptyMemoryDb, OWNER_EMAIL, OWNER_PASSWORD } from "../helpers/authHarness.js";
 import { freshDatabase, skipPostgres } from "../helpers/postgresHarness.js";
@@ -46,7 +46,7 @@ function inviteStoreTests(open: () => Promise<{ auth: Auth; rows: Rows }>) {
   });
 
   test("an invite stores only the token's hash, and opens for 7 days", async () => {
-    const { token, expiresAt } = await createInvite(context, OWNER_EMAIL, ` ${MEMBER.toUpperCase()} `, NOW);
+    const { token, expiresAt } = await createInvite(context, OWNER_EMAIL, ` ${MEMBER.toUpperCase()} `, "member", NOW);
     assert.match(token, /^[A-Za-z0-9]{32}$/);
     assert.equal(expiresAt.getTime(), NOW + INVITE_TTL_MS);
     const stored = (await rows()).filter((row) => parseInvite(row.value));
@@ -58,6 +58,7 @@ function inviteStoreTests(open: () => Promise<{ auth: Auth; rows: Rows }>) {
     assert.deepEqual((await readInvite(context, token, NOW + INVITE_TTL_MS - 1))?.record, {
       kind: "invite",
       email: MEMBER,
+      role: "member",
       createdAt: NOW,
       wrongCodes: 0,
     });
@@ -66,31 +67,43 @@ function inviteStoreTests(open: () => Promise<{ auth: Auth; rows: Rows }>) {
     await cancelInvite(context, MEMBER, NOW);
   });
 
-  test("the owner, a taken email, a non-email and an email sign-in refuses can't be invited", async () => {
-    await assert.rejects(createInvite(context, OWNER_EMAIL, OWNER_EMAIL, NOW), /owner/);
-    await assert.rejects(createInvite(context, "someone@example.com", OWNER_EMAIL.toUpperCase(), NOW), /already exists/);
+  test("the owner, a taken email, a non-email and an email sign-in refuses can't be invited, nor anyone as the owner", async () => {
+    // An open invite for the email, which the refused one leaves as it is.
+    await createInvite(context, OWNER_EMAIL, "someone@example.com", "member", NOW);
+    const before = JSON.stringify(await rows());
+    await assert.rejects(createInvite(context, OWNER_EMAIL, "someone@example.com", "owner" as InviteRole, NOW), {
+      message: "An invite is for a member or premium account; the owner can't be invited.",
+    });
+    assert.equal(JSON.stringify(await rows()), before);
+    await cancelInvite(context, "someone@example.com", NOW);
+    await assert.rejects(createInvite(context, OWNER_EMAIL, OWNER_EMAIL, "member", NOW), /owner/);
+    await assert.rejects(createInvite(context, "someone@example.com", OWNER_EMAIL.toUpperCase(), "member", NOW), {
+      message: `An account already exists for ${OWNER_EMAIL}.`,
+    });
     for (const email of ["not an email", "josé@example.com", "friend@example.c", "a!b@example.com"]) {
-      await assert.rejects(createInvite(context, OWNER_EMAIL, email, NOW), { message: "That is not an email address." }, email);
+      await assert.rejects(createInvite(context, OWNER_EMAIL, email, "member", NOW), { message: "That is not an email address." }, email);
     }
   });
 
-  test("a new invite for an email replaces its open one; cancel ends it; list shows open ones", async () => {
-    const first = await createInvite(context, OWNER_EMAIL, MEMBER, NOW);
-    const second = await createInvite(context, OWNER_EMAIL, MEMBER, NOW + 1);
-    assert.equal(first.replaced, false);
-    assert.equal(second.replaced, true);
+  test("a new invite for an email replaces its open one, role and all; cancel ends it; list shows open ones", async () => {
+    const first = await createInvite(context, OWNER_EMAIL, MEMBER, "member", NOW);
+    const second = await createInvite(context, OWNER_EMAIL, MEMBER, "premium", NOW + 1);
+    assert.deepEqual([first.role, first.replaced], ["member", false]);
+    assert.deepEqual([second.role, second.replaced], ["premium", true]);
     assert.equal(await readInvite(context, first.token, NOW + 1), null);
-    await createInvite(context, OWNER_EMAIL, "other@example.com", NOW + 2);
+    assert.equal((await readInvite(context, second.token, NOW + 1))?.record.role, "premium");
+    await createInvite(context, OWNER_EMAIL, "other@example.com", "member", NOW + 2);
     assert.deepEqual(
-      (await listInvites(context, NOW + 3)).map(({ email, started, wrongCodes }) => ({ email, started, wrongCodes })),
+      (await listInvites(context, NOW + 3)).map(({ email, role, started, wrongCodes }) => ({ email, role, started, wrongCodes })),
       [
-        { email: MEMBER, started: false, wrongCodes: 0 },
-        { email: "other@example.com", started: false, wrongCodes: 0 },
+        { email: MEMBER, role: "premium", started: false, wrongCodes: 0 },
+        { email: "other@example.com", role: "member", started: false, wrongCodes: 0 },
       ],
     );
     assert.deepEqual(await listInvites(context, NOW + 1 + INVITE_TTL_MS), [
       {
         email: "other@example.com",
+        role: "member",
         createdAt: new Date(NOW + 2),
         expiresAt: new Date(NOW + 2 + INVITE_TTL_MS),
         wrongCodes: 0,
@@ -115,7 +128,7 @@ function inviteStoreTests(open: () => Promise<{ auth: Auth; rows: Rows }>) {
   test("list, replace and cancel see every open invite, past the 100 rows a read returns by default", async () => {
     const emails = Array.from({ length: 101 }, (_, index) => `many-${index}@example.com`);
     for (const [index, email] of emails.entries()) {
-      await createInvite(context, OWNER_EMAIL, email, NOW + index);
+      await createInvite(context, OWNER_EMAIL, email, "member", NOW + index);
     }
     try {
       const listed = (await listInvites(context, NOW + 101)).filter((invite) => invite.email.startsWith("many-"));
@@ -124,7 +137,7 @@ function inviteStoreTests(open: () => Promise<{ auth: Auth; rows: Rows }>) {
         emails,
       );
       const newest = emails[100];
-      const replacement = await createInvite(context, OWNER_EMAIL, newest, NOW + 101);
+      const replacement = await createInvite(context, OWNER_EMAIL, newest, "member", NOW + 101);
       assert.equal(replacement.replaced, true);
       assert.deepEqual(await cancelInvite(context, newest, NOW + 102), { email: newest, cancelled: 1 });
       assert.equal(await readInvite(context, replacement.token, NOW + 102), null);
@@ -156,7 +169,7 @@ describe("invite store (Postgres)", { skip: skipPostgres }, () => {
     };
   });
 
-  test("the owner has the owner role, a role is one of the two, and one left out is member", async () => {
+  test("the owner has the owner role, a role is one of the three, and one left out is member", async () => {
     assert.ok(database);
     const { pool } = database;
     assert.deepEqual((await pool.query('select "role" from "user"')).rows, [{ role: "owner" }]);
@@ -169,6 +182,7 @@ describe("invite store (Postgres)", { skip: skipPostgres }, () => {
     await assert.rejects(insert("b", "admin"), /user_role_check/);
     await assert.rejects(insert("c", "owner"), /user_one_owner_idx/);
     await insert("d", "member");
+    await insert("f", "premium");
     // As the release before 0003 writes an account.
     await pool.query(`insert into "user" ("id", "name", "email", "emailVerified") values ('e', 'e', 'e', false)`);
     assert.deepEqual((await pool.query(`select "role" from "user" where "id" = 'e'`)).rows, [{ role: "member" }]);
@@ -192,10 +206,32 @@ describe("invite links", () => {
   });
 
   test("an invite's value round-trips, and anything else isn't an invite", () => {
-    const record = { kind: "invite", email: MEMBER, createdAt: NOW, wrongCodes: 2, setup: { secret: "s", backupCodes: "b" } } as const;
-    assert.deepEqual(parseInvite(serializeInvite(record)), record);
-    for (const value of ["user-id", "0", "{}", '{"kind":"invite","email":1}', '{"kind":"invite","email":"a","createdAt":1,"wrongCodes":0,"setup":{}}']) {
+    for (const role of ["member", "premium"] as const) {
+      const record = { kind: "invite", email: MEMBER, role, createdAt: NOW, wrongCodes: 2, setup: { secret: "s", backupCodes: "b" } } as const;
+      assert.deepEqual(parseInvite(serializeInvite(record)), record);
+      assert.ok(serializeInvite(record).startsWith('{"kind":"invite",'));
+    }
+    for (const value of [
+      "user-id",
+      "0",
+      "{}",
+      '{"kind":"invite","email":1}',
+      '{"kind":"invite","email":"a","createdAt":1,"wrongCodes":0,"setup":{}}',
+      '{"kind":"invite","email":"a","role":"owner","createdAt":1,"wrongCodes":0}',
+      '{"kind":"invite","email":"a","role":"admin","createdAt":1,"wrongCodes":0}',
+      '{"kind":"invite","email":"a","role":null,"createdAt":1,"wrongCodes":0}',
+    ]) {
       assert.equal(parseInvite(value), null, value);
     }
+  });
+
+  test("an invite from before the premium role, with no role, is a member's", () => {
+    assert.deepEqual(parseInvite('{"kind":"invite","email":"a@example.com","createdAt":1,"wrongCodes":0}'), {
+      kind: "invite",
+      email: "a@example.com",
+      role: "member",
+      createdAt: 1,
+      wrongCodes: 0,
+    });
   });
 });

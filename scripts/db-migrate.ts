@@ -28,6 +28,8 @@ try {
     const sql = await readFile(new URL(name, directory), "utf8");
     await client.query("begin");
     try {
+      // Waiting for a table another transaction holds ends after 5 s, so queries on that table don't queue behind this for long.
+      await client.query("set local lock_timeout = '5s'");
       await client.query(sql);
       await client.query('insert into "schemaMigration" ("name") values ($1)', [name]);
       await client.query("commit");

@@ -107,9 +107,11 @@ function rowsFor(db: ReturnType<typeof emptyMemoryDb>) {
 }
 
 const OTHER = "someone@example.com";
+const PREMIUM_EMAIL = "premium@example.com";
 const REFUSED: Case[] = [
   { role: "owner", email: OTHER },
   { role: "member", email: OWNER_EMAIL },
+  { role: "premium", email: OWNER_EMAIL },
   { role: "admin", email: OTHER },
   { email: OWNER_EMAIL },
   { role: "owner", email: OWNER_EMAIL, twoFactorVerified: false },
@@ -117,9 +119,11 @@ const REFUSED: Case[] = [
   { role: "member", email: MEMBER_EMAIL, twoFactorVerified: false },
   { role: "member", email: MEMBER_EMAIL, twoFactorEnabled: null },
   { role: "member", email: MEMBER_EMAIL, expired: true },
+  { role: "premium", email: PREMIUM_EMAIL, twoFactorVerified: false },
 ];
 const ALLOWED: Case[] = [
   { role: "owner", email: OWNER_EMAIL },
+  { role: "premium", email: PREMIUM_EMAIL },
   { role: "member", email: MEMBER_EMAIL },
 ];
 
@@ -203,7 +207,7 @@ describe("the gate", () => {
     }
   });
 
-  test("sends every account /api/me refuses to /void, and lets in the owner and members", async (t) => {
+  test("sends every account /api/me refuses to /void, and lets in the owner, premium accounts and members", async (t) => {
     t.mock.method(console, "warn", () => {});
     for (const account of REFUSED) {
       const cookie = signedIn(account);
@@ -557,14 +561,15 @@ describe("each page's minimum role", () => {
   test("a page, its files and its menu item open only from its minimum role up, and the landing for every account", async () => {
     const accounts = {
       owner: signedIn({ role: "owner", email: OWNER_EMAIL }),
+      premium: signedIn({ role: "premium", email: PREMIUM_EMAIL }),
       member: signedIn({ role: "member", email: MEMBER_EMAIL }),
     };
     const sandbox = (minimumRole: AppPage["minimumRole"]): AppPage[] => [{ path: "/sandbox", label: "Sandbox", minimumRole }];
     const cases: [string, AppPage[], Record<keyof typeof accounts, boolean>][] = [
-      ["member", sandbox("member"), { owner: true, member: true }],
-      ["family", sandbox("family"), { owner: true, member: false }],
-      ["owner", sandbox("owner"), { owner: true, member: false }],
-      ["no pages", [], { owner: false, member: false }],
+      ["member", sandbox("member"), { owner: true, premium: true, member: true }],
+      ["premium", sandbox("premium"), { owner: true, premium: true, member: false }],
+      ["owner", sandbox("owner"), { owner: true, premium: false, member: false }],
+      ["no pages", [], { owner: false, premium: false, member: false }],
     ];
     for (const [minimum, appPages, opens] of cases) {
       const api = await startApiServer(createApp({ env, authDatabase: memoryAdapter(db), ...build.builds, appPages }));

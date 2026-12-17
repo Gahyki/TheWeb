@@ -2,8 +2,9 @@ import { access } from "node:fs/promises";
 import { join } from "node:path";
 import express, { Router } from "express";
 import { checkAccount } from "./accountGate.js";
-import { APP_PAGES, type AppPage, pageAt, type RankedRole, rankAtLeast } from "./appPages.js";
+import { APP_PAGES, type AppPage, pageAt, rankAtLeast } from "./appPages.js";
 import type { Auth } from "./betterAuth.js";
+import type { AccountRole } from "./registrationContract.js";
 
 /** The sandbox pages' CSP: its own files only, nothing inline, never framed. */
 export const SANDBOX_CSP =
@@ -26,7 +27,7 @@ const sendText = (response: express.Response, status: number, text: string) => {
 };
 
 /** The lowest role that opens `path`, or undefined when no page is there. Every account opens the landing; assets go with their page. */
-function minimumRoleAt(path: string, pages: readonly AppPage[]): RankedRole | undefined {
+function minimumRoleAt(path: string, pages: readonly AppPage[]): AccountRole | undefined {
   if (path === LANDING_PATH) {
     return "member";
   }

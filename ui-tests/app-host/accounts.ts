@@ -15,6 +15,7 @@ export const OWNER_FILE = new URL("../../test-results/app-host-owner.json", impo
 /** server.ts's own paths, outside createApp: each POST makes a new member or invite, so no two tests, repeats or retries share one. */
 export const NEW_MEMBER_PATH = "/test-only/member";
 export const NEW_INVITE_PATH = "/test-only/invite";
+export const NEW_PREMIUM_INVITE_PATH = "/test-only/premium-invite";
 
 export type Account = { email: string; password: string; totpURI: string };
 export type Invite = { email: string; token: string };
@@ -33,3 +34,5 @@ async function make<Made>(path: string): Promise<Made> {
 export const newMember = () => make<Account>(NEW_MEMBER_PATH);
 /** An open invite of its own for one test. */
 export const newInvite = () => make<Invite>(NEW_INVITE_PATH);
+/** The same, for a premium account. */
+export const newPremiumInvite = () => make<Invite>(NEW_PREMIUM_INVITE_PATH);

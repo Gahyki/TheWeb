@@ -1,7 +1,7 @@
 import type { AuthContext } from "@better-auth/core";
 import { generateRandomString } from "better-auth/crypto";
 import * as z from "zod";
-import { INVITE_TTL_MS } from "./registrationContract.js";
+import { INVITE_TTL_MS, type InviteRole, isInviteRole } from "./registrationContract.js";
 
 /** Better Auth stores verification identifiers with this prefix hashed (verification.storeIdentifier). */
 export const INVITE_IDENTIFIER_PREFIX = "invite:";
@@ -13,11 +13,18 @@ const CANCEL_ROUNDS = 5;
 export type InviteSetup = { secret: string; backupCodes: string };
 
 /** A verification row's value for an invite. */
-export type InviteRecord = { kind: "invite"; email: string; createdAt: number; wrongCodes: number; setup?: InviteSetup };
+export type InviteRecord = {
+  kind: "invite";
+  email: string;
+  role: InviteRole;
+  createdAt: number;
+  wrongCodes: number;
+  setup?: InviteSetup;
+};
 
 export type Invite = { record: InviteRecord; expiresAt: Date };
 
-export type OpenInvite = { email: string; createdAt: Date; expiresAt: Date; wrongCodes: number; started: boolean };
+export type OpenInvite = { email: string; role: InviteRole; createdAt: Date; expiresAt: Date; wrongCodes: number; started: boolean };
 
 /** `await auth.$context` in the scripts, `ctx.context` in an endpoint. */
 export type InviteContext = {
@@ -31,8 +38,8 @@ export const newInviteToken = () => generateRandomString(32, "a-z", "A-Z", "0-9"
 
 export const inviteIdentifier = (token: string) => `${INVITE_IDENTIFIER_PREFIX}${token}`;
 
-export function serializeInvite({ email, createdAt, wrongCodes, setup }: InviteRecord) {
-  return JSON.stringify({ kind: "invite", email, createdAt, wrongCodes, ...(setup ? { setup } : {}) });
+export function serializeInvite({ email, role, createdAt, wrongCodes, setup }: InviteRecord) {
+  return JSON.stringify({ kind: "invite", email, role, createdAt, wrongCodes, ...(setup ? { setup } : {}) });
 }
 
 export function parseInvite(value: string): InviteRecord | null {
@@ -45,11 +52,18 @@ export function parseInvite(value: string): InviteRecord | null {
   if (typeof parsed !== "object" || parsed === null) {
     return null;
   }
-  const { kind, email, createdAt, wrongCodes, setup } = parsed as Record<string, unknown>;
-  if (kind !== "invite" || typeof email !== "string" || !Number.isSafeInteger(createdAt) || !Number.isSafeInteger(wrongCodes)) {
+  // Invites from before the premium role have none; they are for members.
+  const { kind, email, role = "member", createdAt, wrongCodes, setup } = parsed as Record<string, unknown>;
+  if (
+    kind !== "invite" ||
+    typeof email !== "string" ||
+    !isInviteRole(role) ||
+    !Number.isSafeInteger(createdAt) ||
+    !Number.isSafeInteger(wrongCodes)
+  ) {
     return null;
   }
-  const record: InviteRecord = { kind, email, createdAt: createdAt as number, wrongCodes: wrongCodes as number };
+  const record: InviteRecord = { kind, email, role, createdAt: createdAt as number, wrongCodes: wrongCodes as number };
   if (setup === undefined) {
     return record;
   }
@@ -91,10 +105,20 @@ export async function readInvite(context: InviteContext, token: string, now = Da
 }
 
 /**
- * Opens an invite for `email`, replacing any open one for it. Refuses the owner's
+ * Opens an invite for `email` with `role`, replacing any open one for it. Refuses the owner's
  * email and an email that already has an account. Returns the token once; only its hash is stored.
  */
-export async function createInvite(context: InviteContext, ownerEmail: string, email: string, now = Date.now()) {
+export async function createInvite(
+  context: InviteContext,
+  ownerEmail: string,
+  email: string,
+  role: InviteRole = "member",
+  now = Date.now(),
+) {
+  // Before the cancel below, so a caller that gets past the type can't end the email's open invite.
+  if (!isInviteRole(role)) {
+    throw new Error("An invite is for a member or premium account; the owner can't be invited.");
+  }
   const address = email.trim().toLowerCase();
   // Sign-in's check: an address it refuses could register but never sign in.
   if (!z.email().safeParse(address).success) {
@@ -105,25 +129,35 @@ export async function createInvite(context: InviteContext, ownerEmail: string, e
   }
   const { cancelled } = await cancelInvite(context, address, now);
   // After the cancel, so a finish that used the old invite meanwhile is seen.
-  if (await context.internalAdapter.findUserByEmail(address)) {
-    throw new Error(`An account already exists for ${address}.`);
+  const existing = (await context.internalAdapter.findUserByEmail(address))?.user as { role?: unknown } | undefined;
+  if (existing) {
+    const taken = `An account already exists for ${address}`;
+    if (existing.role === role) {
+      throw new Error(`${taken}; it is already a ${role} account.`);
+    }
+    // owner:role moves only member and premium accounts.
+    if (!isInviteRole(existing.role)) {
+      throw new Error(`${taken}.`);
+    }
+    throw new Error(`${taken}; it is a ${existing.role} account. To make it a ${role} account, run npm run owner:role ${address} ${role}.`);
   }
   const token = newInviteToken();
   const expiresAt = new Date(now + INVITE_TTL_MS);
   const created = await context.internalAdapter.createVerificationValue({
     identifier: inviteIdentifier(token),
-    value: serializeInvite({ kind: "invite", email: address, createdAt: now, wrongCodes: 0 }),
+    value: serializeInvite({ kind: "invite", email: address, role, createdAt: now, wrongCodes: 0 }),
     expiresAt,
   });
   if (!created) {
     throw new Error("The invite could not be stored.");
   }
-  return { token, email: address, expiresAt, replaced: cancelled > 0 };
+  return { token, email: address, role, expiresAt, replaced: cancelled > 0 };
 }
 
 export async function listInvites(context: InviteContext, now = Date.now()): Promise<OpenInvite[]> {
   return (await openInviteRows(context, now)).map(({ row, record }) => ({
     email: record.email,
+    role: record.role,
     createdAt: new Date(record.createdAt),
     expiresAt: expiry(row),
     wrongCodes: record.wrongCodes,

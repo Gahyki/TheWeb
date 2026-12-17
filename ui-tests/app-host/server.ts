@@ -1,6 +1,6 @@
 // The API for the app-host UI group: the real createApp, the app host's gate included, over an in-memory
 // database with an owner. Test only: never deployed, and bound to loopback. It writes the owner to
-// OWNER_FILE, then starts listening; NEW_MEMBER_PATH and NEW_INVITE_PATH make one for each test.
+// OWNER_FILE, then starts listening; NEW_MEMBER_PATH and the invite paths make one for each test.
 import { randomBytes } from "node:crypto";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
@@ -11,6 +11,7 @@ import { parseAuthConfig } from "../../server/authConfig.js";
 import { createAuth } from "../../server/betterAuth.js";
 import { createInvite } from "../../server/inviteStore.js";
 import {
+  type InviteRole,
   REGISTER_FINISH_PATH,
   REGISTER_START_PATH,
   type RegisterStartResponse,
@@ -25,6 +26,7 @@ import {
   type Invite,
   NEW_INVITE_PATH,
   NEW_MEMBER_PATH,
+  NEW_PREMIUM_INVITE_PATH,
   OWNER_FILE,
   SITE,
 } from "./accounts.js";
@@ -73,10 +75,10 @@ owner.totpURI = enrollment.totpURI;
 let made = 0;
 
 /** A fresh open invite. */
-async function invite(): Promise<Invite> {
+async function invite(role: InviteRole = "member"): Promise<Invite> {
   made += 1;
   const email = `invitee-${made}@example.com`;
-  const { token } = await createInvite(await scriptAuth.$context, owner.email, email);
+  const { token } = await createInvite(await scriptAuth.$context, owner.email, email, role);
   return { email, token };
 }
 
@@ -111,7 +113,8 @@ await writeFile(OWNER_FILE, JSON.stringify(owner satisfies Account), { mode: 0o6
 
 const makers = new Map<string, () => Promise<Account | Invite>>([
   [NEW_MEMBER_PATH, member],
-  [NEW_INVITE_PATH, invite],
+  [NEW_INVITE_PATH, () => invite()],
+  [NEW_PREMIUM_INVITE_PATH, () => invite("premium")],
 ]);
 createServer((request, response) => {
   const make = request.method === "POST" ? makers.get(request.url ?? "") : undefined;

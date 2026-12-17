@@ -317,6 +317,7 @@ describe("the check at load", () => {
       ["200 without an email", reply(200, {}), undefined],
       ["200 without a role", reply(200, { email: EMAIL }), undefined],
       ["200 with an unknown role", reply(200, { email: EMAIL, role: "Member" }), undefined],
+      ["200 with a role that isn't one", reply(200, { email: EMAIL, role: "Premium" }), undefined],
       ["an email with the wrong status", reply(503, { email: EMAIL, code: "unavailable" }), undefined],
       ["a network failure", undefined, undefined],
       ["an aborted signal", OWNER, aborted.signal],
@@ -378,17 +379,19 @@ describe("the check at load", () => {
   });
 });
 
-test("a member signs in like the owner, and the signed-in state carries the role, at load and after a code", async () => {
-  const MEMBER_EMAIL = "member@example.com";
-  const MEMBER = reply(200, { email: MEMBER_EMAIL, role: "member", menu: MENU });
-  const expected = { step: "signedIn", email: MEMBER_EMAIL, role: "member", menu: MENU };
+test("premium accounts and members sign in like the owner, and the signed-in state carries the role, at load and after a code", async () => {
+  for (const role of ["member", "premium"]) {
+    const email = `${role}@example.com`;
+    const me = reply(200, { email, role, menu: MENU });
+    const expected = { step: "signedIn", email, role, menu: MENU };
 
-  const atLoad = createSignIn(fakeApi({ "GET /api/me": MEMBER }).send);
-  assert.deepEqual(await atLoad.check(), expected);
+    const atLoad = createSignIn(fakeApi({ "GET /api/me": me }).send);
+    assert.deepEqual(await atLoad.check(), expected, role);
 
-  const { flow } = await atCodeStep({ [`POST ${TOTP_URL}`]: SIGNED_IN, "GET /api/me": MEMBER });
-  assert.deepEqual(await flow.verify("123456"), expected);
-  assert.deepEqual(await flow.signOut(), { ...expected, error: MESSAGES.SIGN_OUT_FAILED }, "a failed sign-out keeps the role");
+    const { flow } = await atCodeStep({ [`POST ${TOTP_URL}`]: SIGNED_IN, "GET /api/me": me });
+    assert.deepEqual(await flow.verify("123456"), expected, role);
+    assert.deepEqual(await flow.signOut(), { ...expected, error: MESSAGES.SIGN_OUT_FAILED }, `${role}: a failed sign-out keeps the role`);
+  }
 });
 
 test("the signed-in state carries /api/me's menu in order, keeping only labelled paths on this host", async () => {

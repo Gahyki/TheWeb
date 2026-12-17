@@ -18,6 +18,7 @@ import {
 } from "../../server/inviteStore.js";
 import {
   INVITE_TTL_MS,
+  type InviteRole,
   REGISTER_CHECK_PATH,
   REGISTER_FINISH_PATH,
   REGISTER_START_PATH,
@@ -46,7 +47,7 @@ export function wrongCode(uri: string, at = Date.now()) {
   }
 }
 
-type Call = { model?: string; data?: Record<string, unknown>; where?: { field: string; value: unknown }[] };
+type Call = { model?: string; data?: Record<string, unknown>; where?: { field: string; value: unknown }[]; join?: Record<string, unknown> };
 /** Runs every adapter call, `inTransaction` or not, through `around`; return `call()` to let it through. */
 export type Around = (method: string, input: Call, call: () => Promise<unknown>, inTransaction: boolean) => Promise<unknown>;
 
@@ -129,7 +130,7 @@ export async function startRegistrationApi(
   const me = (cookie?: string) => fetch(`${api.baseUrl}/api/me`, { headers: cookie ? { cookie } : {} });
 
   /** Opens an invite the way npm run owner:invite does. */
-  const invite = (email = MEMBER_EMAIL, now?: number) => createInvite(context, config.ownerEmail, email, now);
+  const invite = (email = MEMBER_EMAIL, role?: InviteRole) => createInvite(context, config.ownerEmail, email, role);
 
   /** An open invite row that createInvite would refuse to write, e.g. for the owner's email. */
   const plantInvite = async (email: string) => {
@@ -137,7 +138,7 @@ export async function startRegistrationApi(
     const now = Date.now();
     await context.internalAdapter.createVerificationValue({
       identifier: inviteIdentifier(token),
-      value: serializeInvite({ kind: "invite", email, createdAt: now, wrongCodes: 0 }),
+      value: serializeInvite({ kind: "invite", email, role: "member", createdAt: now, wrongCodes: 0 }),
       expiresAt: new Date(now + INVITE_TTL_MS),
     });
     return token;
@@ -151,8 +152,8 @@ export async function startRegistrationApi(
   };
 
   /** The whole flow for a fresh invite; returns what the member keeps. */
-  const register = async (email = MEMBER_EMAIL, password = MEMBER_PASSWORD) => {
-    const { token } = await invite(email);
+  const register = async (email = MEMBER_EMAIL, password = MEMBER_PASSWORD, role?: InviteRole) => {
+    const { token } = await invite(email, role);
     const totpURI = await startSetup(token);
     const response = await finish(token, password, totpCode(totpURI));
     assert.equal(response.status, 200);
@@ -257,7 +258,7 @@ export async function checkCancelWhileInUse(harness: RegistrationApi) {
     assert.equal(await codeOf(await harness.finish(raced.token, MEMBER_PASSWORD, totpCode(racedURI))), "200"),
   );
   await assert.rejects(createInvite(finishMidReplace, config.ownerEmail, raced.email), {
-    message: `An account already exists for ${raced.email}.`,
+    message: `An account already exists for ${raced.email}; it is already a member account.`,
   });
   assert.equal(await open(raced.email), 0);
 

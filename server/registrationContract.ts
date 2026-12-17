@@ -1,6 +1,18 @@
 // What the registration routes, the owner scripts and the /void page share. No imports: the page bundles this file.
 
-export type AccountRole = "owner" | "member";
+/** Every account's role, lowest first, as server/appPages.ts ranks them. The owner scripts make the one owner; invites make the rest. */
+export const ACCOUNT_ROLES = ["member", "premium", "owner"] as const;
+export type AccountRole = (typeof ACCOUNT_ROLES)[number];
+
+/** The roles an invite can give: never the owner's. */
+export type InviteRole = Exclude<AccountRole, "owner">;
+export const INVITE_ROLES: readonly InviteRole[] = ["member", "premium"];
+
+export const isAccountRole = (value: unknown): value is AccountRole => ACCOUNT_ROLES.some((role) => role === value);
+export const isInviteRole = (value: unknown): value is InviteRole => INVITE_ROLES.some((role) => role === value);
+
+/** How the pages name each role. */
+export const ROLE_LABELS: Readonly<Record<AccountRole, string>> = { owner: "Owner", premium: "Premium", member: "Member" };
 
 /** An app-host page the account may open, as its menu lists it. */
 export type MenuItem = { path: string; label: string };
@@ -26,7 +38,7 @@ export const REGISTER_PATHS: ReadonlySet<string> = new Set([REGISTER_CHECK_PATH,
 
 export type RegisterCheckResponse = { email: string };
 export type RegisterStartResponse = { totpURI: string };
-export type RegisterFinishResponse = { email: string; backupCodes: string[] };
+export type RegisterFinishResponse = { email: string; role: InviteRole; backupCodes: string[] };
 
 /** Registration's own refusals: the body is `{ code, message }` with this status. */
 export const REGISTER_ERRORS = {

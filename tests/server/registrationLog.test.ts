@@ -30,6 +30,7 @@ describe("registration and members in the sign-in log", () => {
   let harness: RegistrationApi;
   let ownerURI: string;
   let member: Awaited<ReturnType<RegistrationApi["register"]>>;
+  let premium: Awaited<ReturnType<RegistrationApi["register"]>>;
   const events = () => db.authEvent as unknown as Row[];
   const subjects = () => sent.map((mail) => mail.subject);
   const shape = (rows: Row[]) =>
@@ -52,6 +53,7 @@ describe("registration and members in the sign-in log", () => {
     });
     ({ totpURI: ownerURI } = await harness.setUpOwner());
     member = await harness.register();
+    premium = await harness.register("premium@example.com", MEMBER_PASSWORD, "premium");
   });
   after(() => harness.api.close());
 
@@ -143,7 +145,27 @@ describe("registration and members in the sign-in log", () => {
     assert.equal(wrongCodeSlots(), 0);
   });
 
-  test("the account of each sign-in answer: the owner's email, else a member's 200; never guessed", async (t) => {
+  test("a premium registration is logged and mailed as premium", async (t) => {
+    t.mock.timers.enable({ apis: ["Date"], now: Date.UTC(2026, 11, 15, 10, 50) });
+    reset();
+    await harness.register("vip@example.com", MEMBER_PASSWORD, "premium");
+    const finished = events().filter((row) => row.path === REGISTER_FINISH_PATH);
+    assert.deepEqual(
+      finished.map((row) => [row.status, row.account ?? null]),
+      [[200, "premium"]],
+    );
+    assert.deepEqual(sent, [
+      {
+        subject: "New premium account registered",
+        text:
+          "A premium account was registered with an invite at 2026-12-15T10:50:00.000Z. If you didn't send that invite, remove" +
+          " the account: see Members in docs/owner-sign-in.md.\n\nEmail (from the invite): vip@example.com\n\n" +
+          `IP: ${finished[0]?.ipAddress}\nUser agent (sent by the client): "node"`,
+      },
+    ]);
+  });
+
+  test("the account of each sign-in answer: the owner's email, else the role of the account a 200 is for; never guessed", async (t) => {
     t.mock.timers.enable({ apis: ["Date"], now: Date.UTC(2026, 11, 15, 11, 30) });
     reset();
     for (const [email, password] of [
@@ -152,6 +174,8 @@ describe("registration and members in the sign-in log", () => {
       ["Owner@Example.COM", "not the owner's password"],
       [member.email, MEMBER_PASSWORD],
       [member.email, "not the member's password"],
+      [premium.email.toUpperCase(), MEMBER_PASSWORD],
+      [premium.email, "not the password"],
       ["nobody@example.com", MEMBER_PASSWORD],
     ]) {
       await harness.post("/sign-in/email", { email, password });
@@ -163,6 +187,8 @@ describe("registration and members in the sign-in log", () => {
         [401, "owner"],
         [401, "owner"],
         [200, "member"],
+        [401, null],
+        [200, "premium"],
         [401, null],
         [401, null],
       ],
@@ -236,24 +262,30 @@ describe("registration and members in the sign-in log", () => {
     assert.deepEqual(subjects(), ["Owner sign-in"]);
   });
 
-  test("a member's codes send no email and leave the owner's wrong-code email for the owner", async (t) => {
+  test("premium accounts' and members' codes send no email and leave the owner's wrong-code email for the owner", async (t) => {
     t.mock.timers.enable({ apis: ["Date"], now: Date.UTC(2026, 11, 15, 13, 50) });
     reset();
-    const step = async () => cookieHeader(cookiesOf(await harness.post("/sign-in/email", { email: member.email, password: MEMBER_PASSWORD })));
-    assert.equal((await harness.post(TOTP, { code: totpCode(member.totpURI) }, { cookie: await step() })).status, 200);
-    assert.equal((await harness.post(BACKUP, { code: member.backupCodes[1] }, { cookie: await step() })).status, 200);
-    assert.equal((await harness.post(TOTP, { code: wrongCode(member.totpURI) }, { cookie: await step() })).status, 401);
-    assert.equal((await harness.post(BACKUP, { code: "abcde-fghij" }, { cookie: await step() })).status, 401);
-    const memberId = (db.user as unknown as Row[]).find((row) => row.email === member.email)?.id;
-    const twoFactor = (db.twoFactor as unknown as Row[]).find((row) => row.userId === memberId) ?? {};
-    twoFactor.lockedUntil = new Date(Date.now() + 60_000);
-    try {
-      const locked = await harness.post(TOTP, { code: totpCode(member.totpURI) }, { cookie: await step() });
-      assert.equal((await locked.json()).code, "ACCOUNT_TEMPORARILY_LOCKED");
-    } finally {
-      twoFactor.lockedUntil = null;
-      twoFactor.failedVerificationCount = 0;
+    for (const [index, account] of [member, premium].entries()) {
+      const step = async () => cookieHeader(cookiesOf(await harness.post("/sign-in/email", { email: account.email, password: MEMBER_PASSWORD })));
+      assert.equal((await harness.post(TOTP, { code: totpCode(account.totpURI) }, { cookie: await step() })).status, 200);
+      assert.equal((await harness.post(BACKUP, { code: account.backupCodes[1 + index] }, { cookie: await step() })).status, 200);
+      assert.equal((await harness.post(TOTP, { code: wrongCode(account.totpURI) }, { cookie: await step() })).status, 401);
+      assert.equal((await harness.post(BACKUP, { code: "abcde-fghij" }, { cookie: await step() })).status, 401);
+      const id = (db.user as unknown as Row[]).find((row) => row.email === account.email)?.id;
+      const twoFactor = (db.twoFactor as unknown as Row[]).find((row) => row.userId === id) ?? {};
+      twoFactor.lockedUntil = new Date(Date.now() + 60_000);
+      try {
+        const locked = await harness.post(TOTP, { code: totpCode(account.totpURI) }, { cookie: await step() });
+        assert.equal((await locked.json()).code, "ACCOUNT_TEMPORARILY_LOCKED");
+      } finally {
+        twoFactor.lockedUntil = null;
+        twoFactor.failedVerificationCount = 0;
+      }
     }
+    assert.deepEqual(
+      [...new Set(events().filter((row) => row.path !== "/sign-in/email").map((row) => row.account))],
+      ["member", "premium"],
+    );
     assert.deepEqual(sent, []);
     assert.equal(wrongCodeSlots(), 0);
 
@@ -291,6 +323,35 @@ describe("counted rows in the sign-in log", () => {
           [429, "ACCOUNT_TEMPORARILY_LOCKED", "member", true, 1],
           [429, "ACCOUNT_TEMPORARILY_LOCKED", "owner", true, 1],
         ],
+      );
+    } finally {
+      await harness.api.close();
+    }
+  });
+});
+
+describe("a sign-in log whose role read fails", () => {
+  test("still writes a correct password's row, with no account", async () => {
+    const db = emptyMemoryDb();
+    let failRead = false;
+    // Sign-in reads the user with its accounts; the log reads it alone.
+    const database = interceptedMemory(db, (method, input, call) =>
+      failRead && method === "findOne" && input.model === "user" && !input.join?.account
+        ? Promise.reject(new Error("Connection terminated unexpectedly"))
+        : call(),
+    );
+    const harness = await startRegistrationApi(database);
+    try {
+      await harness.setUpOwner();
+      const premium = await harness.register("premium@example.com", MEMBER_PASSWORD, "premium");
+      (db.authEvent as unknown as Row[]).length = 0;
+      failRead = true;
+      const answer = await harness.post("/sign-in/email", { email: premium.email, password: MEMBER_PASSWORD });
+      failRead = false;
+      assert.equal(answer.status, 200);
+      assert.deepEqual(
+        (db.authEvent as unknown as Row[]).map((row) => [row.path, row.status, row.account ?? null]),
+        [["/sign-in/email", 200, null]],
       );
     } finally {
       await harness.api.close();

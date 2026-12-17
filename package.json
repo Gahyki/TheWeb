@@ -16,6 +16,7 @@
     "owner:reset": "tsx scripts/reset-owner.ts",
     "owner:check": "tsx scripts/check-owner.ts",
     "owner:invite": "tsx scripts/invite.ts",
+    "owner:role": "tsx scripts/role.ts",
     "owner:sign-out": "tsx scripts/sign-out-owner.ts",
     "build:server": "tsc -p tsconfig.server.json --noEmit false --outDir build/server",
     "build:sandbox": "vite build --config vite.sandbox.config.ts",

@@ -1,9 +1,11 @@
 import { expect, type Locator, type Page } from "@playwright/test";
+import { APP_PAGES, menuFor } from "../../server/appPages";
 import { bottomOf, expectOutlineOnFocus, outlinesOffScreen, readSun, systemColor, waitForSunPhase } from "../helpers";
 import { APP, newInvite, newMember, SITE } from "./accounts";
 import {
   accountButton,
   appsHeading,
+  boxOf,
   CHECKING,
   card,
   cards,
@@ -24,17 +26,23 @@ import {
 const signInForm = (page: Page) => page.getByRole("dialog", { name: "Sign in" });
 const wordmark = (page: Page) => page.getByRole("button", { name: "gahyki" });
 
-/** Where `part` is drawn, and on how many lines its text runs. */
+/** Where `part` is drawn, on how many lines its text runs, and how much room its text has left on its line. */
 const layoutOf = (part: Locator) =>
   part.evaluate((node) => {
     const range = document.createRange();
     range.selectNodeContents(node);
     const lines = new Set([...range.getClientRects()].map((rect) => Math.round(rect.top))).size;
-    const { left, top, right, bottom, height } = node.getBoundingClientRect();
-    return { left, top, right, bottom, height, lines };
+    const { left, top, right, bottom, height, width } = node.getBoundingClientRect();
+    // A card's title shares a row with its arrow: its room is the row's but the arrow's and the gap's.
+    const row = node.parentElement;
+    const style = row ? getComputedStyle(row) : null;
+    const beside = row && style?.display === "flex" && style.flexDirection === "row" ? [...row.children].filter((child) => child !== node) : [];
+    const taken = beside.reduce((sum, child) => sum + child.getBoundingClientRect().width + Number.parseFloat(style?.columnGap ?? "0"), 0);
+    const room = row && beside.length > 0 ? row.clientWidth - taken : width;
+    return { left, top, right, bottom, height, lines, spare: room - range.getBoundingClientRect().width };
   });
 
-/** Asserts the card `link` shows `title`, then `line` under it, each on one line inside the card. */
+/** Asserts the card `link` shows `title`, then `line` under it, each on one line inside the card, with room for a slightly wider font. */
 async function expectCardText(link: Locator, title: string, line: string) {
   const [box, titleBox, lineBox] = await Promise.all(
     [link, link.getByText(title, { exact: true }), link.getByText(line, { exact: true })].map(layoutOf),
@@ -42,10 +50,24 @@ async function expectCardText(link: Locator, title: string, line: string) {
   expect([titleBox.lines, lineBox.lines], "the title and the line, one line each").toEqual([1, 1]);
   expect(lineBox.height, "the line drawn at its size").toBeGreaterThanOrEqual(12);
   expect(lineBox.top, "the line under the title").toBeGreaterThanOrEqual(titleBox.bottom);
-  for (const part of [titleBox, lineBox]) {
+  for (const [name, part] of [["the title", titleBox], ["the line", lineBox]] as const) {
     const inside = part.left >= box.left && part.top >= box.top && part.right <= box.right && part.bottom <= box.bottom;
-    expect(inside, "inside the card").toBe(true);
+    expect(inside, `${name} inside the card`).toBe(true);
+    expect(part.spare, `${name}, 4px or more to spare`).toBeGreaterThanOrEqual(4);
   }
+}
+
+/** Asserts the Apps heading stands out: white type at least `px` tall, with a glow, well over a card title's size. */
+async function expectProminentHeading(page: Page, px: number) {
+  const sizeOf = (part: Locator) => part.evaluate((node) => Number.parseFloat(getComputedStyle(node).fontSize));
+  const heading = appsHeading(page);
+  const first = cards(page).getByRole("link").first();
+  const title = page.locator(`[id="${await first.getAttribute("aria-labelledby")}"]`);
+  const [size, titleSize] = [await sizeOf(heading), await sizeOf(title)];
+  expect(size, "the heading's type").toBeGreaterThanOrEqual(px);
+  expect(size / titleSize, "over a card title's").toBeGreaterThanOrEqual(1.8);
+  await expect(heading).toHaveCSS("color", "rgb(255, 255, 255)");
+  await expect(heading, "its glow").not.toHaveCSS("text-shadow", "none");
 }
 
 async function openVoid(page: Page) {
@@ -420,7 +442,7 @@ test("signed in, back at /void in the same page after Escape during its check, t
   expect(await sameDocument(page), "the same page").toBe(true);
 });
 
-test("the cards sit under the Apps heading, clear of the black hole: from the heading, Tab reaches the card and Shift+Tab the Account button, and Enter opens the card's page", async ({
+test("the card sits under the Apps heading, clear of the black hole: from the heading, Tab reaches the card and Shift+Tab the Account button, and Enter opens the card's page", async ({
   page,
 }) => {
   const member = await newMember();
@@ -430,12 +452,12 @@ test("the cards sit under the Apps heading, clear of the black hole: from the he
   const heading = appsHeading(page);
   const sandbox = card(page, "Sandbox");
   const [headingBox, cardBox] = [await heading.boundingBox(), await sandbox.boundingBox()];
-  expect(cardBox?.x, "lined up with the heading").toBe(headingBox?.x);
+  expect([cardBox?.x, cardBox?.width], "a lone card as wide as the column, the heading's").toEqual([headingBox?.x, headingBox?.width]);
   expect(cardBox?.y ?? 0, "under the heading").toBeGreaterThan(await bottomOf(heading));
-  expect(cardBox?.width, "a card's width, 15rem, not the column's").toBe(240);
   const hole = await readSun(page);
   expect(cardBox?.x ?? 0, "right of the black hole").toBeGreaterThan(hole.x + hole.r);
   await expectCardText(sandbox, "Sandbox", SANDBOX_LINE);
+  await expectProminentHeading(page, 36);
   // The config's reduced motion: the card doesn't fade on hover or focus.
   await expect(sandbox).toHaveCSS("transition-property", "none");
 
@@ -465,11 +487,11 @@ test("under forced colors, the landing's card and wordmark keep a focus outline"
   await expectOutlineOnFocus(wordmark(page));
 });
 
+/** An app whose title and line have as many characters as server/appPages.ts lets them have: 16 and 32. */
+const LONGEST_APP = { href: "/journals", label: "Reading Journals", description: "Notes, lists and drafts to keep." };
+
 /** A menu of two apps, the sandbox first. */
-const TWO_APPS = [
-  { href: "/sandbox", label: "Sandbox", description: SANDBOX_LINE },
-  { href: "/notes", label: "Notes", description: "Short notes." },
-];
+const TWO_APPS = [{ href: "/sandbox", label: "Sandbox", description: SANDBOX_LINE }, LONGEST_APP];
 
 /** Four apps, more than a phone on its side or a desktop zoomed to 400% shows at once. */
 const FOUR_APPS = [
@@ -477,6 +499,16 @@ const FOUR_APPS = [
   { href: "/books", label: "Books", description: "Short notes." },
   { href: "/links", label: "Links", description: "Short notes." },
 ];
+
+/** Every page's card, from the owner's menu, then FOUR_APPS' made-up ones. */
+const EVERY_APP = [...menuFor("owner"), ...FOUR_APPS.filter((app) => !APP_PAGES.some((page) => page.path === app.href))];
+
+/** Asserts each card shows its title and its line on one line each. */
+async function expectCardsText(page: Page, menu: readonly { label: string; description: string }[]) {
+  for (const { label, description } of menu) {
+    await expectCardText(card(page, label), label, description);
+  }
+}
 
 /** From now on, /api/me answers with `menu` in place of the account's. */
 async function answerMenu(page: Page, menu: unknown) {
@@ -487,9 +519,7 @@ async function answerMenu(page: Page, menu: unknown) {
   });
 }
 
-test("the cards follow /api/me's menu: on a desktop two keep a card's width and share a row, and a menu in the old shape shows no Apps", async ({
-  page,
-}) => {
+test("the cards follow /api/me's menu, in its order, and a menu in the old shape shows no Apps", async ({ page }) => {
   const member = await newMember();
   await openVoid(page);
   await signIn(page, member);
@@ -497,10 +527,13 @@ test("the cards follow /api/me's menu: on a desktop two keep a card's width and 
 
   await answerMenu(page, TWO_APPS);
   await page.goto(`${APP}/`);
-  await expect(cards(page).getByRole("link")).toHaveCount(2);
-  const [first, second] = [await card(page, "Sandbox").boundingBox(), await card(page, "Notes").boundingBox()];
-  expect([first?.width, second?.width], "a card's width each").toEqual([240, 240]);
-  expect([second?.x, second?.y], "in one row, 12px apart").toEqual([(first?.x ?? 0) + 252, first?.y]);
+  const links = cards(page).getByRole("link");
+  await expect(links).toHaveCount(2);
+  for (const [index, { href, label, description }] of TWO_APPS.entries()) {
+    await expect(links.nth(index)).toHaveAccessibleName(label);
+    await expect(links.nth(index)).toHaveAccessibleDescription(description);
+    await expect(links.nth(index)).toHaveAttribute("href", href);
+  }
 
   // What an API from before the cards sends, as after a rollback: with no heading, focus starts on the Account button.
   await answerMenu(page, [{ path: "/sandbox", label: "Sandbox" }]);
@@ -528,11 +561,12 @@ test("with a registration held on a resume page, the app host's wordmark reopens
   await expect(page.getByRole("navigation", { name: "Sections" })).toBeVisible();
 });
 
-for (const [device, viewport, beside] of [
-  ["phone", { width: 390, height: 844 }, false],
+for (const [device, viewport, beside, headingPx] of [
+  ["phone", { width: 390, height: 844 }, false, 30],
+  ["small phone", { width: 320, height: 568 }, false, 30],
   // An iPhone SE's.
-  ["phone on its side", { width: 667, height: 375 }, true],
-  ["touch tablet", { width: 768, height: 1024 }, false],
+  ["phone on its side", { width: 667, height: 375 }, true, 24],
+  ["touch tablet", { width: 768, height: 1024 }, false, 30],
 ] as const) {
   test.describe(`on a ${device}`, () => {
     test.use({ viewport, isMobile: true, hasTouch: true });
@@ -561,10 +595,12 @@ for (const [device, viewport, beside] of [
         const middle = ((headingBox?.y ?? 0) + (await bottomOf(sandbox))) / 2;
         expect(Math.abs(middle - hole.y), "the heading and the card centred on the black hole").toBeLessThanOrEqual(1);
       } else {
+        expect(headingBox?.width, "the screen but 20px each side, up to 42rem").toBe(Math.min(672, viewport.width - 40));
         expect(viewport.height - (await bottomOf(sandbox)), "no room kept for a bottom bar").toBeLessThan(56);
         expect(cardBox?.y ?? 0, "under the black hole").toBeGreaterThan(hole.y + hole.r);
       }
       await expectCardText(sandbox, "Sandbox", SANDBOX_LINE);
+      await expectProminentHeading(page, headingPx);
       await page.emulateMedia({ forcedColors: "active" });
       expect(await outlinesOffScreen(cards(page).getByRole("link")), "forced-colors outlines off the screen").toEqual([]);
       await expectOutlineOnFocus(wordmark(page));
@@ -580,18 +616,19 @@ for (const [device, viewport, beside] of [
     });
 
     const inARow = device === "touch tablet";
-    test(`two cards ${inARow ? "share a row, half the column each" : "stack, each as wide as the column"}`, async ({
+    test(`the first two cards ${inARow ? "share a row, half the column each" : "stack, each as wide as the column"}, and every page's title and line, and ones with as many characters as they may have, take one line each`, async ({
       page,
     }) => {
       const member = await newMember();
       await openVoid(page);
       await signIn(page, member);
       await expectLanding(page, member, "Member");
-      await answerMenu(page, TWO_APPS);
+      await answerMenu(page, EVERY_APP);
       await page.goto(`${APP}/`);
-      await expect(cards(page).getByRole("link")).toHaveCount(2);
+      await expect(cards(page).getByRole("link")).toHaveCount(EVERY_APP.length);
       const column = await appsHeading(page).boundingBox();
-      const [first, second] = [await card(page, "Sandbox").boundingBox(), await card(page, "Notes").boundingBox()];
+      const [first, second] = [await card(page, EVERY_APP[0].label).boundingBox(), await card(page, EVERY_APP[1].label).boundingBox()];
+      await expectCardsText(page, EVERY_APP);
       if (inARow) {
         const half = ((column?.width ?? 0) - 12) / 2;
         expect([first?.x, first?.width, second?.width], "half the column each").toEqual([column?.x, half, half]);
@@ -602,11 +639,137 @@ for (const [device, viewport, beside] of [
           ...full,
           ...full,
         ]);
-        expect(second?.y ?? 0, "the second under the first").toBeGreaterThan(await bottomOf(card(page, "Sandbox")));
+        expect(second?.y ?? 0, "the second under the first").toBeGreaterThan(await bottomOf(card(page, EVERY_APP[0].label)));
       }
     });
   });
 }
+
+for (const [size, viewport, columns] of [
+  // A window on half of a 1600px screen.
+  ["narrow desktop window", { width: 800, height: 600 }, 1],
+  ["desktop", { width: 1280, height: 720 }, 1],
+  ["larger desktop", { width: 1440, height: 900 }, 2],
+  ["full HD desktop", { width: 1920, height: 1080 }, 2],
+  ["short desktop window", { width: 1280, height: 400 }, 1],
+] as const) {
+  test.describe(`on a ${size} ${viewport.width}x${viewport.height}`, () => {
+    test.use({ viewport });
+
+    for (const menu of [TWO_APPS.slice(0, 1), FOUR_APPS]) {
+      const fits = !(menu.length > 1 && viewport.height < 500);
+      test(`${menu.length === 1 ? "the card fills" : `four cards in ${columns === 1 ? "one column" : "two columns"} fill`} the right half beside the black hole, under a heading that stands out, ${fits ? "centred on the hole" : "and scroll on screen by keyboard"}, and none is ever under the Account button`, async ({
+        page,
+      }) => {
+        const member = await newMember();
+        await openVoid(page);
+        await signIn(page, member);
+        await expectLanding(page, member, "Member");
+        if (menu.length > 1) {
+          await answerMenu(page, menu);
+          await page.goto(`${APP}/`);
+        }
+        const links = cards(page).getByRole("link");
+        await expect(links).toHaveCount(menu.length);
+        await expect(appsHeading(page)).toBeFocused();
+        await expectProminentHeading(page, 36);
+        await expectCardsText(page, menu);
+
+        const [hole, column, button] = [await readSun(page), await boxOf(appsHeading(page)), await boxOf(accountButton(page))];
+        const half = viewport.width / 2;
+        expect(column.x, "in the right half, clear of the black hole").toBeGreaterThanOrEqual(Math.max(half, hole.x + hole.r));
+        expect(column.width, "the right half but a gutter and the Account button's 80px, or 46rem").toBeGreaterThanOrEqual(Math.min(736, half - 128));
+        expect(column.width, "46rem at most").toBeLessThanOrEqual(736);
+        expect(Math.abs(column.x + column.width / 2 - (half + viewport.width) / 2), "about its middle").toBeLessThanOrEqual(32);
+        expect(column.x + column.width, "16px or more left of the Account button").toBeLessThanOrEqual(button.x - 16);
+
+        const boxes = await Promise.all(menu.map((app) => boxOf(card(page, app.label))));
+        // A lone card fills the column.
+        const across = Math.min(columns, menu.length);
+        const width = (column.width - 16 * (across - 1)) / across;
+        for (const [index, box] of boxes.entries()) {
+          const [row, place] = [Math.floor(index / across), index % across];
+          expect([box.x, box.width], `${menu[index].label}, in its column`).toEqual([column.x + place * (width + 16), width]);
+          const above = row === 0 ? column.y + column.height + 32 : boxes[index - across].y + boxes[index - across].height + 16;
+          expect(box.y, `${menu[index].label}, in its row`).toBe(above);
+        }
+        expect(boxes.map((box) => box.height), "one height").toEqual(boxes.map(() => boxes[0].height));
+        const bottom = await bottomOf(links.last());
+        if (fits) {
+          expect(Math.abs((column.y + bottom) / 2 - hole.y), "the heading and the cards centred on the black hole").toBeLessThanOrEqual(1);
+          return;
+        }
+        expect(bottom, "taller than the window").toBeGreaterThan(viewport.height);
+        expect(column.y, "starting on screen").toBeGreaterThanOrEqual(0);
+        const onScreen = async (app: (typeof menu)[number]) => {
+          const box = await boxOf(card(page, app.label));
+          return box.y >= 0 && box.y + box.height <= viewport.height;
+        };
+        for (const app of menu) {
+          await page.keyboard.press("Tab");
+          await expect(card(page, app.label)).toBeFocused();
+          expect(await onScreen(app), `${app.label}, focused, on screen`).toBe(true);
+        }
+        for (const app of menu.slice(0, -1).reverse()) {
+          await page.keyboard.press("Shift+Tab");
+          await expect(card(page, app.label)).toBeFocused();
+          expect(await onScreen(app), `${app.label}, focused, on screen`).toBe(true);
+        }
+      });
+    }
+  });
+}
+
+test("at each desktop width where the cards are narrowest, from 769px, every page's title and line, and ones with as many characters as they may have, take one line each, and the cards one height", async ({
+  page,
+}) => {
+  const member = await newMember();
+  await openVoid(page);
+  await signIn(page, member);
+  await expectLanding(page, member, "Member");
+  await answerMenu(page, EVERY_APP);
+  await page.goto(`${APP}/`);
+  const links = cards(page).getByRole("link");
+  await expect(links).toHaveCount(EVERY_APP.length);
+  const setWidth = (width: number) => page.setViewportSize({ width, height: 900 });
+  const twoColumns = async () => (await boxOf(links.nth(1))).y === (await boxOf(links.nth(0))).y;
+  // The narrowest width with two columns, by halving between one column at 769px and two at 2560px.
+  let [one, two] = [769, 2560];
+  await setWidth(one);
+  expect(await twoColumns(), `one column at ${one}px`).toBe(false);
+  await setWidth(two);
+  expect(await twoColumns(), `two columns at ${two}px`).toBe(true);
+  while (two - one > 1) {
+    const middle = Math.floor((one + two) / 2);
+    await setWidth(middle);
+    if (await twoColumns()) {
+      two = middle;
+    } else {
+      one = middle;
+    }
+  }
+  // Each edge: the cards' type grows at 1024px, and from `two` they take two columns, their narrowest.
+  for (const width of [769, 1023, 1024, one, two, 2560]) {
+    await setWidth(width);
+    await expectCardsText(page, EVERY_APP);
+    const heights = await links.evaluateAll((all) => all.map((link) => link.getBoundingClientRect().height));
+    expect(heights, `${width}px wide, one height`).toEqual(heights.map(() => heights[0]));
+  }
+});
+
+test.describe("on a full HD desktop 1920x1080", () => {
+  test.use({ viewport: { width: 1920, height: 1080 } });
+
+  test("signed out, /void's form keeps the sign-in's column, not the landing's: 576px wide at the right edge", async ({ page }) => {
+    await openVoid(page);
+    const form = signInForm(page);
+    await expect(form).not.toHaveAttribute("inert");
+    await expect(form.getByLabel("Email")).toBeFocused();
+    const [box, email] = [await boxOf(form), await boxOf(form.getByLabel("Email"))];
+    expect([box.x, box.width], "36rem wide, at the right edge").toEqual([1920 - 576, 576]);
+    expect([email.x, email.width], "the Email field inside its 40px each side").toEqual([1920 - 576 + 40, 576 - 80]);
+  });
+});
 
 for (const [device, viewport, touch] of [
   ["phone on its side", { width: 667, height: 375 }, true],

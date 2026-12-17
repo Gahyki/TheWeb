@@ -367,6 +367,47 @@ function ownerScopingTests(open: () => Promise<BetterAuthOptions["database"]>) {
         / 1 member can't sign in with it either, because their TOTP secret needs the old one: remove them and invite them again /,
       );
     });
+
+    test("owner:reset with a new secret counts premium accounts with the members", async () => {
+      const { internalAdapter } = await auth.$context;
+      const premium = await internalAdapter.createUser(
+        { email: "premium@example.com", name: "Premium", emailVerified: false, role: "premium", twoFactorEnabled: true },
+        { method: "email-password" },
+      );
+      const count = async (members: number) => {
+        const secret = makeSecret();
+        const stopped = resetPrompts(async () => NEW_PASSWORD, async () => "someone@example.com");
+        await assert.rejects(
+          resetOwner(createAuth({ ...config, secret }, database, "script"), config, stopped, { value: secret, oldInShell: false }),
+          /Not confirmed/,
+        );
+        assert.equal((await internalAdapter.countTotalUsers([{ field: "role", value: "member" }])), members);
+        return stopped.said.find((text) => text.startsWith("\nWith a new")) ?? "";
+      };
+      await internalAdapter.deleteUser(memberIds[1] ?? "");
+      assert.match(
+        await count(1),
+        / every session ends, premium accounts' and members' too\. 1 member and 1 premium account can't sign in with it either, because their TOTP secrets need the old one: remove them and invite them again /,
+      );
+      await internalAdapter.deleteUser(memberIds[0] ?? "");
+      assert.match(await count(0), / 1 premium account can't sign in with it either, because their TOTP secret needs the old one/);
+      await internalAdapter.deleteUser(premium.id);
+      assert.match(await count(0), / No members or premium accounts are registered, so no one else is locked out\. /);
+    });
+
+    test("an owner script given a premium account's email names it as premium", async () => {
+      const email = "premium@example.com";
+      await (await auth.$context).internalAdapter.createUser(
+        { email, name: "Premium", emailVerified: false, role: "premium", twoFactorEnabled: true },
+        { method: "email-password" },
+      );
+      await assert.rejects(requireOwner(auth, email), {
+        message: `${email} is a premium account, not the owner's. Run unset AUTH_OWNER_EMAIL, so the script reads the owner's email from the database.`,
+      });
+      await assert.rejects(createOwnerIfMissing(auth, email, silent, false), {
+        message: `${email} is a premium account, not the owner's. Run npm run owner:create again and type the owner's email.`,
+      });
+    });
   });
 
   describe("the settings a script asks for", () => {

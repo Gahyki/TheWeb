@@ -1,4 +1,4 @@
-// Signs the owner out on every device; members stay signed in. Needs the same settings as owner:create.
+// Signs the owner out on every device; member and premium accounts stay signed in. Needs the same settings as owner:create.
 import { openScriptAuth, printStopsPlainly, terminalPrompts } from "./ownerScript.js";
 import { signOutEverywhere } from "./ownerSetup.js";
 

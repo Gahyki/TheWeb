@@ -18,6 +18,7 @@ import {
 } from "../../server/inviteStore.js";
 import {
   INVITE_TTL_MS,
+  type InviteRole,
   REGISTER_CHECK_PATH,
   REGISTER_FINISH_PATH,
   REGISTER_START_PATH,
@@ -129,7 +130,7 @@ export async function startRegistrationApi(
   const me = (cookie?: string) => fetch(`${api.baseUrl}/api/me`, { headers: cookie ? { cookie } : {} });
 
   /** Opens an invite the way npm run owner:invite does. */
-  const invite = (email = MEMBER_EMAIL, now?: number) => createInvite(context, config.ownerEmail, email, now);
+  const invite = (email = MEMBER_EMAIL, role?: InviteRole) => createInvite(context, config.ownerEmail, email, role);
 
   /** An open invite row that createInvite would refuse to write, e.g. for the owner's email. */
   const plantInvite = async (email: string) => {
@@ -137,7 +138,7 @@ export async function startRegistrationApi(
     const now = Date.now();
     await context.internalAdapter.createVerificationValue({
       identifier: inviteIdentifier(token),
-      value: serializeInvite({ kind: "invite", email, createdAt: now, wrongCodes: 0 }),
+      value: serializeInvite({ kind: "invite", email, role: "member", createdAt: now, wrongCodes: 0 }),
       expiresAt: new Date(now + INVITE_TTL_MS),
     });
     return token;
@@ -151,8 +152,8 @@ export async function startRegistrationApi(
   };
 
   /** The whole flow for a fresh invite; returns what the member keeps. */
-  const register = async (email = MEMBER_EMAIL, password = MEMBER_PASSWORD) => {
-    const { token } = await invite(email);
+  const register = async (email = MEMBER_EMAIL, password = MEMBER_PASSWORD, role?: InviteRole) => {
+    const { token } = await invite(email, role);
     const totpURI = await startSetup(token);
     const response = await finish(token, password, totpCode(totpURI));
     assert.equal(response.status, 200);

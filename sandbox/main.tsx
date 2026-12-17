@@ -1,6 +1,6 @@
 import { StrictMode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
-import type { MeResponse } from "../server/registrationContract.js";
+import { isAccountRole, type MeResponse, ROLE_LABELS } from "../server/registrationContract.js";
 import "./style.css";
 
 type View =
@@ -9,10 +9,7 @@ type View =
   | { step: "signedIn"; me: MeResponse; busy: boolean; error?: string };
 
 const isMe = (body: unknown): body is MeResponse =>
-  typeof body === "object" &&
-  body !== null &&
-  typeof (body as MeResponse).email === "string" &&
-  ((body as MeResponse).role === "owner" || (body as MeResponse).role === "member");
+  typeof body === "object" && body !== null && typeof (body as MeResponse).email === "string" && isAccountRole((body as MeResponse).role);
 
 const toSignIn = () => window.location.replace("/void");
 
@@ -66,7 +63,7 @@ function Sandbox() {
             <dt>Signed in as</dt>
             <dd>{view.me.email}</dd>
             <dt>Role</dt>
-            <dd>{view.me.role === "owner" ? "Owner" : "Member"}</dd>
+            <dd>{ROLE_LABELS[view.me.role]}</dd>
           </dl>
           <button
             type="button"

@@ -1,9 +1,9 @@
 // The app host's pages past its landing, and the lowest role that opens each: the gate in appGate.ts
 // enforces this list by path, and /api/me sends each account the part of it its role may open.
-import type { MenuItem } from "./registrationContract.js";
+import type { AccountRole, MenuItem } from "./registrationContract.js";
 
-/** Lowest first; the owner opens everything. No account is "family" yet: the role column and invites make only owner and member. */
-const RANK = ["member", "family", "owner"] as const;
+/** Lowest first; the owner opens everything. */
+const RANK = ["member", "premium", "owner"] as const satisfies readonly AccountRole[];
 
 export type RankedRole = (typeof RANK)[number];
 

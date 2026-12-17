@@ -10,6 +10,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { ROLE_LABELS } from "../../../server/registrationContract.js";
 import { signInBeside, useSiteStore } from "../../state/store";
 import { fieldClasses, labelClasses, submitClasses } from "../fields";
 import { Reveal } from "../Reveal";
@@ -307,7 +308,7 @@ function firstControl(root: HTMLElement | null) {
   return root?.querySelector<HTMLElement>('[name="code"], [data-account], [data-sign-out]');
 }
 
-/** The sign-in, for the owner or a member. `email` is the Email field's starting text, from a registration; with `landing`, the signed-in panel is the app host's landing. */
+/** The sign-in, for any account. `email` is the Email field's starting text, from a registration; with `landing`, the signed-in panel is the app host's landing. */
 export default function SignInDialog({
   shown: holeFormed,
   opener,
@@ -526,7 +527,7 @@ export default function SignInDialog({
               >
                 {state.email}
               </p>
-              {(landing || state.role === "member") && <p>{state.role === "owner" ? "Owner" : "Member"}</p>}
+              {(landing || state.role !== "owner") && <p>{ROLE_LABELS[state.role]}</p>}
             </div>
             <button
               type="button"

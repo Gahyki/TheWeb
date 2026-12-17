@@ -51,11 +51,11 @@ async function checkSchemaAndPassword(auth: Auth, password: string) {
 }
 
 const isOwner = (user: object) => (user as { role?: unknown }).role === "owner";
-// Owner scripts name the account "Owner"; registration names members "Member".
-const notOwnerMessage = (email: string, user: { name?: unknown }, fix: string) =>
+// Owner scripts name the account "Owner"; registration names the others after their role, "Member" or "Premium".
+const notOwnerMessage = (email: string, user: { name?: unknown; role?: unknown }, fix: string) =>
   user.name === "Owner"
     ? `${email} is a member account, made by an owner script from before invites. To make it the owner again, see Set up step 4 in docs/owner-sign-in.md.`
-    : `${email} is a member account, not the owner's. ${fix}`;
+    : `${email} is a ${user.role === "premium" ? "premium" : "member"} account, not the owner's. ${fix}`;
 
 /** Up to `limit` accounts with the owner role. */
 const listOwners = (context: Awaited<Auth["$context"]>, limit: number) =>
@@ -401,7 +401,7 @@ export async function checkOwner(
 }
 
 /**
- * Deletes the owner with their sessions, password and two-factor row; members stay.
+ * Deletes the owner with their sessions, password and two-factor row; member and premium accounts stay.
  * Sign-ins still waiting for a code point at the old id, so they can't finish.
  */
 async function deleteOwner(auth: Auth, email: string) {
@@ -429,17 +429,23 @@ export const UNREADABLE_SECRET_STOP =
   "This secret can't read your current authenticator key, so nothing changed. Run the script again with the secret" +
   " it was set up with, or answer yes to make a new one.";
 
+const counted = (count: number, one: string, many: string) => (count === 1 ? `1 ${one}` : `${count} ${many}`);
+
 /** What a new secret does beyond the owner's account, before the owner confirms the reset. */
-function newSecretWarning(members: number) {
+function newSecretWarning(members: number, premium: number) {
+  const accounts = [
+    ...(members > 0 ? [counted(members, "member", "members")] : []),
+    ...(premium > 0 ? [counted(premium, "premium account", "premium accounts")] : []),
+  ];
   const lockedOut =
-    members === 0
-      ? "No members are registered, so no one else is locked out."
-      : `${members === 1 ? "1 member" : `${members} members`} can't sign in with it either, because their TOTP` +
-        ` ${members === 1 ? "secret needs" : "secrets need"} the old one: remove them and invite them again` +
+    accounts.length === 0
+      ? "No members or premium accounts are registered, so no one else is locked out."
+      : `${accounts.join(" and ")} can't sign in with it either, because their TOTP` +
+        ` ${members + premium === 1 ? "secret needs" : "secrets need"} the old one: remove them and invite them again` +
         " (Members in docs/owner-sign-in.md).";
   return (
     "\nWith a new BETTER_AUTH_SECRET, production can't check your new codes until Vercel has it. Once it does, every" +
-    ` session ends, members' too. ${lockedOut} An invitee who already started must open their link again.`
+    ` session ends, premium accounts' and members' too. ${lockedOut} An invitee who already started must open their link again.`
   );
 }
 
@@ -473,7 +479,8 @@ export async function resetOwner(
   // The host only: the URL carries the database password.
   prompts.say(`\nDatabase: ${new URL(databaseUrl).host}`);
   if (newSecret !== undefined) {
-    prompts.say(newSecretWarning(await context.internalAdapter.countTotalUsers([{ field: "role", value: "member" }])));
+    const count = (role: string) => context.internalAdapter.countTotalUsers([{ field: "role", value: role }]);
+    prompts.say(newSecretWarning(await count("member"), await count("premium")));
   }
   if ((await prompts.ask(`Type ${email} to delete the account and set it up again: `)) !== email) {
     throw new Error("Not confirmed; nothing changed.");

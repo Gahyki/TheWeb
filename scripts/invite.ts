@@ -1,4 +1,4 @@
-// Opens, lists and cancels member invites: npm run owner:invite <email> | list | cancel <email>.
+// Opens, lists and cancels invites: npm run owner:invite <email> [member|premium] | list | cancel <email>.
 // Needs the same settings as owner:create; the owner account must exist.
 import { INVITE_USAGE, parseInviteArgs, runInviteScript } from "./inviteCommand.js";
 import { openScriptAuth, printStopsPlainly, terminalPrompts } from "./ownerScript.js";

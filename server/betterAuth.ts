@@ -7,6 +7,7 @@ import type { AuthConfig } from "./authConfig.js";
 import { INVITE_IDENTIFIER_PREFIX } from "./inviteStore.js";
 import { registration } from "./registration.js";
 import {
+  ACCOUNT_ROLES,
   type AccountRole,
   PASSWORD_MAX_LENGTH,
   PASSWORD_MIN_LENGTH,
@@ -56,7 +57,7 @@ const authEventsPlugin = {
         path: { type: "string", required: true },
         status: { type: "number", required: true },
         code: { type: "string", required: false },
-        // "owner" or "member" when the answer is known to be for one; never a user id.
+        // The account's role when the answer is known to be for one; never a user id.
         account: { type: "string", required: false },
         // A counted row's key: client, path, status, code and hour (50 new an hour, then shared).
         bucket: { type: "string", required: false, unique: true },
@@ -79,12 +80,12 @@ const codeStepUsers = new WeakMap<Request, CodeStepUser | null>();
 /** The code check's user, for the sign-in log: undefined when Better Auth never saw the request, null when it found none. */
 export const codeStepUserOf = (request: Request) => codeStepUsers.get(request);
 
-/** The owner's email only as the owner, and every other email only as a member; null for any other account. */
+/** The owner's email only as the owner, and every other email only as a premium account or a member; null for any other account. */
 export function roleOf(user: { email: string; role?: unknown } | null | undefined, ownerEmail: string): AccountRole | null {
   if (user?.role === "owner") {
     return user.email === ownerEmail ? "owner" : null;
   }
-  return user?.role === "member" && user.email !== ownerEmail ? "member" : null;
+  return (user?.role === "premium" || user?.role === "member") && user.email !== ownerEmail ? user.role : null;
 }
 
 /**
@@ -148,7 +149,7 @@ export function createAuthOptions(
     user: {
       additionalFields: {
         // Set only by the owner scripts and by registration; never by a client.
-        role: { type: ["owner", "member"], required: true, input: false },
+        role: { type: [...ACCOUNT_ROLES], required: true, input: false },
       },
     },
     verification: {

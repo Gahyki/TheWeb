@@ -3,9 +3,10 @@ import { spawnSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { after, describe, test } from "node:test";
 import { createOTP } from "@better-auth/utils/otp";
+import { betterAuth } from "better-auth";
 import { generateRandomString, symmetricEncrypt } from "better-auth/crypto";
 import { parseAuthConfig } from "../../server/authConfig.js";
-import { createAuth } from "../../server/betterAuth.js";
+import { createAuth, createAuthOptions } from "../../server/betterAuth.js";
 import { runInviteScript } from "../../scripts/inviteCommand.js";
 import { checkOwner, createOwnerIfMissing, requireOwner, resetOwner, signOutEverywhere } from "../../scripts/ownerSetup.js";
 import {
@@ -135,6 +136,54 @@ describe("db/migrations on Postgres", { skip: skipPostgres }, () => {
     assert.deepEqual(applied, (await migrationFiles()).slice(0, 2).map((file) => file.name));
     const role = await pool.query(`select 1 from information_schema.columns where "table_name" = 'user' and "column_name" = 'role'`);
     assert.equal(role.rowCount, 0);
+  });
+
+  test("0004 lets an account be premium and keeps one owner and the member default; the release before still runs on it and reads premium as premium", async () => {
+    const database = await migratedTo(3);
+    const { pool } = database;
+    const insert = (id: string, role?: string) =>
+      role === undefined
+        ? pool.query(`insert into "user" ("id", "name", "email", "emailVerified") values ($1, $1, $2, false)`, [id, `${id}@example.com`])
+        : pool.query(`insert into "user" ("id", "name", "email", "emailVerified", "role") values ($1, $1, $2, false, $3)`, [
+            id,
+            `${id}@example.com`,
+            role,
+          ]);
+    await insert("owner", "owner");
+    await assert.rejects(insert("early", "premium"), /user_role_check/);
+
+    const migrated = dbMigrate(database.url);
+    assert.equal(migrated.status, 0, migrated.stderr);
+    assert.match(migrated.stdout, /^Applied 0004_premium_role\.sql\.$/m);
+    await insert("premium", "premium");
+    await insert("member", "member");
+    await insert("unset");
+    await assert.rejects(insert("admin", "admin"), /user_role_check/);
+    await assert.rejects(insert("second", "owner"), /user_one_owner_idx/);
+    assert.deepEqual((await pool.query(`select "id", "role" from "user" order by "id"`)).rows, [
+      { id: "member", role: "member" },
+      { id: "owner", role: "owner" },
+      { id: "premium", role: "premium" },
+      { id: "unset", role: "member" },
+    ]);
+
+    // The release before declares the role as owner or member only. Better Auth checks columns, not values, so it
+    // starts, writes as before, and hands its roleOf the stored "premium", which that roleOf refuses.
+    const settings = parseAuthConfig(authEnv());
+    assert.ok("config" in settings);
+    const current = createAuthOptions(settings.config, pool, "script");
+    const before = betterAuth({
+      ...current,
+      user: { additionalFields: { role: { type: ["owner", "member"], required: true, input: false } } },
+    });
+    const context = await before.$context;
+    await context.explicitSchemaCheck?.();
+    await context.internalAdapter.createUser(
+      { email: "new@example.com", name: "Member", emailVerified: false, role: "member" },
+      { method: "email-password" },
+    );
+    const session = await context.internalAdapter.createSession("premium");
+    assert.equal((await context.internalAdapter.findSession(session.token))?.user.role, "premium");
   });
 
   test("after 0003, an owner made by an owner script from before invites is a member; the docs' SQL makes it the owner again", async () => {

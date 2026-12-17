@@ -130,10 +130,11 @@ describe("the owner scripts on a terminal, with nothing exported", { skip: skipP
     exited(migrated, 0);
     assert.equal(
       migrated.shown,
-      `${DATABASE_PROMPT}\nApplied 0001_better_auth.sql.\nApplied 0002_auth_events.sql.\nApplied 0003_user_role.sql.\nDatabase is up to date.\n`,
+      `${DATABASE_PROMPT}\nApplied 0001_better_auth.sql.\nApplied 0002_auth_events.sql.\nApplied 0003_user_role.sql.\n` +
+        "Applied 0004_premium_role.sql.\nDatabase is up to date.\n",
     );
     hidesAll(migrated.shown, database.url);
-    assert.equal((await database.pool.query('select count(*)::int as n from "schemaMigration"')).rows[0].n, 3);
+    assert.equal((await database.pool.query('select count(*)::int as n from "schemaMigration"')).rows[0].n, 4);
 
     const piped = spawnSync(process.execPath, ["--import", "tsx", "scripts/db-migrate.ts"], {
       cwd: new URL("../..", import.meta.url),
@@ -240,12 +241,41 @@ describe("the owner scripts on a terminal, with nothing exported", { skip: skipP
         [DATABASE_PROMPT, site.url],
         [PASTE_SECRET, site.secret],
       ],
-      { args: ["member@example.com"] },
+      { args: ["member@example.com", "premium"] },
     );
     exited(invited, 0);
-    assert.ok(invited.shown.startsWith(`${URL_PROMPT}\n${DATABASE_PROMPT}\nOwner: ${OWNER_EMAIL}\n${PASTE_SECRET}\nInvite for member@example.com:`));
-    assert.match(invited.shown, /\nInvite for member@example\.com: works until [^\n]*\n {2}https:\/\/app\.gahyki\.com\/void#invite=\w{32}\n/);
+    assert.ok(
+      invited.shown.startsWith(`${URL_PROMPT}\n${DATABASE_PROMPT}\nOwner: ${OWNER_EMAIL}\n${PASTE_SECRET}\nInvite for member@example.com (premium):`),
+    );
+    assert.match(invited.shown, /\nInvite for member@example\.com \(premium\): works until [^\n]*\n {2}https:\/\/app\.gahyki\.com\/void#invite=\w{32}\n/);
     hidesAll(invited.shown, site.url, site.secret);
+  });
+
+  test("npm run owner:role reads the owner from the database, shows it, and moves a member to premium and back", async (t) => {
+    const site = await production(t);
+    await (await site.auth.$context).internalAdapter.createUser(
+      { email: "member@example.com", name: "Member", emailVerified: false, role: "member" },
+      { method: "email-password" },
+    );
+    const role = async (args: string[]) => {
+      const run = await onTerminal("role", [[URL_PROMPT, ""], [DATABASE_PROMPT, site.url], [PASTE_SECRET, site.secret]], { args });
+      hidesAll(run.shown, site.url, site.secret);
+      return run;
+    };
+    const settings = `${URL_PROMPT}\n${DATABASE_PROMPT}\nOwner: ${OWNER_EMAIL}\n${PASTE_SECRET}\n`;
+    const stored = async () => (await site.database.pool.query(`select "name", "role" from "user" where "email" = 'member@example.com'`)).rows;
+    const premium = await role(["Member@Example.com", "premium"]);
+    exited(premium, 0);
+    assert.equal(
+      premium.shown,
+      `${settings}member@example.com is now premium; it was member. Their sessions stay, and their next page uses the new role.\n`,
+    );
+    assert.deepEqual(await stored(), [{ name: "Premium", role: "premium" }]);
+    const owner = await role([OWNER_EMAIL, "member"]);
+    exited(owner, 1);
+    assert.equal(owner.shown, `${settings}Error: That is the owner's email; the owner's role can't change.\n`);
+    exited(await role(["member@example.com", "member"]), 0);
+    assert.deepEqual(await stored(), [{ name: "Member", role: "member" }]);
   });
 
   test("values exported in the shell are used without asking", async (t) => {

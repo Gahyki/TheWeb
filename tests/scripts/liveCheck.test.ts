@@ -194,7 +194,7 @@ describe("the live check", () => {
       "Production couldn't check the code. Most likely its BETTER_AUTH_SECRET isn't this terminal's, which encrypted" +
         ` the TOTP secret; Vercel's runtime logs then say "Sign-in: BETTER_AUTH_SECRET can't read the owner's TOTP secret".` +
         " To fix it, copy this terminal's BETTER_AUTH_SECRET into Vercel exactly (Production), redeploy, then run" +
-        " npm run owner:check. That locks out members who registered with Vercel's value. Keep this terminal's value in" +
+        " npm run owner:check. That locks out premium and member accounts registered with Vercel's value. Keep this terminal's value in" +
         " your password manager too, so only one secret exists. If the logs show a database error for this request" +
         " instead, fix that, then run npm run owner:check.",
     );
@@ -259,12 +259,12 @@ describe("the live check", () => {
     );
     assert.deepEqual(sent, [...signedIn.slice(0, 2), "GET /api/me 403", ...signedIn.slice(3)]);
     assert.equal(db.session.length, 0);
-    // As the docs' Sign-in log says: the password step reads as a member's, and the code step has no account, so it still mails.
+    // As the docs' Sign-in log says: neither step has an account, since the owner's isn't AUTH_OWNER_EMAIL's, so it still mails.
     const rows = db.authEvent as unknown as { path: string; account: string | null }[];
     assert.deepEqual(
       rows.map((row) => [row.path, row.account ?? null]),
       [
-        ["/sign-in/email", "member"],
+        ["/sign-in/email", null],
         ["/two-factor/verify-totp", null],
       ],
     );
@@ -487,7 +487,7 @@ describe("the live check", () => {
         "Production couldn't check the code (Vercel request ID iad1::abcd1-1765778400000-0123456789ab). Most likely its" +
           " BETTER_AUTH_SECRET isn't this terminal's, which encrypted the TOTP secret; Vercel's runtime logs then say" +
           ` "Sign-in: BETTER_AUTH_SECRET can't read the owner's TOTP secret". To fix it, copy this terminal's BETTER_AUTH_SECRET` +
-          ` into Vercel exactly (Production), redeploy, ${after} That locks out members who registered with Vercel's value.` +
+          ` into Vercel exactly (Production), redeploy, ${after} That locks out premium and member accounts registered with Vercel's value.` +
           " Keep this terminal's value in your password manager too, so only one secret exists. If the logs show a database" +
           ` error for this request instead, fix that, ${after}`,
       ],
@@ -817,7 +817,7 @@ describe("owner:create, owner:reset and owner:check, against production", () => 
     const run = async () => finishSetup(withNew, config, await resetOwner(withNew, terminal.config, prompts, newSecret), prompts, { fetch, newSecret });
     const passed = await run().catch((error: unknown) => error);
     // These tests have no members.
-    assert.match(owner.log.find((line) => line.startsWith("\nWith a new")) ?? "", / No members are registered, so no one else is locked out\. /);
+    assert.match(owner.log.find((line) => line.startsWith("\nWith a new")) ?? "", / No members or premium accounts are registered, so no one else is locked out\. /);
     return { passed, sent, secret, log: owner.log.slice(backupCodesEnd(owner.log) + 1), all: owner.log, host: new URL(live.baseUrl).host };
   };
   const redeploy = [

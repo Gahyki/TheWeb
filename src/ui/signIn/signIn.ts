@@ -1,9 +1,9 @@
 /**
- * Sign-in against the same-origin API, for the owner or a member: the password,
+ * Sign-in against the same-origin API, for any account: the password,
  * then a TOTP or backup code, then GET /api/me for the verdict. One instance per dialog.
  */
 
-import type { AccountRole, MenuItem } from "../../../server/registrationContract.js";
+import { type AccountRole, isAccountRole, type MenuItem } from "../../../server/registrationContract.js";
 import { oneAtATime, post, type Reply, request, type Send, tooMany } from "./requests.js";
 
 export type SignInState =
@@ -67,7 +67,7 @@ const menuOf = (value: unknown): MenuItem[] =>
 const pick = (fields: Record<string, unknown>): Fields => ({
   twoFactorRedirect: fields.twoFactorRedirect === true,
   email: typeof fields.email === "string" ? fields.email : null,
-  role: fields.role === "owner" || fields.role === "member" ? fields.role : null,
+  role: isAccountRole(fields.role) ? fields.role : null,
   menu: menuOf(fields.menu),
 });
 

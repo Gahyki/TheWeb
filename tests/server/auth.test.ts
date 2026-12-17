@@ -11,7 +11,7 @@ import { isAPIError } from "better-auth/api";
 import { SMTPClient } from "emailjs";
 import { parseAuthConfig } from "../../server/authConfig.js";
 import { createApp } from "../../server/app.js";
-import { UNREADABLE_MEMBER_TOTP_SECRET, UNREADABLE_TOTP_SECRET } from "../../server/authLog.js";
+import { UNREADABLE_MEMBER_TOTP_SECRET, UNREADABLE_PREMIUM_TOTP_SECRET, UNREADABLE_TOTP_SECRET } from "../../server/authLog.js";
 import { createAuth } from "../../server/betterAuth.js";
 import { ask, askNewPassword, chooseResetSecret, openScriptAuth, type ScriptPrompts } from "../../scripts/ownerScript.js";
 import {
@@ -1840,12 +1840,14 @@ describe("a code check whose TOTP secret BETTER_AUTH_SECRET can't read", () => {
   let readable: Awaited<ReturnType<typeof production.registerMember>>;
   /** Registered on the terminal's site, so production can't read its TOTP secret. */
   let unreadable: Awaited<ReturnType<typeof terminal.registerMember>>;
+  let unreadablePremium: Awaited<ReturnType<typeof terminal.registerMember>>;
   before(async () => {
     terminal = await startAuthApi(counted());
     production = await startAuthApi(counted(), { ...authEnv(), AUTH_OWNER_EMAIL: "someone-else@example.com" });
     enrollment = await terminal.setUpOwner();
     readable = await production.registerMember("readable@example.com", "a member's long passphrase");
     unreadable = await terminal.registerMember("unreadable@example.com", "another member's passphrase");
+    unreadablePremium = await terminal.registerMember("unreadable.premium@example.com", "a premium account's passphrase", "premium");
     // A read of any one row finds this readable one, not the code step's.
     const id = (db.user as unknown as { id: string; email: string }[]).find((user) => user.email === readable.email)?.id;
     const first = db.twoFactor.findIndex((row) => (row as { userId?: unknown }).userId === id);
@@ -1903,6 +1905,17 @@ describe("a code check whose TOTP secret BETTER_AUTH_SECRET can't read", () => {
     assert.deepEqual([lines(errors), lines(errors, UNREADABLE_MEMBER_TOTP_SECRET)], [1, 1]);
   });
 
+  test("names premium when it is a premium account's code step", async (t) => {
+    const errors = t.mock.method(console, "error", () => {});
+    const step = await pending(production, unreadablePremium.email, unreadablePremium.password);
+    const unread = await send(production, "/two-factor/verify-totp", totpCode(unreadablePremium.totpURI), step);
+    assert.equal(unread.status, 500);
+    assert.deepEqual(
+      [lines(errors, UNREADABLE_PREMIUM_TOTP_SECRET), lines(errors, UNREADABLE_MEMBER_TOTP_SECRET), lines(errors)],
+      [1, 0, 0],
+    );
+  });
+
   test("a failed look-up loses only the line, and other 500s add none", async (t) => {
     const errors = t.mock.method(console, "error", () => {});
     t.after(() => {
@@ -1939,9 +1952,9 @@ describe("a code check whose TOTP secret BETTER_AUTH_SECRET can't read", () => {
     assert.equal(lines(errors, UNREADABLE_MEMBER_TOTP_SECRET), 0);
   });
 
-  test("the docs quote both lines as the logs show them", async () => {
+  test("the docs quote each line as the logs show them", async () => {
     const docs = await readFile(new URL("../../docs/owner-sign-in.md", import.meta.url), "utf8");
-    for (const line of [UNREADABLE_TOTP_SECRET, UNREADABLE_MEMBER_TOTP_SECRET]) {
+    for (const line of [UNREADABLE_TOTP_SECRET, UNREADABLE_MEMBER_TOTP_SECRET, UNREADABLE_PREMIUM_TOTP_SECRET]) {
       assert.ok(docs.includes(`"${line.split(";")[0]}"`), line);
     }
   });

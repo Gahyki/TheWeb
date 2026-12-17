@@ -4,7 +4,15 @@ import { normalizeIP } from "@better-auth/core/utils/ip";
 import { TWO_FACTOR_ERROR_CODES } from "better-auth/plugins/two-factor";
 import type { Request, Response } from "express";
 import { type Auth, type AuthAdapter, type CodeStepUser, codeStepUserOf, roleOf, SECOND_FACTOR_PATHS } from "./betterAuth.js";
-import { type AccountRole, REGISTER_FINISH_PATH, REGISTER_PATHS, type RegisterErrorCode } from "./registrationContract.js";
+import {
+  type AccountRole,
+  type InviteRole,
+  isAccountRole,
+  isInviteRole,
+  REGISTER_FINISH_PATH,
+  REGISTER_PATHS,
+  type RegisterErrorCode,
+} from "./registrationContract.js";
 import { HOUR, takeSlot } from "./signInBudget.js";
 import { decryptTotpSecret } from "./totpSecret.js";
 
@@ -32,6 +40,11 @@ export const UNREADABLE_TOTP_SECRET =
   "Sign-in: BETTER_AUTH_SECRET can't read the owner's TOTP secret; it isn't the secret used at setup. See Recovery in docs/owner-sign-in.md.";
 export const UNREADABLE_MEMBER_TOTP_SECRET =
   "Sign-in: BETTER_AUTH_SECRET can't read this member's TOTP secret; it isn't the secret used when they registered. See Members in docs/owner-sign-in.md.";
+export const UNREADABLE_PREMIUM_TOTP_SECRET =
+  "Sign-in: BETTER_AUTH_SECRET can't read this premium account's TOTP secret; it isn't the secret used when they registered. See Members in docs/owner-sign-in.md.";
+/** Accounts whose codes send no email and take no wrong-code slot, by name: a code whose account isn't known still mails. */
+const NOT_OWNER: ReadonlySet<AccountRole | null> = new Set(["premium", "member"]);
+const REGISTERED: Readonly<Record<InviteRole, string>> = { member: "New member registered", premium: "New premium account registered" };
 
 export type SendAlert = (subject: string, text: string) => Promise<void>;
 
@@ -45,7 +58,7 @@ type AuthEvent = {
 };
 
 /** The answer's fields the log reads: never the rest of the body. */
-type Answer = { code: string | null; email: string | null };
+type Answer = { code: string | null; email: string | null; role: InviteRole | null };
 
 /** What to hand toNodeHandler. `logCode` is the log's code for an answer Express writes itself; those bodies carry none. */
 type LoggedAuth = { handler: Auth["handler"]; logCode?: string };
@@ -110,15 +123,16 @@ function alertFor(event: AuthEvent, answer: Answer, now: number, firstWrongCode:
     `\n\nIP: ${event.ipAddress ?? "unknown"}\n` +
     `User agent (sent by the client): ${event.userAgent === null ? "none" : JSON.stringify(event.userAgent)}`;
   if (event.path === REGISTER_FINISH_PATH && event.status === 200) {
+    const role = answer.role ?? "member";
     return {
-      subject: "New member registered",
+      subject: REGISTERED[role],
       text:
-        `A member account was registered with an invite at ${when}. If you didn't send that invite, remove the account:` +
+        `A ${role} account was registered with an invite at ${when}. If you didn't send that invite, remove the account:` +
         ` see Members in docs/owner-sign-in.md.\n\nEmail (from the invite): ${answer.email}${client}`,
     };
   }
-  // Members' sign-ins send no email.
-  if (SECOND_FACTOR_PATHS.has(event.path) && event.status === 200 && event.account !== "member") {
+  // Premium accounts' and members' sign-ins send no email.
+  if (SECOND_FACTOR_PATHS.has(event.path) && event.status === 200 && !NOT_OWNER.has(event.account)) {
     const kind = event.path.endsWith("backup-code") ? "backup code" : "TOTP code";
     return { subject: "Owner sign-in", text: `A correct ${kind} was accepted at ${when}. ${recovery}${client}` };
   }
@@ -137,12 +151,22 @@ const stringOrNull = (value: unknown) => (typeof value === "string" ? value : nu
 function answerOf(body: string, path: string, status: number): Answer {
   try {
     const parsed = JSON.parse(body);
-    const email = path === REGISTER_FINISH_PATH && status === 200 ? stringOrNull(parsed?.email) : null;
-    return { code: stringOrNull(parsed?.code), email };
+    const registered = path === REGISTER_FINISH_PATH && status === 200;
+    return {
+      code: stringOrNull(parsed?.code),
+      email: registered ? stringOrNull(parsed?.email) : null,
+      role: registered && isInviteRole(parsed?.role) ? parsed.role : null,
+    };
   } catch {
-    return { code: null, email: null };
+    return { code: null, email: null, role: null };
   }
 }
+
+const UNREADABLE_LINES: Readonly<Record<AccountRole, string>> = {
+  owner: UNREADABLE_TOTP_SECRET,
+  premium: UNREADABLE_PREMIUM_TOTP_SECRET,
+  member: UNREADABLE_MEMBER_TOTP_SECRET,
+};
 
 /** After a code check's 500: Better Auth logs only "invalid tag" when the secret is wrong, so say it plainly. */
 async function explainCodeCheckFault(auth: Auth, user: CodeStepUser) {
@@ -153,7 +177,7 @@ async function explainCodeCheckFault(auth: Auth, user: CodeStepUser) {
   });
   if (totp && (await decryptTotpSecret(context, totp.secret)) === undefined) {
     // The stored role, not AUTH_OWNER_EMAIL, so a wrong one there doesn't hide or change the line.
-    console.error(user.role === "owner" ? UNREADABLE_TOTP_SECRET : UNREADABLE_MEMBER_TOTP_SECRET);
+    console.error(isAccountRole(user.role) ? UNREADABLE_LINES[user.role] : UNREADABLE_MEMBER_TOTP_SECRET);
   }
 }
 
@@ -162,17 +186,35 @@ export function createSignInLog(sendAlert: SendAlert | undefined, ownerEmail: st
   let prunedHour: number | undefined;
 
   /** The account an answer is for, when it is known; never from a register body. */
-  function accountOf(request: Request, webRequest: globalThis.Request | undefined, path: string, status: number): AccountRole | null {
+  async function accountOf(
+    auth: Auth,
+    request: Request,
+    webRequest: globalThis.Request | undefined,
+    path: string,
+    status: number,
+    answer: Answer,
+  ): Promise<AccountRole | null> {
+    if (ownerEmail === undefined) {
+      return null;
+    }
     if (path === "/sign-in/email") {
       const email: unknown = request.body?.email;
-      const owner = ownerEmail !== undefined && typeof email === "string" && email.trim().toLowerCase() === ownerEmail;
-      return owner ? "owner" : status === 200 ? "member" : null;
+      const address = typeof email === "string" ? email.trim().toLowerCase() : null;
+      if (address === ownerEmail) {
+        return "owner";
+      }
+      if (address === null || status !== 200) {
+        return null;
+      }
+      // The password was right, so the account exists; its role is the database's.
+      const found = await auth.$context.then((context) => context.internalAdapter.findUserByEmail(address)).catch(() => null);
+      return roleOf(found?.user, ownerEmail);
     }
     if (SECOND_FACTOR_PATHS.has(path)) {
       const user = webRequest && codeStepUserOf(webRequest);
-      return user && ownerEmail !== undefined ? roleOf(user, ownerEmail) : null;
+      return user ? roleOf(user, ownerEmail) : null;
     }
-    return path === REGISTER_FINISH_PATH && status === 200 ? "member" : null;
+    return path === REGISTER_FINISH_PATH && status === 200 ? answer.role : null;
   }
 
   async function record(auth: Auth, event: AuthEvent, answer: Answer) {
@@ -193,10 +235,10 @@ export function createSignInLog(sendAlert: SendAlert | undefined, ownerEmail: st
     // One slot an hour, so wrong codes sent at once mail once; if taking it fails, an extra email beats none.
     const hourEnd = (hour + 1) * HOUR;
     const slot = `sign-in-log|wrong-code|${hourEnd}`;
-    // A member's wrong code takes no slot, so it can't quiet the owner's.
+    // Premium accounts' and members' wrong codes take no slot, so they can't quiet the owner's.
     const firstWrongCode =
       WRONG_CODE.has(event.code ?? "") &&
-      event.account !== "member" &&
+      !NOT_OWNER.has(event.account) &&
       (await takeSlot(adapter, slot, 1, hourEnd).catch((error: unknown) => {
         claimFailed(error);
         return true;
@@ -231,21 +273,25 @@ export function createSignInLog(sendAlert: SendAlert | undefined, ownerEmail: st
       return logged;
     }
     const log = (status: number, answer: Answer, webRequest?: globalThis.Request) =>
-      record(
-        auth,
-        {
-          ipAddress: request.ip?.slice(0, 64) ?? null,
-          userAgent: request.get("user-agent")?.slice(0, 256) ?? null,
-          path,
-          status,
-          code: answer.code,
-          account: accountOf(request, webRequest, path, status),
-        },
-        answer,
-      ).catch(writeFailed);
+      accountOf(auth, request, webRequest, path, status, answer)
+        .then((account) =>
+          record(
+            auth,
+            {
+              ipAddress: request.ip?.slice(0, 64) ?? null,
+              userAgent: request.get("user-agent")?.slice(0, 256) ?? null,
+              path,
+              status,
+              code: answer.code,
+              account,
+            },
+            answer,
+          ),
+        )
+        .catch(writeFailed);
     const end = response.end.bind(response) as (...args: unknown[]) => Response;
     response.end = ((...args: unknown[]) => {
-      log(response.statusCode, { code: logged.logCode ?? null, email: null }).finally(() => end(...args));
+      log(response.statusCode, { code: logged.logCode ?? null, email: null, role: null }).finally(() => end(...args));
       return response;
     }) as Response["end"];
     logged.handler = async (webRequest) => {

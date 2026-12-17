@@ -13,7 +13,7 @@ import {
   watchCsp,
 } from "../helpers";
 import { APP, APP_BUILD_DIR, newMember, SITE } from "./accounts";
-import { AFTER_TRANSITION, expectLanding, signIn, testWithoutStubs as test } from "./appHost";
+import { AFTER_TRANSITION, expectLanding, openAccount, signIn, testWithoutStubs as test } from "./appHost";
 
 // Without the API stubs, whose page.route() would turn off the HTTP cache this checks. Playwright's Chromium shares one
 // HTTP cache between site.localhost and app.localhost, though they are two sites, unlike www and app on gahyki.com;
@@ -253,7 +253,7 @@ test("signed out on a landing loaded through the gate, the way out of /void asks
   const { shown } = await recordFrames(page);
   expectCspFor(await page.reload(), APP, SITE);
   await expectLanding(page, member, "Member");
-  await page.getByRole("dialog", { name: "Account" }).getByRole("button", { name: "Sign out" }).click();
+  await (await openAccount(page)).getByRole("button", { name: "Sign out" }).click();
   await expect(page).toHaveURL(`${APP}/void`);
   const requests = watchRequests(page, SITE);
   const shots = await recordScreen(page);

@@ -1,4 +1,4 @@
-// The app host's landing at "/": the black hole and the signed-in panel with the account's cards, in the page /void loads.
+// The app host's landing at "/": the black hole, the account's cards and its Account button, in the page /void loads.
 import { hostRole } from "../../hosts";
 import { ROUTE_PATHS, ROUTE_TITLES, routeFromPath } from "../../router";
 import { useSiteStore } from "../../state/store";

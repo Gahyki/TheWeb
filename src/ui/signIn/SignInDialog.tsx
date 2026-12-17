@@ -10,9 +10,10 @@ import {
   useRef,
   useState,
 } from "react";
-import { ROLE_LABELS } from "../../../server/registrationContract.js";
+import { type AccountRole, ROLE_LABELS } from "../../../server/registrationContract.js";
 import { signInBeside, useSiteStore } from "../../state/store";
 import { fieldClasses, labelClasses, submitClasses } from "../fields";
+import { AccountDisclosure } from "../landing/AccountDisclosure";
 import { LandingCards } from "../landing/LandingCards";
 import { Reveal } from "../Reveal";
 import { PasswordField } from "./PasswordField";
@@ -182,7 +183,7 @@ export function useStepFocus<S extends Step>({
   return unfollowed;
 }
 
-/** The dialog's column, beside the black hole or stacked under it: non-modal, so the tabs, the pill, and Escape all close it. */
+/** The dialog's column, beside the black hole or stacked under it: non-modal, so the tabs, the pill, and Escape all close it. Unlabeled, as on the landing, it is no dialog. */
 export function DialogColumn({
   label,
   shown,
@@ -191,7 +192,7 @@ export function DialogColumn({
   heldStatus,
   children,
 }: {
-  label: string;
+  label?: string;
   shown: boolean;
   rootRef: RefObject<HTMLDivElement | null>;
   onActivity: () => void;
@@ -202,17 +203,19 @@ export function DialogColumn({
   const large = useSiteStore((state) => state.isMobile);
   const beside = useSiteStore(signInBeside);
   const reducedMotion = useSiteStore((state) => state.reducedMotion);
-  // The landing's chrome has neither the bottom bar nor the back button.
+  // The landing's chrome has neither the bottom bar nor the back button, but has the Account button at the top right.
   const resumeChrome = useSiteStore((state) => state.landing === null);
   const sidewaysPhone = large && beside;
+  // In the phone layout (768px wide or less, or touch), the landing scrolls focus to below the Account button (12px, its 44px, 12px). On a phone on its side the column keeps 68px above and below too: one that fits stays centred on the black hole, and a taller one starts below the button. A desktop's landing has neither, so a short window can put a card under the button (TODO.md).
+  const sidewaysEdges = resumeChrome
+    ? "pt-[calc(12px+env(safe-area-inset-top))] pb-[calc(var(--tab-bar)+env(safe-area-inset-bottom)+12px)]"
+    : "pt-[calc(68px+env(safe-area-inset-top))] pb-[calc(68px+env(safe-area-inset-bottom))]";
   return (
     <div
       className={`pointer-events-none fixed inset-0 z-20 flex overflow-y-auto ${beside ? "" : "flex-col"} ${resumeChrome ? "" : "[--tab-bar:0px]"} ${
-        sidewaysPhone
-          ? "pt-[calc(12px+env(safe-area-inset-top))] pb-[calc(var(--tab-bar)+env(safe-area-inset-bottom)+12px)] scroll-pb-[calc(var(--tab-bar)+env(safe-area-inset-bottom)+12px)]"
-          : large
-            ? "scroll-pb-[calc(var(--tab-bar)+env(safe-area-inset-bottom)+12px)]"
-            : ""
+        large
+          ? `${sidewaysPhone ? sidewaysEdges : ""} ${resumeChrome ? "" : "scroll-pt-[calc(68px+env(safe-area-inset-top))]"} scroll-pb-[calc(var(--tab-bar)+env(safe-area-inset-bottom)+12px)]`
+          : ""
       }`}
     >
       {heldStatus !== undefined && (
@@ -220,9 +223,10 @@ export function DialogColumn({
           {heldStatus}
         </p>
       )}
+      {/* biome-ignore lint/a11y/noStaticElementInteractions lint/a11y/useAriaPropsSupportedByRole: a dialog whenever it has a label. */}
       <div
         ref={rootRef}
-        role="dialog"
+        role={label ? "dialog" : undefined}
         aria-label={label}
         inert={!shown}
         onFocus={onActivity}
@@ -258,29 +262,31 @@ export function DialogColumn({
   );
 }
 
-/** The status line, then the error, if any. */
+/** The status line, then the error, if any; `spacing` pads each line. */
 export function StatusLines({
   shown,
   status,
   error,
   errorId,
   errorRef,
+  spacing = "",
 }: {
   shown: boolean;
   status: ReactNode;
   error: string | undefined;
   errorId: string;
   errorRef: RefObject<HTMLParagraphElement | null>;
+  spacing?: string;
 }) {
   const large = useSiteStore((state) => state.isMobile);
-  const textSize = large ? "text-sm" : "text-xs";
+  const line = `${large ? "text-sm" : "text-xs"} ${spacing} font-light`;
   return (
     <Reveal show={shown} i={1}>
-      <p className={`${textSize} font-light text-cyan-100/80`} role="status" aria-live="polite">
+      <p className={`${line} text-cyan-100/80`} role="status" aria-live="polite">
         {status}
       </p>
       {error && (
-        <p ref={errorRef} id={errorId} className={`${textSize} font-light text-red-200/80`} role="alert">
+        <p ref={errorRef} id={errorId} className={`${line} text-red-200/80`} role="alert">
           {error}
         </p>
       )}
@@ -304,16 +310,64 @@ export type LandingHooks = {
   onSignedOut: () => void;
 };
 
-/** Where a step starts: Email until it holds text, then Password; the Code field; signed in, the account on the landing, else Sign out. */
+/** Where a step starts: Email until it holds text, then Password; the Code field; signed in, Sign out, or on the landing the Apps heading, else the Account button. */
 function firstControl(root: HTMLElement | null) {
   const email = root?.querySelector<HTMLInputElement>('[name="email"]');
   if (email) {
     return email.value === "" ? email : root?.querySelector<HTMLElement>('[name="password"]');
   }
-  return root?.querySelector<HTMLElement>('[name="code"], [data-account], [data-sign-out]');
+  return (
+    root?.querySelector<HTMLElement>('[name="code"], [data-sign-out], [data-focus-start]') ??
+    document.querySelector<HTMLElement>("[data-account-button]")
+  );
 }
 
-/** The sign-in, for any account. `email` is the Email field's starting text, from a registration; with `landing`, the signed-in panel is the app host's landing, with the account's cards. */
+/** Who is signed in, then Sign out, which reads the email. */
+function SignedIn({
+  email,
+  role,
+  roleShown,
+  emailId,
+  describedBy,
+  busy,
+  onSignOut,
+}: {
+  email: string;
+  role: AccountRole;
+  roleShown: boolean;
+  emailId: string;
+  describedBy: string | undefined;
+  busy: boolean;
+  onSignOut: () => void;
+}) {
+  const large = useSiteStore((state) => state.isMobile);
+  return (
+    <div className={`flex flex-col ${large ? "gap-4" : "gap-3"}`}>
+      <div className={labelClasses(large)}>
+        <p>Signed in</p>
+        <p
+          id={emailId}
+          className={`font-light normal-case tracking-normal text-white wrap-anywhere ${large ? "text-base" : "text-sm"}`}
+        >
+          {email}
+        </p>
+        {roleShown && <p>{ROLE_LABELS[role]}</p>}
+      </div>
+      <button
+        type="button"
+        data-sign-out
+        aria-disabled={busy}
+        aria-describedby={describedBy ? `${emailId} ${describedBy}` : emailId}
+        className={submitClasses(large)}
+        onClick={onSignOut}
+      >
+        Sign out
+      </button>
+    </div>
+  );
+}
+
+/** The sign-in, for any account. `email` is the Email field's starting text, from a registration; with `landing`, signed in, it is the app host's landing: the account's cards, and the account behind the Account button. */
 export default function SignInDialog({
   shown: holeFormed,
   opener,
@@ -442,113 +496,136 @@ export default function SignInDialog({
   // The Code field always reads its hint, once even when the error is the hint.
   const codeDescribed = error === MESSAGES.CODE_SHAPE ? errorId : described ? `${described} ${hintId}` : hintId;
 
+  const signOut = () => void run(() => flow.signOut(), "Signing out…");
+  // On the landing, the account sits behind the Account button, and the column holds the cards.
+  const onLanding = landing !== undefined && account !== null;
+
   return (
-    <DialogColumn
-      label={landing && account ? "Account" : "Sign in"}
-      shown={shown}
-      rootRef={rootRef}
-      onActivity={noteActivity}
-      heldStatus={waiting && noteDue ? MESSAGES.CHECKING : ""}
-    >
-      <Reveal show={shown} i={0}>
-        {state.step === "password" ? (
-          // Each step's key: unkeyed, React would reuse the password step's inputs for the next.
-          <form
-            key="password"
-            method="post"
-            className={`flex flex-col ${large ? "gap-4" : "gap-3"}`}
-            onSubmit={submitCredentials}
-            // Typing drops the /api/me check, whose late answer would swap the form away; input while inert is a filler's.
-            onInput={() => shown && checking.current?.abort()}
-          >
-            <label className={labelClasses(large)}>
-              Email
-              <input
-                name="email"
-                autoComplete="username"
-                type="text"
-                inputMode="email"
-                autoCapitalize="none"
-                autoCorrect="off"
-                spellCheck={false}
-                maxLength={254}
-                required
-                value={email}
-                onChange={(event) => setEmail(event.target.value)}
-                aria-invalid={invalid === "email" || undefined}
-                aria-describedby={described}
-                className={field}
-              />
-            </label>
-            <PasswordField
-              label="Password"
-              name="password"
-              autoComplete="current-password"
-              large={large}
-              field={field}
-              invalid={invalid === "password"}
-              describedBy={described}
-            />
-            <button type="submit" aria-disabled={busy} aria-describedby={described} className={submitClasses(large)}>
-              Sign in
-            </button>
-          </form>
-        ) : state.step === "code" ? (
-          <form key="code" method="post" className={`flex flex-col ${large ? "gap-4" : "gap-3"}`} onSubmit={submitCode}>
-            <label className={labelClasses(large)}>
-              Code
-              {/* No inputMode or pattern: backup codes have letters, matched as typed. */}
-              <input
-                name="code"
-                autoComplete="one-time-code"
-                type="text"
-                autoCapitalize="none"
-                autoCorrect="off"
-                spellCheck={false}
-                required
-                aria-invalid={invalid === "code" || undefined}
-                aria-describedby={codeDescribed}
-                className={field}
-              />
-            </label>
-            <p id={hintId} hidden>
-              {MESSAGES.CODE_SHAPE}
-            </p>
-            <button type="submit" aria-disabled={busy} aria-describedby={described} className={submitClasses(large)}>
-              Verify
-            </button>
-          </form>
-        ) : (
-          <div key="signedIn" className={`flex flex-col ${large ? "gap-4" : "gap-3"}`}>
-            <div
-              className={`${labelClasses(large)} focus:outline-hidden`}
-              tabIndex={landing ? -1 : undefined}
-              data-account={landing ? true : undefined}
-            >
-              <p>Signed in</p>
-              <p
-                id={emailId}
-                className={`font-light normal-case tracking-normal text-white wrap-anywhere ${large ? "text-base" : "text-sm"}`}
+    <>
+      {onLanding && (
+        <AccountDisclosure shown={shown} error={error}>
+          <SignedIn
+            email={account.email}
+            role={account.role}
+            roleShown
+            emailId={emailId}
+            describedBy={described}
+            busy={busy}
+            onSignOut={signOut}
+          />
+          {/* Under Sign out, with no gap while empty. */}
+          <StatusLines
+            shown={shown}
+            status={progress}
+            error={error}
+            errorId={errorId}
+            errorRef={errorRef}
+            spacing="pt-3 empty:pt-0"
+          />
+        </AccountDisclosure>
+      )}
+      <DialogColumn
+        label={onLanding ? undefined : "Sign in"}
+        shown={shown}
+        rootRef={rootRef}
+        onActivity={noteActivity}
+        heldStatus={waiting && noteDue ? MESSAGES.CHECKING : ""}
+      >
+        {!onLanding && (
+          <Reveal show={shown} i={0}>
+            {state.step === "password" ? (
+              // Each step's key: unkeyed, React would reuse the password step's inputs for the next.
+              <form
+                key="password"
+                method="post"
+                className={`flex flex-col ${large ? "gap-4" : "gap-3"}`}
+                onSubmit={submitCredentials}
+                // Typing drops the /api/me check, whose late answer would swap the form away; input while inert is a filler's.
+                onInput={() => shown && checking.current?.abort()}
               >
-                {state.email}
-              </p>
-              {(landing || state.role !== "owner") && <p>{ROLE_LABELS[state.role]}</p>}
-            </div>
-            <button
-              type="button"
-              data-sign-out
-              aria-disabled={busy}
-              aria-describedby={described ? `${emailId} ${described}` : emailId}
-              className={submitClasses(large)}
-              onClick={() => void run(() => flow.signOut(), "Signing out…")}
-            >
-              Sign out
-            </button>
-          </div>
+                <label className={labelClasses(large)}>
+                  Email
+                  <input
+                    name="email"
+                    autoComplete="username"
+                    type="text"
+                    inputMode="email"
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    spellCheck={false}
+                    maxLength={254}
+                    required
+                    value={email}
+                    onChange={(event) => setEmail(event.target.value)}
+                    aria-invalid={invalid === "email" || undefined}
+                    aria-describedby={described}
+                    className={field}
+                  />
+                </label>
+                <PasswordField
+                  label="Password"
+                  name="password"
+                  autoComplete="current-password"
+                  large={large}
+                  field={field}
+                  invalid={invalid === "password"}
+                  describedBy={described}
+                />
+                <button type="submit" aria-disabled={busy} aria-describedby={described} className={submitClasses(large)}>
+                  Sign in
+                </button>
+              </form>
+            ) : state.step === "code" ? (
+              <form key="code" method="post" className={`flex flex-col ${large ? "gap-4" : "gap-3"}`} onSubmit={submitCode}>
+                <label className={labelClasses(large)}>
+                  Code
+                  {/* No inputMode or pattern: backup codes have letters, matched as typed. */}
+                  <input
+                    name="code"
+                    autoComplete="one-time-code"
+                    type="text"
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    spellCheck={false}
+                    required
+                    aria-invalid={invalid === "code" || undefined}
+                    aria-describedby={codeDescribed}
+                    className={field}
+                  />
+                </label>
+                <p id={hintId} hidden>
+                  {MESSAGES.CODE_SHAPE}
+                </p>
+                <button type="submit" aria-disabled={busy} aria-describedby={described} className={submitClasses(large)}>
+                  Verify
+                </button>
+              </form>
+            ) : (
+              <SignedIn
+                key="signedIn"
+                email={state.email}
+                role={state.role}
+                roleShown={state.role !== "owner"}
+                emailId={emailId}
+                describedBy={described}
+                busy={busy}
+                onSignOut={signOut}
+              />
+            )}
+          </Reveal>
         )}
-      </Reveal>
-      <StatusLines shown={shown} status={progress ?? notice} error={error} errorId={errorId} errorRef={errorRef} />
-      {landing && account && <LandingCards items={account.menu} shown={shown} />}
-    </DialogColumn>
+        {/* On the landing, still the column's live line: it says Signed in, then Signed out with the form. */}
+        <div className={onLanding ? "sr-only" : undefined}>
+          <StatusLines
+            shown={shown}
+            status={onLanding ? MESSAGES.SIGNED_IN : (progress ?? notice)}
+            error={onLanding ? undefined : error}
+            errorId={errorId}
+            errorRef={errorRef}
+          />
+        </div>
+        {onLanding && <LandingCards items={account.menu} shown={shown} />}
+      </DialogColumn>
+    </>
   );
 }

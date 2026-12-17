@@ -3,7 +3,7 @@ import type { MenuItem } from "../../../server/registrationContract.js";
 import { useSiteStore } from "../../state/store";
 import { Eyebrow, Reveal } from "../Reveal";
 
-/** The landing's cards, after the account: a nav named by its "Apps" heading, with a link to each app the account may open. */
+/** The landing's cards: a nav named by its "Apps" heading, where focus starts, with a link to each app the account may open. */
 export function LandingCards({ items, shown }: { items: readonly MenuItem[]; shown: boolean }) {
   const large = useSiteStore((state) => state.isMobile);
   const headingId = useId();
@@ -11,13 +11,13 @@ export function LandingCards({ items, shown }: { items: readonly MenuItem[]; sho
     return null;
   }
   return (
-    // Mounted with the account, it still fades in after it.
-    <Reveal show={shown} i={2} enterOnMount className="mt-3">
+    // Mounted with the Account button, it still fades in after it.
+    <Reveal show={shown} i={2} enterOnMount>
       <nav aria-labelledby={headingId} className="flex flex-col gap-3">
-        <Eyebrow as="h2" id={headingId}>
+        <Eyebrow as="h2" id={headingId} focusStart>
           Apps
         </Eyebrow>
-        {/* On a phone or touch screen a lone card fills the column, like Sign out; on a desktop cards keep a card's width. Two share a row where they fit. */}
+        {/* On a phone or touch screen a lone card fills the column; on a desktop cards keep a card's width. Two share a row where they fit. */}
         <ul
           className={`grid gap-3 ${
             large

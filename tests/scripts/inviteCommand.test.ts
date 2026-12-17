@@ -158,13 +158,25 @@ describe("npm run owner:invite", () => {
   });
 
   test("the owner's email, a taken email and a non-email are refused, and nothing is written", async () => {
+    await (await auth.$context).internalAdapter.createUser(
+      { email: "premium@example.com", name: "Premium", emailVerified: false, role: "premium" },
+      { method: "email-password" },
+    );
     const unchanged = stored();
     await assert.rejects(run(context, config, [OWNER_EMAIL.toUpperCase()]), /That is the owner's email/);
     await assert.rejects(run(context, config, ["taken@example.com"]), {
-      message: "An account already exists for taken@example.com. To make it a member account, run npm run owner:role taken@example.com member.",
+      message: "An account already exists for taken@example.com; it is already a member account.",
     });
     await assert.rejects(run(context, config, [" Taken@example.com ", "premium"]), {
-      message: "An account already exists for taken@example.com. To make it a premium account, run npm run owner:role taken@example.com premium.",
+      message:
+        "An account already exists for taken@example.com; it is a member account. To make it a premium account, run npm run owner:role taken@example.com premium.",
+    });
+    await assert.rejects(run(context, config, ["premium@example.com"]), {
+      message:
+        "An account already exists for premium@example.com; it is a premium account. To make it a member account, run npm run owner:role premium@example.com member.",
+    });
+    await assert.rejects(run(context, config, ["premium@example.com", "premium"]), {
+      message: "An account already exists for premium@example.com; it is already a premium account.",
     });
     for (const email of ["not-an-email", "josé@example.com"]) {
       await assert.rejects(run(context, config, [email]), { message: "That is not an email address." });

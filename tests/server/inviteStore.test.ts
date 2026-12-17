@@ -77,7 +77,9 @@ function inviteStoreTests(open: () => Promise<{ auth: Auth; rows: Rows }>) {
     assert.equal(JSON.stringify(await rows()), before);
     await cancelInvite(context, "someone@example.com", NOW);
     await assert.rejects(createInvite(context, OWNER_EMAIL, OWNER_EMAIL, "member", NOW), /owner/);
-    await assert.rejects(createInvite(context, "someone@example.com", OWNER_EMAIL.toUpperCase(), "member", NOW), /already exists/);
+    await assert.rejects(createInvite(context, "someone@example.com", OWNER_EMAIL.toUpperCase(), "member", NOW), {
+      message: `An account already exists for ${OWNER_EMAIL}.`,
+    });
     for (const email of ["not an email", "josé@example.com", "friend@example.c", "a!b@example.com"]) {
       await assert.rejects(createInvite(context, OWNER_EMAIL, email, "member", NOW), { message: "That is not an email address." }, email);
     }

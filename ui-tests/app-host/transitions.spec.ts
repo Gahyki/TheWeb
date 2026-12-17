@@ -20,6 +20,7 @@ import {
 import { APP, newInvite, newMember, SITE } from "./accounts";
 import {
   AFTER_TRANSITION,
+  appsHeading,
   CHECKING,
   checkingShown,
   documentLoads,
@@ -466,7 +467,7 @@ test("signed in, the sun on the site collapses there, then the app host's /void 
 
   release();
   await expectLanding(page, member, "Member");
-  await expect(page.locator("[data-account]")).toBeFocused();
+  await expect(appsHeading(page)).toBeFocused();
   expect(await readableText(page)).not.toContain(CHECKING);
   expect(await checkingShown(page), "set once, in a line already on the page").toEqual(["later"]);
   expect(

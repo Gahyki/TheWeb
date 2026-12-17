@@ -2,7 +2,7 @@ import { expect } from "@playwright/test";
 import { totpCode } from "../../tests/helpers/totp";
 import { waitForSunPhase } from "../helpers";
 import { APP, newInvite, newPremiumInvite, SITE } from "./accounts";
-import { card, expectLanding, expectSandbox, register, signIn, test } from "./appHost";
+import { accountButton, card, expectLanding, expectSandbox, openAccount, register, signIn, test } from "./appHost";
 
 test("a real invite registers, shows the backup codes until Sign in, then signs in to the landing", async ({ page }) => {
   const invite = await newInvite();
@@ -28,7 +28,7 @@ test("a real invite registers, shows the backup codes until Sign in, then signs 
   await expectLanding(page, invite, "Member");
 });
 
-test("a premium invite registers a premium account, which lands as Premium with the Sandbox card and opens the sandbox from it, which says Premium too", async ({ page }) => {
+test("a premium invite registers a premium account, which lands with the Sandbox card and Premium in its Account panel, and opens the sandbox from it, which says Premium too", async ({ page }) => {
   const invite = await newPremiumInvite();
   const password = "a long passphrase for the app host";
   await page.goto(`${APP}/void#invite=${invite.token}`);
@@ -38,6 +38,11 @@ test("a premium invite registers a premium account, which lands as Premium with 
   await signIn(page, { email: invite.email, password, totpURI: key });
   await expectLanding(page, invite, "Premium");
   await expect(page.getByText("Member", { exact: true })).toHaveCount(0);
+  const panel = await openAccount(page);
+  await expect(panel.getByText(invite.email, { exact: true })).toBeVisible();
+  await expect(panel.getByText("Premium", { exact: true })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(accountButton(page)).toHaveAttribute("aria-expanded", "false");
   await card(page, "Sandbox").click();
   await expectSandbox(page, invite, "Premium");
 });

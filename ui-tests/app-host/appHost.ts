@@ -39,22 +39,53 @@ export async function signIn(page: Page, account: Account) {
 /** The landing's cards: a nav of links named by its "Apps" heading. */
 export const cards = (page: Page) => page.getByRole("navigation", { name: "Apps" });
 
+/** The cards' heading, where focus starts on the landing. */
+export const appsHeading = (page: Page) => page.getByRole("heading", { name: "Apps" });
+
 /** The card titled `title`, a link named by it. */
 export const card = (page: Page, title: string) => cards(page).getByRole("link", { name: title, exact: true });
 
 /** The Sandbox card's line. */
 export const SANDBOX_LINE = "A starter page for experiments.";
 
-/** The landing at "/": the signed-in panel for `account`, its cards after it, and none of the resume's chrome. */
+/** The landing's Account button, at the top right. */
+export const accountButton = (page: Page) => page.getByRole("button", { name: "Account", exact: true });
+
+/** The panel the Account button shows: who is signed in, and Sign out. */
+export const accountPanel = (page: Page) => page.getByRole("region", { name: "Account" });
+
+/** The account panel, shown or not, by the id its button controls. */
+export async function accountPanelOf(page: Page) {
+  return page.locator(`[id="${await accountButton(page).getAttribute("aria-controls")}"]`);
+}
+
+/** Opens the account panel with a click on its button. */
+export async function openAccount(page: Page) {
+  await accountButton(page).click();
+  await expect(accountButton(page)).toHaveAttribute("aria-expanded", "true");
+  await expect(accountPanel(page)).toBeVisible();
+  return accountPanel(page);
+}
+
+/** The landing at "/": the Account button, with `account` behind it, the cards, and none of the resume's chrome. */
 export async function expectLanding(page: Page, account: Pick<Account, "email">, role: "Owner" | "Premium" | "Member") {
   await expect(page).toHaveURL(`${APP}/`);
-  const panel = page.getByRole("dialog", { name: "Account" });
-  await expect(panel.getByText("Signed in", { exact: true })).toBeVisible();
-  await expect(panel.getByText(account.email, { exact: true })).toBeVisible();
-  await expect(panel.getByText(role, { exact: true })).toBeVisible();
-  await expect(panel.getByRole("button", { name: "Sign out" })).toBeVisible();
-  await expect(panel.getByRole("heading", { name: "Apps" })).toBeVisible();
-  const apps = panel.getByRole("navigation", { name: "Apps" });
+  const button = accountButton(page);
+  await expect(button).toBeVisible();
+  await expect(button).toHaveAttribute("aria-expanded", "false");
+  const panel = await accountPanelOf(page);
+  await expect(panel, "the account, hidden until its button opens it").toBeHidden();
+  for (const text of ["Signed in", account.email, role]) {
+    await expect(panel.getByText(text, { exact: true }), text).toBeAttached();
+  }
+  await expect(panel.getByRole("button", { name: "Sign out", includeHidden: true })).toBeAttached();
+  // No dialog: the cards' column is the page.
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  const signedIn = page.getByRole("status").filter({ hasText: /^Signed in\.$/ });
+  await expect(signedIn).toHaveCount(1);
+  expect((await signedIn.boundingBox())?.width, "its live line, for screen readers only").toBeLessThanOrEqual(1);
+  await expect(appsHeading(page)).toBeVisible();
+  const apps = cards(page);
   await expect(apps.getByRole("listitem")).toHaveCount(1);
   const sandbox = apps.getByRole("link");
   await expect(sandbox).toHaveAccessibleName("Sandbox");
@@ -63,7 +94,7 @@ export async function expectLanding(page: Page, account: Pick<Account, "email">,
   const [title, line] = [sandbox.getByText("Sandbox", { exact: true }), sandbox.getByText(SANDBOX_LINE, { exact: true })];
   await expect(title).toBeVisible();
   await expect(line).toBeVisible();
-  await expectSeen(title, line);
+  await expectSeen(title, line, button);
   // The Apps nav alone: neither the resume's tabs nor a menu.
   await expect(page.getByRole("navigation")).toHaveCount(1);
   await expect(page.locator("[data-closer]")).toHaveCount(0);

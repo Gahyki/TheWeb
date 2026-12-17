@@ -674,7 +674,7 @@ test("signed in before the form shows, with focus on the tab that went Back, the
   await expect(dialog.getByRole("status")).toHaveText("");
 });
 
-test("signed in, it shows Signed in, the email, and Sign out but no app cards, in the right-hand half, right of the disk", async ({
+test("signed in, it shows Signed in, the email, and Sign out but no app cards or Account button, in the right-hand half, right of the disk", async ({
   page,
 }) => {
   await stubAuth(page, { "/api/me": OWNER });
@@ -686,6 +686,7 @@ test("signed in, it shows Signed in, the email, and Sign out but no app cards, i
   await expect(dialog.getByRole("button")).toHaveText(["Sign out"]);
   await expect(dialog.locator("input")).toHaveCount(0);
   await expect(dialog.getByRole("link"), "no app cards, which only the app host's landing shows").toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Account" }), "nor its Account button").toHaveCount(0);
 
   const { width } = page.viewportSize() ?? { width: 0 };
   const box = await dialog.boundingBox();

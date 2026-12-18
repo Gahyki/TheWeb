@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 
 /**
- * Real-stack smoke: the only specs that run against the actual Express API
+ * Real-stack smoke: the only specs that run against the actual API server
  * through the Vite proxy (everything else stubs /api/*). Catches wiring
  * regressions — renamed routes, broken proxy config — that the stubbed UI
  * suite and the direct API tests both miss. Assertions are limited to

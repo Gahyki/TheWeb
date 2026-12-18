@@ -1,4 +1,7 @@
-@import "tailwindcss";
+/* Class names are read from the page and its code only, so no other file changes this stylesheet. */
+@import "tailwindcss" source(none);
+@source "../index.html";
+@source "../src";
 
 :root {
   /* Bottom tab bar height, excluding the home-indicator inset. */

@@ -1,0 +1,395 @@
+{
+  "betterAuth": "1.7.30",
+  "tables": {
+    "account": {
+      "accountId": {
+        "type": "string",
+        "required": true,
+        "unique": false,
+        "bigint": false,
+        "hasDefault": false
+      },
+      "providerId": {
+        "type": "string",
+        "required": true,
+        "unique": false,
+        "bigint": false,
+        "hasDefault": false
+      },
+      "userId": {
+        "type": "string",
+        "required": true,
+        "unique": false,
+        "bigint": false,
+        "hasDefault": false,
+        "references": {
+          "model": "user",
+          "field": "id",
+          "onDelete": "cascade"
+        }
+      },
+      "accessToken": {
+        "type": "string",
+        "required": false,
+        "unique": false,
+        "bigint": false,
+        "hasDefault": false
+      },
+      "refreshToken": {
+        "type": "string",
+        "required": false,
+        "unique": false,
+        "bigint": false,
+        "hasDefault": false
+      },
+      "idToken": {
+        "type": "string",
+        "required": false,
+        "unique": false,
+        "bigint": false,
+        "hasDefault": false
+      },
+      "accessTokenExpiresAt": {
+        "type": "date",
+        "required": false,
+        "unique": false,
+        "bigint": false,
+        "hasDefault": false
+      },
+      "refreshTokenExpiresAt": {
+        "type": "date",
+        "required": false,
+        "unique": false,
+        "bigint": false,
+        "hasDefault": false
+      },
+      "scope": {
+        "type": "string",
+        "required": false,
+        "unique": false,
+        "bigint": false,
+        "hasDefault": false
+      },
+      "password": {
+        "type": "string",
+        "required": false,
+        "unique": false,
+        "bigint": false,
+        "hasDefault": false
+      },
+      "createdAt": {
+        "type": "date",
+        "required": true,
+        "unique": false,
+        "bigint": false,
+        "hasDefault": true
+      },
+      "updatedAt": {
+        "type": "date",
+        "required": true,
+        "unique": false,
+        "bigint": false,
+        "hasDefault": false
+      }
+    },
+    "authEvent": {
+      "createdAt": {
+        "type": "date",
+        "required": true,
+        "unique": false,
+        "bigint": false,
+        "hasDefault": false
+      },
+      "ipAddress": {
+        "type": "string",
+        "required": false,
+        "unique": false,
+        "bigint": false,
+        "hasDefault": false
+      },
+      "userAgent": {
+        "type": "string",
+        "required": false,
+        "unique": false,
+        "bigint": false,
+        "hasDefault": false
+      },
+      "path": {
+        "type": "string",
+        "required": true,
+        "unique": false,
+        "bigint": false,
+        "hasDefault": false
+      },
+      "status": {
+        "type": "number",
+        "required": true,
+        "unique": false,
+        "bigint": false,
+        "hasDefault": false
+      },
+      "code": {
+        "type": "string",
+        "required": false,
+        "unique": false,
+        "bigint": false,
+        "hasDefault": false
+      },
+      "account": {
+        "type": "string",
+        "required": false,
+        "unique": false,
+        "bigint": false,
+        "hasDefault": false
+      },
+      "bucket": {
+        "type": "string",
+        "required": false,
+        "unique": true,
+        "bigint": false,
+        "hasDefault": false
+      },
+      "count": {
+        "type": "number",
+        "required": true,
+        "unique": false,
+        "bigint": false,
+        "hasDefault": true
+      }
+    },
+    "rateLimit": {
+      "key": {
+        "type": "string",
+        "required": true,
+        "unique": true,
+        "bigint": false,
+        "hasDefault": false
+      },
+      "count": {
+        "type": "number",
+        "required": true,
+        "unique": false,
+        "bigint": false,
+        "hasDefault": false
+      },
+      "lastRequest": {
+        "type": "number",
+        "required": true,
+        "unique": false,
+        "bigint": true,
+        "hasDefault": true
+      }
+    },
+    "session": {
+      "expiresAt": {
+        "type": "date",
+        "required": true,
+        "unique": false,
+        "bigint": false,
+        "hasDefault": false
+      },
+      "token": {
+        "type": "string",
+        "required": true,
+        "unique": true,
+        "bigint": false,
+        "hasDefault": false
+      },
+      "createdAt": {
+        "type": "date",
+        "required": true,
+        "unique": false,
+        "bigint": false,
+        "hasDefault": true
+      },
+      "updatedAt": {
+        "type": "date",
+        "required": true,
+        "unique": false,
+        "bigint": false,
+        "hasDefault": false
+      },
+      "ipAddress": {
+        "type": "string",
+        "required": false,
+        "unique": false,
+        "bigint": false,
+        "hasDefault": false
+      },
+      "userAgent": {
+        "type": "string",
+        "required": false,
+        "unique": false,
+        "bigint": false,
+        "hasDefault": false
+      },
+      "userId": {
+        "type": "string",
+        "required": true,
+        "unique": false,
+        "bigint": false,
+        "hasDefault": false,
+        "references": {
+          "model": "user",
+          "field": "id",
+          "onDelete": "cascade"
+        }
+      },
+      "twoFactorVerified": {
+        "type": "boolean",
+        "required": false,
+        "unique": false,
+        "bigint": false,
+        "hasDefault": true
+      }
+    },
+    "twoFactor": {
+      "secret": {
+        "type": "string",
+        "required": true,
+        "unique": false,
+        "bigint": false,
+        "hasDefault": false
+      },
+      "backupCodes": {
+        "type": "string",
+        "required": true,
+        "unique": false,
+        "bigint": false,
+        "hasDefault": false
+      },
+      "userId": {
+        "type": "string",
+        "required": true,
+        "unique": false,
+        "bigint": false,
+        "hasDefault": false,
+        "references": {
+          "model": "user",
+          "field": "id"
+        }
+      },
+      "verified": {
+        "type": "boolean",
+        "required": false,
+        "unique": false,
+        "bigint": false,
+        "hasDefault": true
+      },
+      "failedVerificationCount": {
+        "type": "number",
+        "required": false,
+        "unique": false,
+        "bigint": false,
+        "hasDefault": true
+      },
+      "lockedUntil": {
+        "type": "date",
+        "required": false,
+        "unique": false,
+        "bigint": false,
+        "hasDefault": false
+      }
+    },
+    "user": {
+      "name": {
+        "type": "string",
+        "required": true,
+        "unique": false,
+        "bigint": false,
+        "hasDefault": false
+      },
+      "email": {
+        "type": "string",
+        "required": true,
+        "unique": true,
+        "bigint": false,
+        "hasDefault": false
+      },
+      "emailVerified": {
+        "type": "boolean",
+        "required": true,
+        "unique": false,
+        "bigint": false,
+        "hasDefault": true
+      },
+      "image": {
+        "type": "string",
+        "required": false,
+        "unique": false,
+        "bigint": false,
+        "hasDefault": false
+      },
+      "createdAt": {
+        "type": "date",
+        "required": true,
+        "unique": false,
+        "bigint": false,
+        "hasDefault": true
+      },
+      "updatedAt": {
+        "type": "date",
+        "required": true,
+        "unique": false,
+        "bigint": false,
+        "hasDefault": true
+      },
+      "twoFactorEnabled": {
+        "type": "boolean",
+        "required": false,
+        "unique": false,
+        "bigint": false,
+        "hasDefault": true
+      },
+      "role": {
+        "type": "string",
+        "values": [
+          "member",
+          "premium",
+          "owner"
+        ],
+        "required": true,
+        "unique": false,
+        "bigint": false,
+        "hasDefault": false
+      }
+    },
+    "verification": {
+      "identifier": {
+        "type": "string",
+        "required": true,
+        "unique": false,
+        "bigint": false,
+        "hasDefault": false
+      },
+      "value": {
+        "type": "string",
+        "required": true,
+        "unique": false,
+        "bigint": false,
+        "hasDefault": false
+      },
+      "expiresAt": {
+        "type": "date",
+        "required": true,
+        "unique": false,
+        "bigint": false,
+        "hasDefault": false
+      },
+      "createdAt": {
+        "type": "date",
+        "required": true,
+        "unique": false,
+        "bigint": false,
+        "hasDefault": true
+      },
+      "updatedAt": {
+        "type": "date",
+        "required": true,
+        "unique": false,
+        "bigint": false,
+        "hasDefault": true
+      }
+    }
+  }
+}

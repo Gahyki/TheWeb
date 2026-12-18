@@ -13,15 +13,20 @@ concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+# Each timeout is about twice the job's time measured locally on 2026-12-18 (noted
+# per job; on a busy 64-core machine, the native build held to 2 CPUs and 8 GB as
+# on Vercel's build machine). The runner is a 4-vCPU machine, so check the first
+# runs and adjust.
 jobs:
   # Cheap gate: seconds of checks before the expensive jobs below spend
-  # runner minutes.
+  # runner minutes. npm test runs tests/src and tests/config.
   lint-typecheck-build:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # Measured: typecheck 1 s, build 3 s and npm test 3 s, with npm ci on top.
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
           cache: npm
@@ -29,20 +34,29 @@ jobs:
       - run: npm run lint
       - run: npm run typecheck
       - run: npm run build
+      - run: npm test
 
-  # The unit tests in tests/ and the Postgres suite: their own PR check, in
-  # parallel with the gate.
+  # The Kotlin backend's build and tests, against a real Postgres, in this
+  # workflow so the Dependabot auto-merge, which waits for CI, waits for them
+  # too. Dependency verification (sha256 and PGP) runs on every resolve.
   backend-tests:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    # Measured: 5 min 30 s for check with an empty build directory.
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: gradle/actions/wrapper-validation@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
-          node-version: 26
-          cache: npm
-      - run: npm ci
-      # A local Postgres for the Postgres tests in tests/: tests/server/authPostgres.test.ts uses its empty database, and the others (tests/helpers/postgresHarness.ts) make their own on the same server.
+          distribution: temurin
+          java-version: 25
+          cache: gradle
+          cache-dependency-path: |
+            backend/*.gradle.kts
+            backend/gradle/libs.versions.toml
+            backend/gradle/verification-metadata.xml
+            backend/gradle/wrapper/gradle-wrapper.properties
+      # The database tests make their own databases on this server; with CI set they fail rather than skip without it.
       - name: Start Postgres
         timeout-minutes: 3
         run: |
@@ -52,14 +66,55 @@ jobs:
           docker run --rm -d --name postgres -e POSTGRES_PASSWORD -p 127.0.0.1:5432:5432 postgres:17-alpine
           until docker exec postgres pg_isready -h 127.0.0.1 -U postgres -q; do sleep 1; done
           echo "TEST_DATABASE_URL=postgres://postgres:$POSTGRES_PASSWORD@127.0.0.1:5432/postgres" >> "$GITHUB_ENV"
-      - run: npm test
+      - run: backend/gradlew -p backend --no-daemon check
+        env:
+          CI: "true"
+      - name: Upload test reports on failure
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: backend-test-reports
+          path: backend/build/reports/tests/
+          retention-days: 7
+          if-no-files-found: ignore
 
-  # One job per UI test group (a folder under ui-tests/) keeps each under
-  # the 15-minute limit.
+  # The Kotlin server, CLI and Playwright fixture, built once for every UI job.
+  # A tar keeps the launcher's file modes, which artifacts drop.
+  backend-build:
+    runs-on: ubuntu-latest
+    # Measured: 2 min 15 s with an empty Gradle home.
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: gradle/actions/wrapper-validation@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 25
+          cache: gradle
+          cache-dependency-path: |
+            backend/*.gradle.kts
+            backend/gradle/libs.versions.toml
+            backend/gradle/verification-metadata.xml
+            backend/gradle/wrapper/gradle-wrapper.properties
+      # package.json's build:api, without Node, which this job doesn't set up.
+      - run: backend/gradlew -p backend --no-daemon bootJar installDist installTestServer
+      - run: tar -cf backend-build.tar backend/build/libs/theweb.jar backend/build/install/theweb backend/build/test-server/lib
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: backend-build
+          path: backend-build.tar
+          retention-days: 1
+          if-no-files-found: error
+
+  # One job per UI test group (a folder under ui-tests/), each against the
+  # Kotlin server; app-host's fixture makes its database on a local Postgres.
   ui-tests-group:
     name: ui-tests (${{ matrix.group }})
-    needs: lint-typecheck-build
+    needs: [lint-typecheck-build, backend-build]
     runs-on: ubuntu-latest
+    # Measured: app-host, the longest with the fixture's start, 2.4 minutes of tests
+    # on many workers; the runner has 2. Kept at 15, as before the Kotlin backend.
     timeout-minutes: 15
     strategy:
       fail-fast: false
@@ -68,14 +123,32 @@ jobs:
     env:
       UI_GROUP: ${{ matrix.group }}
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
           cache: npm
       - run: npm ci
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 25
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: backend-build
+      - run: tar -xf backend-build.tar
+      - name: Start Postgres
+        if: matrix.group == 'app-host'
+        timeout-minutes: 3
+        run: |
+          POSTGRES_PASSWORD=$(openssl rand -hex 16)
+          export POSTGRES_PASSWORD
+          echo "::add-mask::$POSTGRES_PASSWORD"
+          docker run --rm -d --name postgres -e POSTGRES_PASSWORD -p 127.0.0.1:5432:5432 postgres:17-alpine
+          until docker exec postgres pg_isready -h 127.0.0.1 -U postgres -q; do sleep 1; done
+          echo "TEST_DATABASE_URL=postgres://postgres:$POSTGRES_PASSWORD@127.0.0.1:5432/postgres" >> "$GITHUB_ENV"
       - name: Cache Playwright browsers
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
@@ -83,7 +156,7 @@ jobs:
       - run: npm run test:ui
       - name: Upload Playwright report on failure
         if: failure()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: playwright-report-${{ matrix.group }}
           path: |
@@ -107,10 +180,86 @@ jobs:
           echo "UI test groups: $RESULT"
           test "$RESULT" = success
 
+  # The api service's image, as Vercel builds it, and its landing checked
+  # against a build on the runner: the web service serves that page at /sign-in.
   docker:
     needs: lint-typecheck-build
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # Measured: the whole image build 10 min 39 s on 2 CPUs and 8 GB of a busy
+    # machine (native-image 7 min, 6.1 GB peak), the spa stage first.
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v7
-      - run: docker build --tag theweb-api:ci .
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          cache: npm
+      - run: npm ci
+      - run: npx vite build
+      - run: docker build -f backend/Dockerfile --tag theweb-api:ci .
+      - name: The image's landing is the web build's page, byte for byte
+        run: |
+          container=$(docker create theweb-api:ci)
+          docker cp "$container:/app/dist/index.html" image-index.html
+          docker rm "$container"
+          cmp dist/index.html image-index.html
+      # On Vercel only PORT comes from the project, so the image's own user and ENV are what run.
+      - name: The image runs as nonroot, on every interface, with a UTF-8 locale
+        run: |
+          config=$(docker image inspect --format '{{.Config.User}} {{json .Config.Env}}' theweb-api:ci)
+          echo "$config"
+          case "$config" in "nonroot "*) ;; *) echo "not nonroot"; exit 1 ;; esac
+          for setting in HOST=0.0.0.0 PORT=8080 LANG=C.UTF-8; do
+            case "$config" in *"\"$setting\""*) ;; *) echo "no $setting"; exit 1 ;; esac
+          done
+      - run: docker save theweb-api:ci | gzip > theweb-api.tar.gz
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: theweb-api-image
+          path: theweb-api.tar.gz
+          retention-days: 1
+          if-no-files-found: error
+
+  # The image run for real: sign-in configured, a database, and mail to a local
+  # STARTTLS stub. Catches beans or native metadata the image build left out.
+  native-smoke:
+    needs: [docker, backend-build]
+    runs-on: ubuntu-latest
+    # Measured: 3 s for the smoke run itself, plus the image's load and Postgres.
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 25
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: backend-build
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: theweb-api-image
+      - run: |
+          tar -xf backend-build.tar
+          gunzip -c theweb-api.tar.gz | docker load
+      - name: Start Postgres
+        timeout-minutes: 3
+        run: |
+          POSTGRES_PASSWORD=$(openssl rand -hex 16)
+          export POSTGRES_PASSWORD
+          echo "::add-mask::$POSTGRES_PASSWORD"
+          docker run --rm -d --name postgres -e POSTGRES_PASSWORD -p 127.0.0.1:5432:5432 postgres:17-alpine
+          until docker exec postgres pg_isready -h 127.0.0.1 -U postgres -q; do sleep 1; done
+          echo "TEST_DATABASE_URL=postgres://postgres:$POSTGRES_PASSWORD@127.0.0.1:5432/postgres" >> "$GITHUB_ENV"
+      # The fixture passes the app's settings in its environment; docker takes each by name. LANG
+      # isn't passed, so the image's own decoding of the non-ASCII CONTACT_FROM is what's tested.
+      - name: Smoke run against the image
+        env:
+          SMOKE_DIR: ${{ runner.temp }}/smoke
+        run: |
+          java -cp 'backend/build/test-server/lib/*' com.gahyki.theweb.fixture.AppHostFixtureKt smoke -- \
+            docker run --rm --name smoke-app --network host -v "$SMOKE_DIR:/smoke:ro" \
+              -e HOST -e PORT -e BETTER_AUTH_URL -e BETTER_AUTH_SECRET -e DATABASE_URL -e AUTH_OWNER_EMAIL \
+              -e APP_ORIGIN -e ALLOWED_HOSTS -e TRUST_PROXY_HOPS -e SMTP_HOST -e SMTP_PORT -e SMTP_USER \
+              -e SMTP_PASSWORD -e SMTP_SECURE -e CONTACT_FROM -e CONTACT_TO \
+              theweb-api:ci -Djavax.net.ssl.trustStore=/smoke/trust.p12 -Djavax.net.ssl.trustStorePassword=smoke-run-only serve

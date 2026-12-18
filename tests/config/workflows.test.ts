@@ -1,0 +1,29 @@
+import assert from "node:assert/strict";
+import { readdir, readFile } from "node:fs/promises";
+import { test } from "node:test";
+
+const dir = new URL("../../.github/workflows/", import.meta.url);
+
+test("every workflow step pins its action to a commit, with the release it is in a comment", async () => {
+  const files = (await readdir(dir)).filter((name) => name.endsWith(".yml"));
+  assert.ok(files.includes("ci.yml"), files.join(", "));
+  let seen = 0;
+  for (const name of files) {
+    for (const [line] of (await readFile(new URL(name, dir), "utf8")).matchAll(/^.*\buses:.*$/gm)) {
+      seen++;
+      // A tag or a branch can move; a commit can't. Dependabot keeps the comment in step.
+      assert.match(line, /^\s*(?:- )?uses: [\w.-]+\/[\w.-]+(?:\/[\w.-]+)*@[0-9a-f]{40} # v\d+\.\d+\.\d+$/, `${name}: ${line.trim()}`);
+    }
+  }
+  assert.ok(seen > 0);
+});
+
+test("CI runs the backend's tests, so the Dependabot auto-merge that waits for CI waits for them too", async () => {
+  const ci = await readFile(new URL("ci.yml", dir), "utf8");
+  const start = ci.indexOf("\n  backend-tests:\n");
+  assert.ok(start >= 0, "ci.yml has a backend-tests job");
+  const job = ci.slice(start, ci.indexOf("\n\n  ", start + 1));
+  assert.match(job, /^\s+- run: backend\/gradlew -p backend --no-daemon check$/m);
+  const merge = await readFile(new URL("dependabot-automerge.yml", dir), "utf8");
+  assert.match(merge, /^\s+workflows: \[CI\]$/m);
+});

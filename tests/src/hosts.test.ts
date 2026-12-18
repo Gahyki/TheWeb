@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { forLocalPair, HOST_PAIRS, holdsOn, hostRole, productionHost, vercelSource } from "../../src/hosts.js";
+import { forLocalPair, HOST_PAIRS, holdsOn, hostRole, productionHost, vercelDestination, vercelService, vercelSource } from "../../src/hosts.js";
 
 const roleAt = (href: string) => hostRole(new URL(href));
 
@@ -71,4 +71,42 @@ test("vercelSource throws on source forms it doesn't read as Vercel does", () =>
     assert.throws(() => vercelSource(source), /^Error: Unsupported vercel\.json source: /, source);
   }
   assert.ok(vercelSource("/a-b_1/((?!x(?:/|$)).*)").test("/a-b_1/xy"));
+});
+
+test("vercelSource reads a dot inside a group, the form vercel.json uses for file names", () => {
+  for (const source of ["/index.html", "/favicon.svg"]) {
+    assert.throws(() => vercelSource(source), /^Error: Unsupported vercel\.json source: /, source);
+  }
+  const files = vercelSource("/(favicon\\.svg|robots\\.txt)");
+  assert.ok(files.test("/favicon.svg") && files.test("/robots.txt"));
+  assert.ok(!files.test("/faviconXsvg") && !files.test("/favicon.svg/"));
+  assert.ok(vercelSource("/(index\\.html)").test("/index.html"));
+});
+
+test("vercelDestination fills a path's params, and gives a service destination as it is", () => {
+  const redirect = { source: "/:page(system|home)", destination: "https://www.gahyki.com/:page" };
+  assert.equal(vercelDestination(redirect, "/home"), "https://www.gahyki.com/home");
+  assert.equal(vercelDestination(redirect, "/nope"), null);
+  const rewrite = { source: "/api/(health|age)", destination: { service: "api" } };
+  assert.deepEqual(vercelDestination(rewrite, "/api/age"), { service: "api" });
+  assert.equal(vercelDestination(rewrite, "/api/me"), null);
+});
+
+test("vercelService takes the first rewrite that holds on the host and matches, as routing into a service is final", () => {
+  const host = (eq: string) => ({ type: "host", value: { eq } });
+  const rewrites = [
+    { source: "/", has: [host("app.gahyki.com")], destination: { service: "api" } },
+    { source: "/sign-in", has: [host("app.gahyki.com")], destination: { service: "web" } },
+    { source: "/((?!api(?:/|$)).*)", has: [host("app.gahyki.com")], destination: { service: "api" } },
+    { source: "/(.*)", missing: [host("app.gahyki.com")], destination: { service: "web" } },
+    { source: "/old", destination: "/new" },
+  ];
+  assert.equal(vercelService(rewrites, "app.gahyki.com", "/"), "api");
+  assert.equal(vercelService(rewrites, "app.localhost", "/"), "api");
+  assert.equal(vercelService(rewrites, "app.gahyki.com", "/sign-in"), "web");
+  assert.equal(vercelService(rewrites, "app.gahyki.com", "/sandbox"), "api");
+  assert.equal(vercelService(rewrites, "app.gahyki.com", "/api/x"), null);
+  assert.equal(vercelService(rewrites, "www.gahyki.com", "/"), "web");
+  assert.equal(vercelService(rewrites, "www.gahyki.com", "/api/x"), "web");
+  assert.equal(vercelService(rewrites.slice(4), "www.gahyki.com", "/old"), null);
 });

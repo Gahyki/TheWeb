@@ -3,7 +3,7 @@
  * then a TOTP or backup code, then GET /api/me for the verdict. One instance per dialog.
  */
 
-import { type AccountRole, isAccountRole, type MenuItem } from "../../../server/registrationContract.js";
+import { type AccountRole, isAccountRole, type MenuItem } from "../../contract/registration.js";
 import { oneAtATime, post, type Reply, request, type Send, tooMany } from "./requests.js";
 
 export type SignInState =
@@ -25,7 +25,9 @@ export const MESSAGES = {
   WRONG_PASSWORD: "Wrong email or password.",
   INVALID_EMAIL: "Enter a valid email address.",
   CODE_SHAPE: "Enter the 6-digit code, or a backup code with its hyphen.",
-  WRONG_CODE: "Wrong code.",
+  // A code works once, so the one still showing right after registering or signing in is refused too.
+  WRONG_CODE: "Wrong code, or one already used: wait for the next code.",
+  WRONG_BACKUP_CODE: "Wrong code, or one already used.",
   CODE_STEP_ENDED: "That sign-in ended. Allow cookies if they're off, and sign in again.",
   TOO_MANY_CODES: "Too many wrong codes. Sign in again.",
   LOCKED: "Too many wrong codes. Sign-in is locked for up to 15 minutes.",
@@ -175,8 +177,9 @@ export function createSignIn(send: Send = (url, init) => fetch(url, init)): Sign
         }
         switch (reply?.key) {
           case "401 INVALID_CODE":
-          case "401 INVALID_BACKUP_CODE":
             return { step: "code", error: MESSAGES.WRONG_CODE, invalid: "code" };
+          case "401 INVALID_BACKUP_CODE":
+            return { step: "code", error: MESSAGES.WRONG_BACKUP_CODE, invalid: "code" };
           // A missing cookie, or a used or expired code step.
           case "401 INVALID_TWO_FACTOR_COOKIE":
             return { step: "password", error: MESSAGES.CODE_STEP_ENDED };

@@ -41,9 +41,10 @@ export function productionHost(hostname: string) {
 }
 
 type HostCondition = { value: { eq: string } };
+type HostRule = { has?: readonly HostCondition[]; missing?: readonly HostCondition[] };
 
 /** Whether a vercel.json rule's host conditions hold on `hostname`, or on production's host for a local pair's. */
-export function holdsOn(rule: { has?: readonly HostCondition[]; missing?: readonly HostCondition[] }, hostname: string) {
+export function holdsOn(rule: HostRule, hostname: string) {
   const host = productionHost(hostname);
   return (rule.has ?? []).every((condition) => condition.value.eq === host) && (rule.missing ?? []).every((condition) => condition.value.eq !== host);
 }
@@ -75,8 +76,41 @@ export function vercelSource(source: string) {
   return new RegExp(`^${source.replace(/:(\w+)\(/g, "(?<$1>")}$`);
 }
 
-/** A vercel.json rule's `destination` for `path`, with its `:name` params filled in, or null if its `source` doesn't match. */
-export function vercelDestination({ source, destination }: { source: string; destination: string }, path: string) {
+/** A vercel.json rewrite into one of its services, which sees the request's own path. */
+export type ServiceDestination = { service: string };
+
+/**
+ * A vercel.json rule's `destination` for `path`, or null if its `source` doesn't match: a path with its `:name`
+ * params filled in, or the service a rewrite routes to.
+ */
+export function vercelDestination(rule: { source: string; destination: string }, path: string): string | null;
+export function vercelDestination(rule: { source: string; destination: ServiceDestination }, path: string): ServiceDestination | null;
+export function vercelDestination(
+  rule: { source: string; destination: string | ServiceDestination },
+  path: string,
+): string | ServiceDestination | null;
+export function vercelDestination({ source, destination }: { source: string; destination: string | ServiceDestination }, path: string) {
   const match = path.match(vercelSource(source));
-  return match && destination.replace(/:(\w+)/g, (_, name: string) => match.groups?.[name] ?? "");
+  if (!match) {
+    return null;
+  }
+  if (typeof destination !== "string") {
+    return { service: destination.service };
+  }
+  return destination.replace(/:(\w+)/g, (_, name: string) => match.groups?.[name] ?? "");
+}
+
+/** The service the first of `rewrites` that holds for `hostname` and matches `path` routes to, or null: routing into a service is final. */
+export function vercelService(
+  rewrites: readonly ({ source: string; destination: string | ServiceDestination } & HostRule)[],
+  hostname: string,
+  path: string,
+) {
+  for (const rewrite of rewrites) {
+    const destination = holdsOn(rewrite, hostname) ? vercelDestination(rewrite, path) : null;
+    if (destination !== null) {
+      return typeof destination === "string" ? null : destination.service;
+    }
+  }
+  return null;
 }

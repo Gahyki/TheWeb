@@ -1,0 +1,30 @@
+{
+  "accountRoles": ["member", "premium", "owner"],
+  "inviteRoles": ["member", "premium"],
+  "roleLabels": { "owner": "Owner", "premium": "Premium", "member": "Member" },
+  "passwordMinLength": 12,
+  "passwordMaxLength": 128,
+  "inviteDays": 7,
+  "inviteTtlMs": 604800000,
+  "inviteWrongCodes": 5,
+  "inviteToken": "^[A-Za-z0-9]{32}$",
+  "totpCode": "^[0-9]{6}$",
+  "backupCode": "^[A-Za-z0-9]{5}-[A-Za-z0-9]{5}$",
+  "totpIssuer": "Gahyki",
+  "inviteFragment": "invite",
+  "paths": { "check": "/register/check", "start": "/register/start", "finish": "/register/finish" },
+  "errors": {
+    "INVALID_INVITE": {
+      "status": 401,
+      "message": "This invite isn't valid. It may have expired, been used or been cancelled. If you haven't registered, ask for a new invite."
+    },
+    "ALREADY_REGISTERED": { "status": 409, "message": "An account already exists for this email." },
+    "INVITE_BUSY": { "status": 409, "message": "This invite is busy in another tab. Try again." },
+    "SETUP_NOT_STARTED": { "status": 400, "message": "Start the setup again." },
+    "INVALID_SETUP_CODE": { "status": 401, "message": "Wrong code." },
+    "TOO_MANY_SETUP_CODES": { "status": 403, "message": "Too many wrong codes. This invite has ended. Ask for a new invite." },
+    "PASSWORD_TOO_SHORT": { "status": 400, "message": "Password too short" },
+    "PASSWORD_TOO_LONG": { "status": 400, "message": "Password too long" },
+    "REGISTRATION_FAILED": { "status": 500, "message": "Registration failed. Try again." }
+  }
+}

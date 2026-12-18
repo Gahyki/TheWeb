@@ -1,0 +1,20 @@
+{
+  "withToken": {
+    "repos": [
+      { "name": "beta", "description": null, "stars": 7, "language": "Python", "url": "https://github.com/Gahyki/beta" },
+      { "name": "gamma", "description": "Third", "stars": 4, "language": null, "url": "https://github.com/Gahyki/gamma" },
+      { "name": "alpha", "description": "First", "stars": 2, "language": "TypeScript", "url": "https://github.com/Gahyki/alpha" },
+      { "name": "delta", "description": "Fourth", "stars": 1, "language": "Go", "url": "https://github.com/Gahyki/delta" }
+    ],
+    "contributions": { "total": 321, "weeks": [[0, 3], [5]] }
+  },
+  "withoutToken": {
+    "repos": [
+      { "name": "beta", "description": null, "stars": 7, "language": "Python", "url": "https://github.com/Gahyki/beta" },
+      { "name": "gamma", "description": "Third", "stars": 4, "language": null, "url": "https://github.com/Gahyki/gamma" },
+      { "name": "alpha", "description": "First", "stars": 2, "language": "TypeScript", "url": "https://github.com/Gahyki/alpha" },
+      { "name": "delta", "description": "Fourth", "stars": 1, "language": "Go", "url": "https://github.com/Gahyki/delta" }
+    ],
+    "contributions": null
+  }
+}

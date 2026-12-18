@@ -1,0 +1,35 @@
+#!/bin/sh
+# Runs TheWeb's Kotlin backend from its Gradle build (npm run build:api):
+#   theweb serve | health        the server, or a check of the local one's /api/health
+#   theweb <owner command> ...   db:migrate, settings:check and the owner:* scripts
+# Uses JAVA_HOME's java, else java on PATH. Paths come from this file's own place, so any working
+# directory works; the server reads .env and the SPA's builds from the working directory.
+set -eu
+here=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
+backend=$(dirname -- "$here")
+if [ -n "${JAVA_HOME:-}" ]; then
+  java="$JAVA_HOME/bin/java"
+elif command -v java > /dev/null 2>&1; then
+  java=java
+else
+  echo "Install Java 25 (for example with mise) or set JAVA_HOME." >&2
+  exit 1
+fi
+case "${1:-}" in
+  serve | health)
+    jar="$backend/build/libs/theweb.jar"
+    if [ ! -f "$jar" ]; then
+      echo "Run npm run build:api first." >&2
+      exit 1
+    fi
+    exec "$java" -jar "$jar" "$@"
+    ;;
+  *)
+    lib="$backend/build/install/theweb/lib"
+    if [ ! -d "$lib" ]; then
+      echo "Run npm run build:api first." >&2
+      exit 1
+    fi
+    exec "$java" -cp "$lib/*" com.gahyki.theweb.cli.CliKt "$@"
+    ;;
+esac

@@ -1,5 +1,6 @@
 import { expect, type Locator, type Page } from "@playwright/test";
-import { APP_PAGES, menuFor } from "../../server/appPages";
+import appContract from "../../contract/app.json" with { type: "json" };
+import { ACCOUNT_ROLES, type AccountRole, type MenuItem } from "../../src/contract/registration";
 import { bottomOf, expectOutlineOnFocus, outlinesOffScreen, readSun, systemColor, waitForSunPhase } from "../helpers";
 import { APP, newInvite, newMember, SITE } from "./accounts";
 import {
@@ -304,7 +305,7 @@ test("an invite link opened while /sign-in's check runs shows its registration w
   await dialog.getByRole("button", { name: "Sign in" }).click();
   await expect(signInForm(page)).not.toHaveAttribute("inert");
   await expect(signInForm(page).getByLabel("Email")).toHaveValue(invite.email);
-  // totpCode reads a setup key too.
+  // signIn takes the setup key the page showed, as nextCode reads either form.
   await signIn(page, { email: invite.email, password, totpURI: key });
   await expectLanding(page, invite, "Member");
 });
@@ -487,7 +488,7 @@ test("under forced colors, the landing's card and wordmark keep a focus outline"
   await expectOutlineOnFocus(wordmark(page));
 });
 
-/** An app whose title and line have as many characters as server/appPages.ts lets them have: 16 and 32. */
+/** An app whose title and line have as many characters as contract/app.json's pages may have (backend AppPagesTest): 16 and 32. */
 const LONGEST_APP = { href: "/journals", label: "Reading Journals", description: "Notes, lists and drafts to keep." };
 
 /** A menu of two apps, the sandbox first. */
@@ -500,8 +501,16 @@ const FOUR_APPS = [
   { href: "/links", label: "Links", description: "Short notes." },
 ];
 
+/** The pages in contract/app.json `role` may open, in order, as /api/me sends them. */
+function menuFor(role: AccountRole): MenuItem[] {
+  const rank = (name: string) => ACCOUNT_ROLES.indexOf(name as AccountRole);
+  return appContract.appPages
+    .filter((page) => rank(role) >= rank(page.minimumRole))
+    .map(({ path, label, description }) => ({ href: path, label, description }));
+}
+
 /** Every page's card, from the owner's menu, then FOUR_APPS' made-up ones. */
-const EVERY_APP = [...menuFor("owner"), ...FOUR_APPS.filter((app) => !APP_PAGES.some((page) => page.path === app.href))];
+const EVERY_APP = [...menuFor("owner"), ...FOUR_APPS.filter((made) => !appContract.appPages.some((page) => page.path === made.href))];
 
 /** Asserts each card shows its title and its line on one line each. */
 async function expectCardsText(page: Page, menu: readonly { label: string; description: string }[]) {

@@ -1,6 +1,6 @@
 import { readdirSync } from "node:fs";
 import { expect, type Page } from "@playwright/test";
-import { SANDBOX_CSP } from "../../server/appGate";
+import app from "../../contract/app.json" with { type: "json" };
 import { deployedCsp, waitForSunPhase, watchCsp } from "../helpers";
 import { APP, newMember, PREVIEW_PORT, readOwner, SITE } from "./accounts";
 import { card, documentLoads, expectLanding, expectSandbox, signIn, test } from "./appHost";
@@ -66,7 +66,7 @@ for (const [who, role] of [
     const sandbox = page.waitForResponse(`${APP}/sandbox`);
     await card(page, "Sandbox").click();
     await expectSandbox(page, account, role);
-    expect((await sandbox).headers()["content-security-policy"]).toBe(SANDBOX_CSP);
+    expect((await sandbox).headers()["content-security-policy"]).toBe(app.sandboxCsp);
 
     await page.getByRole("button", { name: "Sign out" }).click();
     await expect(page).toHaveURL(`${APP}/sign-in`);

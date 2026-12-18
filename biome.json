@@ -4,8 +4,6 @@
     "includes": [
       "src/**",
       "sandbox/**",
-      "api/**",
-      "server/**",
       "scripts/**",
       "tests/**",
       "ui-tests/**",
@@ -13,6 +11,11 @@
       "vite.config.ts",
       "vite.sandbox.config.ts"
     ]
+  },
+  "css": {
+    "parser": {
+      "tailwindDirectives": true
+    }
   },
   "linter": {
     "enabled": true,

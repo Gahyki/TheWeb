@@ -1,0 +1,43 @@
+# Versions read from Maven Central's maven-metadata.xml on 2026-12-17.
+[versions]
+# Kotlin is the version the Spring Boot 4.2.1 BOM manages.
+kotlin = "2.4.21"
+spring-boot = "4.2.1"
+graalvm-native = "1.1.21"
+bouncycastle = "1.87"
+java-otp = "1.0.0"
+zxing = "3.5.4"
+
+[libraries]
+# The platform BOM: Spring, Tomcat, Jackson, HikariCP, pgjdbc, Angus Mail, JUnit and Kotlin versions.
+spring-boot-bom = { module = "org.springframework.boot:spring-boot-dependencies", version.ref = "spring-boot" }
+# Spring MVC on Tomcat; its Jackson 3 streaming does the strict JSON reading.
+spring-boot-starter-webmvc = { module = "org.springframework.boot:spring-boot-starter-webmvc" }
+# The filter chain and StrictHttpFirewall.
+spring-boot-starter-security = { module = "org.springframework.boot:spring-boot-starter-security" }
+# JdbcClient, TransactionTemplate and HikariCP; no ORM.
+spring-boot-starter-jdbc = { module = "org.springframework.boot:spring-boot-starter-jdbc" }
+# The Postgres driver.
+postgresql = { module = "org.postgresql:postgresql" }
+# SCrypt, XChaCha20-Poly1305 and Base32, matching Better Auth's stored formats.
+bouncycastle = { module = "org.bouncycastle:bcprov-jdk18on", version.ref = "bouncycastle" }
+# HOTP over a raw key, which Better Auth's TOTP secret is.
+java-otp = { module = "com.eatthepath:java-otp", version.ref = "java-otp" }
+# SMTP for the contact form and the owner alerts.
+jakarta-mail-api = { module = "jakarta.mail:jakarta.mail-api" }
+angus-mail = { module = "org.eclipse.angus:angus-mail" }
+# The owner scripts' terminal QR code.
+zxing-core = { module = "com.google.zxing:core", version.ref = "zxing" }
+# Needed by Spring's Kotlin support.
+kotlin-reflect = { module = "org.jetbrains.kotlin:kotlin-reflect" }
+# The tests: @TestConfiguration (and through it spring-test's mock request), JUnit Jupiter and its launcher, AssertJ.
+spring-boot-test = { module = "org.springframework.boot:spring-boot-test" }
+junit-jupiter = { module = "org.junit.jupiter:junit-jupiter" }
+junit-platform-launcher = { module = "org.junit.platform:junit-platform-launcher" }
+assertj-core = { module = "org.assertj:assertj-core" }
+
+[plugins]
+kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }
+kotlin-spring = { id = "org.jetbrains.kotlin.plugin.spring", version.ref = "kotlin" }
+spring-boot = { id = "org.springframework.boot", version.ref = "spring-boot" }
+graalvm-native = { id = "org.graalvm.buildtools.native", version.ref = "graalvm-native" }

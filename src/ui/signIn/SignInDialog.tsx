@@ -10,7 +10,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { type AccountRole, ROLE_LABELS } from "../../../server/registrationContract.js";
+import { type AccountRole, ROLE_LABELS } from "../../contract/registration.js";
 import { signInBeside, useSiteStore } from "../../state/store";
 import { fieldClasses, labelClasses, submitClasses } from "../fields";
 import { AccountDisclosure } from "../landing/AccountDisclosure";

@@ -21,7 +21,7 @@ function addressOf(request: IncomingMessage) {
 
 /**
  * vercel.json's host split, for `vite preview` on the local pair in src/hosts.ts: on an app host,
- * only /void and the resume files it needs are Vite's; every other path goes to the API's gate,
+ * only /sign-in and the resume files it needs are Vite's; every other path goes to the API's gate,
  * which serves the landing at "/" (this build's index.html, read from the API's appDir) and the sandbox.
  */
 function servedByVite(request: IncomingMessage) {
@@ -30,7 +30,7 @@ function servedByVite(request: IncomingMessage) {
     return true;
   }
   const appHost = HOST_PAIRS.some((pair) => pair.app === url.hostname);
-  return !appHost || /^\/(?:void|favicon\.svg|robots\.txt|assets\/.+)$/.test(url.pathname);
+  return !appHost || /^\/(?:sign-in|favicon\.svg|robots\.txt|assets\/.+)$/.test(url.pathname);
 }
 
 /** vercel.json's rules for the app host alone. */

@@ -3,7 +3,7 @@ import { FADE_IN_MS, FADE_OUT_MS, UNSEEN_STOP_MS, WARM_WAIT_MS } from "../../src
 import { writeMarker } from "../../src/handOffMarker";
 import { outwardAzimuth } from "../../src/scene/cameraMath";
 import { BODY_MAP } from "../../src/scene/config";
-import { voidFormSeconds } from "../../src/scene/infall";
+import { signInFormSeconds } from "../../src/scene/infall";
 import {
   clickSun,
   expectSectionShown,
@@ -32,7 +32,7 @@ import {
   test,
 } from "./appHost";
 
-/** The longest the app host holds /void's form for /api/me (SignInDialog's CHECK_WAIT_SECONDS), in seconds of GSAP's clock. */
+/** The longest the app host holds /sign-in's form for /api/me (SignInDialog's CHECK_WAIT_SECONDS), in seconds of GSAP's clock. */
 const HOLD_SECONDS = 5;
 
 const on = (frames: SunFrame[], origin: string) => frames.filter((frame) => frame.origin === origin);
@@ -284,7 +284,7 @@ function expectCollapseOnSite(frames: SunFrame[]) {
   expect(site.filter(({ form }) => form !== "none"), "a sign-in form on the site").toEqual([]);
 }
 
-/** Asserts every frame of the app host's /void shows the hole already formed, with the camera still. */
+/** Asserts every frame of the app host's /sign-in shows the hole already formed, with the camera still. */
 function expectFormedOnApp(frames: SunFrame[]) {
   const app = on(frames, APP);
   expect(app.length, "frames on the app host").toBeGreaterThan(0);
@@ -293,13 +293,13 @@ function expectFormedOnApp(frames: SunFrame[]) {
     "app frames not formed and still",
   ).toEqual([]);
   expect(app.filter(({ hole }) => hole === false), "app frames without the ring and disk").toEqual([]);
-  expectStill(app, "the app host's /void");
+  expectStill(app, "the app host's /sign-in");
 }
 
-/** Asserts the app host's frames show the restore and the flight to `view` at /void, up to its end. */
+/** Asserts the app host's frames show the restore and the flight to `view` at /sign-in, up to its end. */
 function expectWayOutOnApp(frames: SunFrame[], view: string) {
   const app = on(frames, APP);
-  expect(app.filter(({ path }) => path !== "/void"), "app frames away from /void").toEqual([]);
+  expect(app.filter(({ path }) => path !== "/sign-in"), "app frames away from /sign-in").toEqual([]);
   expect(app.filter(({ progress }) => between(progress)).length, "re-forming frames on the app host").toBeGreaterThan(0);
   expect(app.filter(({ infall }) => between(infall)).length, "planets back out on the app host").toBeGreaterThan(0);
   expect(app.filter(({ pose }) => pose?.view === view && pose.moving).length, "flight frames on the app host").toBeGreaterThan(0);
@@ -315,7 +315,7 @@ function expectArrivedOnSite(frames: SunFrame[], view: string, moons: number) {
   expectStill(site, `the site at ${view}`);
 }
 
-/** The sun on the site's /system, then Experience on the app host's /void, each checked from end to end. */
+/** The sun on the site's /system, then Experience on the app host's /sign-in, each checked from end to end. */
 async function bothWays(page: Page, press: (target: "sun" | "tab") => Promise<void>, timeout: { timeout: number }) {
   const { frames, take } = await recordFrames(page);
   const fades = await recordFades(page);
@@ -326,11 +326,11 @@ async function bothWays(page: Page, press: (target: "sun" | "tab") => Promise<vo
   await page.goto(`${SITE}/system`);
   await waitForArrival(page, "overview", timeout.timeout);
   const reduced = await page.evaluate(() => matchMedia("(prefers-reduced-motion: reduce)").matches);
-  await holdForEnd(page, `${APP}/void`, SITE, take);
+  await holdForEnd(page, `${APP}/sign-in`, SITE, take);
   await take();
   frames.length = 0;
   await press("sun");
-  await expect(page).toHaveURL(`${APP}/void`, timeout);
+  await expect(page).toHaveURL(`${APP}/sign-in`, timeout);
   await waitForSunPhase(page, "formed", timeout.timeout);
   await faded();
   await take();
@@ -355,10 +355,10 @@ async function bothWays(page: Page, press: (target: "sun" | "tab") => Promise<vo
   expectFades(fades, frames, APP, SITE, reduced);
 }
 
-/** The pill on the app host's /void, then the site's /system, each checked from end to end. */
+/** The pill on the app host's /sign-in, then the site's /system, each checked from end to end. */
 async function pill(page: Page, timeout: { timeout: number }) {
   const { frames, take } = await recordFrames(page);
-  await page.goto(`${APP}/void`);
+  await page.goto(`${APP}/sign-in`);
   await waitForSunPhase(page, "formed", timeout.timeout);
   await take();
   frames.length = 0;
@@ -376,16 +376,16 @@ async function pill(page: Page, timeout: { timeout: number }) {
   expectContinued(frames, APP, SITE, sizeOf(page));
 }
 
-test("the sun on the site collapses there, then the app host's /void opens where it ended", async ({ page }) => {
+test("the sun on the site collapses there, then the app host's /sign-in opens where it ended", async ({ page }) => {
   const { frames, take } = await recordFrames(page);
   await page.goto(`${SITE}/system`);
   await waitForArrival(page, "overview");
   const entries = await page.evaluate(() => history.length);
-  await holdForEnd(page, `${APP}/void`, SITE, take);
+  await holdForEnd(page, `${APP}/sign-in`, SITE, take);
   await take();
   frames.length = 0;
   await clickSun(page);
-  await expect(page).toHaveURL(`${APP}/void`, AFTER_TRANSITION);
+  await expect(page).toHaveURL(`${APP}/sign-in`, AFTER_TRANSITION);
   await waitForSunPhase(page, "formed");
   await expect(page.getByRole("dialog", { name: "Sign in" }).getByLabel("Email")).toBeFocused();
   expect(await page.evaluate(() => history.length), "one new entry, the marker's taken out of it").toBe(entries + 1);
@@ -396,7 +396,7 @@ test("the sun on the site collapses there, then the app host's /void opens where
   expectContinued(frames, SITE, APP, sizeOf(page));
 });
 
-test("while /api/me never answers, the app host's /void opened from the sun holds its form and the resume's tabs past the way in's time, until the hold's cap on GSAP's clock", async ({
+test("while /api/me never answers, the app host's /sign-in opened from the sun holds its form and the resume's tabs past the way in's time, until the hold's cap on GSAP's clock", async ({
   page,
 }) => {
   test.setTimeout(120_000);
@@ -408,7 +408,7 @@ test("while /api/me never answers, the app host's /void opened from the sun hold
   await page.goto(`${SITE}/system`);
   await waitForArrival(page, "overview");
   await clickSun(page);
-  await expect(page).toHaveURL(`${APP}/void`, AFTER_TRANSITION);
+  await expect(page).toHaveURL(`${APP}/sign-in`, AFTER_TRANSITION);
   await waitForSunPhase(page, "formed");
   const form = page.getByRole("dialog", { name: "Sign in" });
   await expect(form).toHaveAttribute("inert", "");
@@ -421,7 +421,7 @@ test("while /api/me never answers, the app host's /void opened from the sun hold
   expect(me, "/api/me asked").toBeDefined();
   await take();
   const held = on(frames, APP).filter(({ clock }) => clock < HOLD_SECONDS);
-  expect(held.filter(({ clock }) => clock >= voidFormSeconds(false)).length, "app frames past the way in's form time").toBeGreaterThan(0);
+  expect(held.filter(({ clock }) => clock >= signInFormSeconds(false)).length, "app frames past the way in's form time").toBeGreaterThan(0);
   expect(held.filter(({ form }) => form === "inert").length, "frames with the form held before the cap").toBeGreaterThan(1);
   expect(held.filter(({ form }) => form === "live"), "a live form before the cap").toEqual([]);
   // The cap starts as the page opens, and one frame adds at most 0.1 s to GSAP's clock.
@@ -430,12 +430,12 @@ test("while /api/me never answers, the app host's /void opened from the sun hold
   await me?.abort();
 });
 
-test("signed in, the sun on the site collapses there, then the app host's /void shows neither the form nor the resume's tabs until /api/me answers, only that it checks, and goes on to the landing at / in the same page", async ({
+test("signed in, the sun on the site collapses there, then the app host's /sign-in shows neither the form nor the resume's tabs until /api/me answers, only that it checks, and goes on to the landing at / in the same page", async ({
   page,
 }) => {
   const member = await newMember();
   await recordChecking(page);
-  await page.goto(`${APP}/void`);
+  await page.goto(`${APP}/sign-in`);
   await waitForSunPhase(page, "formed");
   await signIn(page, member);
   await expectLanding(page, member, "Member");
@@ -443,7 +443,7 @@ test("signed in, the sun on the site collapses there, then the app host's /void 
   const { frames, take } = await recordFrames(page);
   await page.goto(`${SITE}/system`);
   await waitForArrival(page, "overview");
-  await holdForEnd(page, `${APP}/void`, SITE, take);
+  await holdForEnd(page, `${APP}/sign-in`, SITE, take);
   let release = () => {};
   const held = new Promise<void>((resolve) => {
     release = resolve;
@@ -454,10 +454,10 @@ test("signed in, the sun on the site collapses there, then the app host's /void 
   });
   const loads = documentLoads(page);
   await clickSun(page);
-  await expect(page).toHaveURL(`${APP}/void`, AFTER_TRANSITION);
+  await expect(page).toHaveURL(`${APP}/sign-in`, AFTER_TRANSITION);
   await waitForSunPhase(page, "formed");
   // Past the time the way in would show the form, on the page's GSAP clock: the hold lasts until the answer.
-  await until(async () => on(await take(), APP).some(({ clock }) => clock >= voidFormSeconds(false)));
+  await until(async () => on(await take(), APP).some(({ clock }) => clock >= signInFormSeconds(false)));
   const form = page.getByRole("dialog", { name: "Sign in" });
   await expect(form).toHaveAttribute("inert", "");
   await expect(page.getByRole("navigation", { name: "Sections" })).toHaveCount(0);
@@ -472,23 +472,23 @@ test("signed in, the sun on the site collapses there, then the app host's /void 
   expect(await checkingShown(page), "set once, in a line already on the page").toEqual(["later"]);
   expect(
     loads.map((url) => url.split("#")[0]),
-    "one page load, the app host's /void",
-  ).toEqual([`${APP}/void`]);
+    "one page load, the app host's /sign-in",
+  ).toEqual([`${APP}/sign-in`]);
   await take();
   expectCollapseOnSite(frames);
   expectAskedAtEnd(frames, SITE);
   expectFormedOnApp(frames);
   expectContinued(frames, SITE, APP, sizeOf(page));
   const early = on(frames, APP).slice(0, unanswered);
-  expect(early.filter(({ clock }) => clock >= voidFormSeconds(false)).length, "app frames past the way in's form time before /api/me answered").toBeGreaterThan(0);
+  expect(early.filter(({ clock }) => clock >= signInFormSeconds(false)).length, "app frames past the way in's form time before /api/me answered").toBeGreaterThan(0);
   expect(early.filter(({ form }) => form === "live"), "a live form before /api/me answered").toEqual([]);
 });
 
-test("a tab on the app host's /void plays the way out there, then the site opens arrived at that section, where it ended", async ({
+test("a tab on the app host's /sign-in plays the way out there, then the site opens arrived at that section, where it ended", async ({
   page,
 }) => {
   const { frames, take } = await recordFrames(page);
-  await page.goto(`${APP}/void`);
+  await page.goto(`${APP}/sign-in`);
   await waitForSunPhase(page, "formed");
   await take();
   frames.length = 0;
@@ -510,7 +510,7 @@ for (const { change, key, path } of [
   { change: "another tab", key: "GitHub", path: "/github" },
   { change: "Escape", key: "Escape", path: "/system" },
 ]) {
-  test(`${change} during the way out of the app host's /void changes where it goes, and the site opens only there`, async ({
+  test(`${change} during the way out of the app host's /sign-in changes where it goes, and the site opens only there`, async ({
     page,
   }) => {
     const asked: string[] = [];
@@ -519,7 +519,7 @@ for (const { change, key, path } of [
         asked.push(new URL(request.url()).pathname);
       }
     });
-    await page.goto(`${APP}/void`);
+    await page.goto(`${APP}/sign-in`);
     await waitForSunPhase(page, "formed");
     const changed = midTransition(page, "saturn", key);
     await tab(page, "Experience").click();
@@ -529,7 +529,7 @@ for (const { change, key, path } of [
   });
 }
 
-test("an invite link opened over the app host's /void during the way out takes the page back into the black hole, with the registration", async ({
+test("an invite link opened over the app host's /sign-in during the way out takes the page back into the black hole, with the registration", async ({
   page,
 }) => {
   const asked: string[] = [];
@@ -539,18 +539,18 @@ test("an invite link opened over the app host's /void during the way out takes t
     }
   });
   const invite = await newInvite();
-  await page.goto(`${APP}/void`);
+  await page.goto(`${APP}/sign-in`);
   await waitForSunPhase(page, "formed");
   const opened = midTransition(page, "saturn", `#invite=${invite.token}`);
   await tab(page, "Experience").click();
   await opened;
   await expect(page.getByRole("dialog", { name: "Create account" }).getByLabel("Email")).toHaveValue(invite.email, AFTER_TRANSITION);
   await waitForSunPhase(page, "formed");
-  await expect(page).toHaveURL(`${APP}/void`);
+  await expect(page).toHaveURL(`${APP}/sign-in`);
   expect(asked, "the site's pages asked for").toEqual([]);
 });
 
-test("an invite link opened over the app host's /void once it has asked for the site stops that page, and keeps the registration", async ({
+test("an invite link opened over the app host's /sign-in once it has asked for the site stops that page, and keeps the registration", async ({
   page,
 }) => {
   const stopped: string[] = [];
@@ -560,7 +560,7 @@ test("an invite link opened over the app host's /void once it has asked for the 
     }
   });
   const invite = await newInvite();
-  await page.goto(`${APP}/void`);
+  await page.goto(`${APP}/sign-in`);
   await waitForSunPhase(page, "formed");
   // The link opens in this tab, so only the fragment changes, soon after the page asks for the site's. Set from the
   // page itself, since nothing from outside reaches it while that page change is held.
@@ -585,11 +585,11 @@ test("an invite link opened over the app host's /void once it has asked for the 
   }
   await expect(page.getByRole("dialog", { name: "Create account" }).getByLabel("Email")).toHaveValue(invite.email, AFTER_TRANSITION);
   await waitForSunPhase(page, "formed");
-  await expect(page).toHaveURL(`${APP}/void`);
+  await expect(page).toHaveURL(`${APP}/sign-in`);
   await expectNoBlack(page);
 });
 
-test("the pill on the app host's /void re-forms the sun there, then the site opens at /system where it ended", ({ page }) =>
+test("the pill on the app host's /sign-in re-forms the sun there, then the site opens at /system where it ended", ({ page }) =>
   pill(page, AFTER_TRANSITION));
 
 test("Escape mid-collapse on the site's /system re-forms the sun there, and the app host's page never opens", async ({ page }) => {
@@ -610,7 +610,7 @@ test("Escape mid-collapse on the site's /system re-forms the sun there, and the 
   expect(asked, "page changes to the app host").toEqual([]);
 });
 
-test("Escape as the site starts to fade to black for the app host's /void keeps the site's page, which takes the black away", async ({
+test("Escape as the site starts to fade to black for the app host's /sign-in keeps the site's page, which takes the black away", async ({
   page,
 }) => {
   const asked: string[] = [];
@@ -639,13 +639,13 @@ test("Escape as the site starts to fade to black for the app host's /void keeps 
   expect(asked, "page changes to the app host").toEqual([]);
 });
 
-test("Escape on the site once it has asked for the app host's /void keeps the site's page, which re-forms its sun", async ({
+test("Escape on the site once it has asked for the app host's /sign-in keeps the site's page, which re-forms its sun", async ({
   page,
 }) => {
   const { frames, take } = await recordFrames(page);
   await page.goto(`${SITE}/system`);
   await waitForArrival(page, "overview");
-  const app = await hold(page, `${APP}/void`);
+  const app = await hold(page, `${APP}/sign-in`);
   const stopped = page.waitForEvent("requestfailed", { predicate: (request) => request.url().startsWith(APP), timeout: 10_000 });
   try {
     await clickSun(page);
@@ -663,7 +663,7 @@ test("Escape on the site once it has asked for the app host's /void keeps the si
   expect(on(frames, APP), "frames on the app host").toEqual([]);
 });
 
-test("an early fetch that never answers holds the site's page, black, for the wait's cap at most, then the app host's /void opens", async ({
+test("an early fetch that never answers holds the site's page, black, for the wait's cap at most, then the app host's /sign-in opens", async ({
   page,
 }) => {
   const { frames, take } = await recordFrames(page);
@@ -677,12 +677,12 @@ test("an early fetch that never answers holds the site's page, black, for the wa
     stalled += 1;
     return new Promise<void>(() => {});
   });
-  const opened = page.waitForRequest((request) => request.isNavigationRequest() && request.url().startsWith(`${APP}/void`), AFTER_TRANSITION);
+  const opened = page.waitForRequest((request) => request.isNavigationRequest() && request.url().startsWith(`${APP}/sign-in`), AFTER_TRANSITION);
   await take();
   frames.length = 0;
   await clickSun(page);
   const navigation = await opened;
-  await expect(page).toHaveURL(`${APP}/void`, AFTER_TRANSITION);
+  await expect(page).toHaveURL(`${APP}/sign-in`, AFTER_TRANSITION);
   await waitForSunPhase(page, "formed");
   await take();
   expect(stalled, "early fetches that never answered").toBeGreaterThan(0);
@@ -691,11 +691,11 @@ test("an early fetch that never answers holds the site's page, black, for the wa
   expect(wait, "from the site's end frame to the page change, ms").toBeLessThan(WARM_WAIT_MS + 2500);
 });
 
-test("Stop once the site has asked for the app host's /void keeps the site's page, whose scene goes on", async ({ page }) => {
+test("Stop once the site has asked for the app host's /sign-in keeps the site's page, whose scene goes on", async ({ page }) => {
   const { frames, take } = await recordFrames(page);
   await page.goto(`${SITE}/system`);
   await waitForArrival(page, "overview");
-  const app = await hold(page, `${APP}/void`);
+  const app = await hold(page, `${APP}/sign-in`);
   try {
     await clickSun(page);
     await expect.poll(app.asked, { message: "the site never asked for the app host", ...AFTER_TRANSITION }).toBe(true);
@@ -712,13 +712,13 @@ test("Stop once the site has asked for the app host's /void keeps the site's pag
   await expectNoBlack(page);
 });
 
-test("in a browser without the Navigation API, Stop once the site has asked for the app host's /void still takes the black away", async ({
+test("in a browser without the Navigation API, Stop once the site has asked for the app host's /sign-in still takes the black away", async ({
   page,
 }) => {
   await page.addInitScript(() => Object.defineProperty(window, "navigation", { value: undefined, configurable: true }));
   await page.goto(`${SITE}/system`);
   await waitForArrival(page, "overview");
-  const app = await hold(page, `${APP}/void`);
+  const app = await hold(page, `${APP}/sign-in`);
   try {
     await clickSun(page);
     await expect.poll(app.asked, { message: "the site never asked for the app host", ...AFTER_TRANSITION }).toBe(true);
@@ -730,7 +730,7 @@ test("in a browser without the Navigation API, Stop once the site has asked for 
   await expect(page).toHaveURL(`${SITE}/system`);
 });
 
-test("in a browser without the Navigation API, a route change after Stop ends that ask's wait, so the next way to the app host's /void stays black until it opens", async ({
+test("in a browser without the Navigation API, a route change after Stop ends that ask's wait, so the next way to the app host's /sign-in stays black until it opens", async ({
   page,
 }) => {
   type Hooks = { __unseenStops: () => number; __fireUnseenStops: () => void; __sendFired: (at: number) => void };
@@ -769,7 +769,7 @@ test("in a browser without the Navigation API, a route change after Stop ends th
   }, UNSEEN_STOP_MS);
   await page.goto(`${SITE}/system`);
   await waitForArrival(page, "overview");
-  const app = await hold(page, `${APP}/void`);
+  const app = await hold(page, `${APP}/sign-in`);
   try {
     await clickSun(page);
     await expect.poll(app.asked, { message: "the site never asked for the app host", ...AFTER_TRANSITION }).toBe(true);
@@ -803,12 +803,12 @@ test("in a browser without the Navigation API, a route change after Stop ends th
       }
     }).observe(document.body, { subtree: true, attributes: true, attributeFilter: ["style"] });
   }, WARM_WAIT_MS / 4);
-  const opened = page.waitForRequest((request) => request.isNavigationRequest() && request.url().startsWith(`${APP}/void`), AFTER_TRANSITION);
+  const opened = page.waitForRequest((request) => request.isNavigationRequest() && request.url().startsWith(`${APP}/sign-in`), AFTER_TRANSITION);
   await take();
   frames.length = 0;
   await clickSun(page);
   const navigation = await opened;
-  await expect(page).toHaveURL(`${APP}/void`, AFTER_TRANSITION);
+  await expect(page).toHaveURL(`${APP}/sign-in`, AFTER_TRANSITION);
   await take();
   expect(stalled, "early fetches that never answered").toBeGreaterThan(0);
   expect(fired, "the first ask's marks in the next way's wait").toHaveLength(1);
@@ -818,10 +818,10 @@ test("in a browser without the Navigation API, a route change after Stop ends th
   expect(held.map(({ curtain }) => curtain), "the black over the site from its end frame on").toEqual(held.map(() => 1));
 });
 
-test("Contact from the app host's /void ends its flight there on the site's form, which takes no input there", async ({
+test("Contact from the app host's /sign-in ends its flight there on the site's form, which takes no input there", async ({
   page,
 }) => {
-  await page.goto(`${APP}/void`);
+  await page.goto(`${APP}/sign-in`);
   await waitForSunPhase(page, "formed");
   const asked = await keep(page, `${SITE}/contact`);
   await tab(page, "Contact").click();
@@ -834,7 +834,7 @@ test("Contact from the app host's /void ends its flight there on the site's form
   await expect(page.getByText("(opens a new tab)")).toHaveCount(0);
 });
 
-test("without WebGL on the app host's page alone, /void goes on to the site's overview, which opens as a direct load", async ({
+test("without WebGL on the app host's page alone, /sign-in goes on to the site's overview, which opens as a direct load", async ({
   page,
 }) => {
   const { frames, take } = await recordFrames(page);
@@ -847,7 +847,7 @@ test("without WebGL on the app host's page alone, /void goes on to the site's ov
       return /^(experimental-)?webgl2?$/.test(contextId) ? null : getContext.call(this, contextId, options);
     } as typeof HTMLCanvasElement.prototype.getContext;
   }, APP);
-  await page.goto(`${APP}/void`);
+  await page.goto(`${APP}/sign-in`);
   await expect(page).toHaveURL(`${SITE}/system`);
   await waitForArrival(page, "overview");
   await take();
@@ -939,17 +939,17 @@ test("a fragment that isn't a marker this site writes loads like a direct load, 
 test.describe("phone", () => {
   test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
 
-  test("a tap on the site's sun and a tab on the app host's /void each play on the page they start on", async ({ page }) => {
+  test("a tap on the site's sun and a tab on the app host's /sign-in each play on the page they start on", async ({ page }) => {
     test.setTimeout(90_000);
     await bothWays(page, (target) => (target === "sun" ? tapSun(page) : tab(page, "Experience").tap()), AFTER_TRANSITION);
   });
 
-  test("a swipe on the reels during the way out of the app host's /void takes no input, so the site opens after /void in history", async ({
+  test("a swipe on the reels during the way out of the app host's /sign-in takes no input, so the site opens after /sign-in in history", async ({
     page,
   }) => {
     test.setTimeout(90_000);
     const { frames, take } = await recordFrames(page);
-    await page.goto(`${APP}/void`);
+    await page.goto(`${APP}/sign-in`);
     await waitForSunPhase(page, "formed");
     const entries = await page.evaluate(() => history.length);
     const site = await hold(page, `${SITE}/**`);
@@ -975,19 +975,19 @@ test.describe("phone", () => {
     await expect(page).toHaveURL(`${SITE}/experience`, AFTER_TRANSITION);
     expect(await page.evaluate(() => history.length), "one new entry").toBe(entries + 1);
     await page.goBack();
-    await expect(page).toHaveURL(`${APP}/void`);
+    await expect(page).toHaveURL(`${APP}/sign-in`);
   });
 });
 
 test.describe("full motion", () => {
   test.use({ reducedMotion: "no-preference", viewport: { width: 960, height: 600 } });
 
-  test("a click on the site's sun and a tab on the app host's /void each play on the page they start on", async ({ page }) => {
+  test("a click on the site's sun and a tab on the app host's /sign-in each play on the page they start on", async ({ page }) => {
     test.setTimeout(240_000);
     await bothWays(page, (target) => (target === "sun" ? clickSun(page) : tab(page, "Experience").click()), { timeout: 90_000 });
   });
 
-  test("the pill on the app host's /void re-forms the sun there, then the site opens at /system where it ended", async ({ page }) => {
+  test("the pill on the app host's /sign-in re-forms the sun there, then the site opens at /system where it ended", async ({ page }) => {
     test.setTimeout(150_000);
     await pill(page, { timeout: 90_000 });
   });
@@ -1005,7 +1005,7 @@ test.describe("Back or Forward to a page the browser kept", () => {
   test("the site's page re-forms its sun", async ({ page }) => {
     await page.goto(`${SITE}/system`);
     await waitForArrival(page, "overview");
-    const asked = await keep(page, `${APP}/void`);
+    const asked = await keep(page, `${APP}/sign-in`);
     await clickSun(page);
     await expect.poll(asked, { message: "the site never went to the app host", ...AFTER_TRANSITION }).toBe(true);
     await waitForSunPhase(page, "formed");
@@ -1017,7 +1017,7 @@ test.describe("Back or Forward to a page the browser kept", () => {
   });
 
   test("the app host's page goes back into the black hole", async ({ page }) => {
-    await page.goto(`${APP}/void`);
+    await page.goto(`${APP}/sign-in`);
     await waitForSunPhase(page, "formed");
     const asked = await keep(page, `${SITE}/experience`);
     await tab(page, "Experience").click();
@@ -1025,7 +1025,7 @@ test.describe("Back or Forward to a page the browser kept", () => {
     await waitForArrival(page, "saturn");
     await showAgain(page);
     await waitForSunPhase(page, "formed");
-    await expect(page).toHaveURL(`${APP}/void`);
+    await expect(page).toHaveURL(`${APP}/sign-in`);
     await expect(page.getByRole("dialog", { name: "Sign in" }).getByLabel("Email")).toBeVisible();
     await expectNoBlack(page);
   });

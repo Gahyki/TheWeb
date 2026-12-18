@@ -24,7 +24,7 @@
   ],
   "redirects": [
     {
-      "source": "/void",
+      "source": "/sign-in",
       "has": [
         {
           "type": "host",
@@ -33,7 +33,7 @@
           }
         }
       ],
-      "destination": "https://app.gahyki.com/void",
+      "destination": "https://app.gahyki.com/sign-in",
       "permanent": false
     },
     {
@@ -76,7 +76,7 @@
       "destination": "/api"
     },
     {
-      "source": "/void",
+      "source": "/sign-in",
       "has": [
         {
           "type": "host",
@@ -143,7 +143,7 @@
       "headers": [
         {
           "key": "Content-Security-Policy",
-          "value": "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' https://app.gahyki.com/void https://app.gahyki.com/assets/; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests"
+          "value": "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' https://app.gahyki.com/sign-in https://app.gahyki.com/assets/; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests"
         }
       ]
     },

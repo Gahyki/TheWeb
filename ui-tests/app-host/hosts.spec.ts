@@ -1,7 +1,22 @@
 import { expect } from "@playwright/test";
+import { inviteLink } from "../../server/registrationContract";
+import { forLocalPair, holdsOn, vercelDestination } from "../../src/hosts";
+import vercel from "../../vercel.json" with { type: "json" };
 import { type Pose, recordSunFrames, type Sun, tab, waitForArrival, waitForSunPhase } from "../helpers";
-import { APP, newInvite, PREVIEW_PORT, SITE } from "./accounts";
-import { register, test } from "./appHost";
+import { APP, newInvite, newMember, PREVIEW_PORT, SITE } from "./accounts";
+import { expectLanding, register, signIn, test } from "./appHost";
+
+/** vercel.json's redirect for `path` on the site, to the local pair's app host: `vite preview` applies only the app host's. */
+function redirectOnSite(path: string) {
+  const site = new URL(SITE);
+  for (const rule of vercel.redirects) {
+    const location = vercelDestination(rule, path);
+    if (location !== null && holdsOn(rule, site.hostname)) {
+      return { status: rule.permanent ? 308 : 307, headers: { location: forLocalPair(location, site) } };
+    }
+  }
+  throw new Error(`vercel.json has no redirect for the site's ${path}.`);
+}
 
 test("the sun on the site does nothing while the camera flies", async ({ page }) => {
   await page.goto(`${SITE}/system`);
@@ -34,13 +49,13 @@ test("the sun on the site does nothing while the camera flies", async ({ page })
   await expect(page).toHaveURL(`${SITE}/experience`);
 });
 
-test("an invite link to the site's /void opens the registration on the app host, which plays its own way in, and the invite leaves the address bar", async ({
+test("an invite link to the site's /sign-in opens the registration on the app host, which plays its own way in, and the invite leaves the address bar", async ({
   page,
 }) => {
   const invite = await newInvite();
   const frames = await recordSunFrames(page, { acrossPages: true });
-  await page.goto(`${SITE}/void#invite=${invite.token}`);
-  await expect(page).toHaveURL(`${APP}/void`);
+  await page.goto(`${SITE}/sign-in#invite=${invite.token}`);
+  await expect(page).toHaveURL(`${APP}/sign-in`);
   await waitForSunPhase(page, "formed");
   const dialog = page.getByRole("dialog", { name: "Create account" });
   await expect(dialog.getByLabel("Email")).toHaveValue(invite.email);
@@ -50,19 +65,69 @@ test("an invite link to the site's /void opens the registration on the app host,
   expect(drawn.filter(({ phase }) => phase === "collapsing").length, "the app host's own way in").toBeGreaterThan(0);
 });
 
-test("vercel.json's 307 from the site's /void keeps an invite link's fragment, though its Location has none", async ({
+test("vercel.json's 307 from the site's /sign-in keeps an invite link's fragment, though its Location has none", async ({
   page,
 }) => {
   const invite = await newInvite();
-  await page.route(`${SITE}/void`, (route) => route.fulfill({ status: 307, headers: { location: `${APP}/void` } }));
-  await page.goto(`${SITE}/void#invite=${invite.token}`);
+  const redirect = redirectOnSite("/sign-in");
+  expect(redirect).toEqual({ status: 307, headers: { location: `${APP}/sign-in` } });
+  await page.route(`${SITE}/sign-in`, (route) => route.fulfill(redirect));
+  const response = await page.goto(`${SITE}/sign-in#invite=${invite.token}`);
+  expect(response?.request().redirectedFrom()?.url()).toBe(`${SITE}/sign-in`);
   await waitForSunPhase(page, "formed");
-  await expect(page).toHaveURL(`${APP}/void`);
+  await expect(page).toHaveURL(`${APP}/sign-in`);
   await expect(page.getByRole("dialog", { name: "Create account" }).getByLabel("Email")).toHaveValue(invite.email);
 });
 
+test("the link owner:invite prints opens the registration at /sign-in, and the invite leaves the address bar", async ({ page }) => {
+  const invite = await newInvite();
+  const link = inviteLink(APP, invite.token);
+  expect(link).toBe(`${APP}/sign-in#invite=${invite.token}`);
+  await page.goto(link);
+  await waitForSunPhase(page, "formed");
+  await expect(page.getByRole("dialog", { name: "Create account" }).getByLabel("Email")).toHaveValue(invite.email);
+  await expect(page).toHaveURL(`${APP}/sign-in`);
+});
+
+test("an invite link to the site's /void gets what any unknown path gets: Home, without the invite", async ({ page }) => {
+  const invite = await newInvite();
+  for (const path of ["/void", "/nope"]) {
+    await page.goto(`${SITE}${path}#invite=${invite.token}`);
+    await expect(page, path).toHaveURL(`${SITE}/`);
+    await waitForArrival(page, "earth");
+  }
+});
+
+test("signed out, an invite link to the app host's /void gets what any unknown path gets: the gate's redirect to /sign-in, which keeps the invite", async ({
+  page,
+}) => {
+  const invite = await newInvite();
+  for (const path of ["/void", "/nope"]) {
+    const response = await page.goto(`${APP}${path}#invite=${invite.token}`);
+    const first = await response?.request().redirectedFrom()?.response();
+    expect(first?.status(), path).toBe(302);
+    await expect(page, path).toHaveURL(`${APP}/sign-in`);
+    await waitForSunPhase(page, "formed");
+    await expect(page.getByRole("dialog", { name: "Create account" }).getByLabel("Email"), path).toHaveValue(invite.email);
+  }
+});
+
+test("signed in, an invite link to the app host's /void gets what any unknown path gets: the gate's 404", async ({ page }) => {
+  const member = await newMember();
+  await page.goto(`${APP}/sign-in`);
+  await waitForSunPhase(page, "formed");
+  await signIn(page, member);
+  await expectLanding(page, member, "Member");
+  const invite = await newInvite();
+  for (const path of ["/void", "/nope"]) {
+    const response = await page.goto(`${APP}${path}#invite=${invite.token}`);
+    expect(response?.status(), path).toBe(404);
+    expect(await response?.text(), path).toBe("Not found.");
+  }
+});
+
 test("closing the sign-in on the app host goes back to the site", async ({ page }) => {
-  await page.goto(`${APP}/void`);
+  await page.goto(`${APP}/sign-in`);
   await waitForSunPhase(page, "formed");
   await page.keyboard.press("Escape");
   // The sun re-forms on the app host first (transitions.spec.ts).
@@ -70,7 +135,7 @@ test("closing the sign-in on the app host goes back to the site", async ({ page 
   await waitForArrival(page, "overview");
 });
 
-test("without WebGL, the app host's /void gives its history entry to the site's overview, so Back still works", async ({ page }) => {
+test("without WebGL, the app host's /sign-in gives its history entry to the site's overview, so Back still works", async ({ page }) => {
   await page.addInitScript(() => {
     const getContext = HTMLCanvasElement.prototype.getContext;
     HTMLCanvasElement.prototype.getContext = function (this: HTMLCanvasElement, contextId: string, options?: unknown) {
@@ -78,7 +143,7 @@ test("without WebGL, the app host's /void gives its history entry to the site's 
     } as typeof HTMLCanvasElement.prototype.getContext;
   });
   await page.goto(`${SITE}/experience`);
-  await page.goto(`${APP}/void`);
+  await page.goto(`${APP}/sign-in`);
   await expect(page).toHaveURL(`${SITE}/system`);
   await page.goBack();
   await expect(page).toHaveURL(`${SITE}/experience`);
@@ -86,28 +151,28 @@ test("without WebGL, the app host's /void gives its history entry to the site's 
 
 test("closing a registration on the app host keeps it in place, so it can be opened again", async ({ page }) => {
   const invite = await newInvite();
-  await page.goto(`${APP}/void#invite=${invite.token}`);
+  await page.goto(`${APP}/sign-in#invite=${invite.token}`);
   await waitForSunPhase(page, "formed");
   const dialog = page.getByRole("dialog", { name: "Create account" });
   await expect(dialog.getByLabel("Email")).toHaveValue(invite.email);
   await page.keyboard.press("Escape");
   await expect(page).toHaveURL(`${APP}/system`);
   await page.goBack();
-  await expect(page).toHaveURL(`${APP}/void`);
+  await expect(page).toHaveURL(`${APP}/sign-in`);
   await waitForSunPhase(page, "formed");
   await expect(dialog.getByLabel("Email")).toHaveValue(invite.email);
 });
 
-test("after a registration's Sign in, Forward to a site page takes over that entry, so one Back returns to /void", async ({
+test("after a registration's Sign in, Forward to a site page takes over that entry, so one Back returns to /sign-in", async ({
   page,
 }) => {
   const invite = await newInvite();
-  await page.goto(`${APP}/void#invite=${invite.token}`);
+  await page.goto(`${APP}/sign-in#invite=${invite.token}`);
   await waitForSunPhase(page, "formed");
   await page.keyboard.press("Escape");
   await expect(page).toHaveURL(`${APP}/system`);
   await page.goBack();
-  await expect(page).toHaveURL(`${APP}/void`);
+  await expect(page).toHaveURL(`${APP}/sign-in`);
   await waitForSunPhase(page, "formed");
   await register(page, invite, "a long passphrase for the app host");
   await page.getByRole("dialog", { name: "Create account" }).getByRole("button", { name: "Sign in" }).click();
@@ -116,12 +181,12 @@ test("after a registration's Sign in, Forward to a site page takes over that ent
   await page.goForward();
   await expect(page).toHaveURL(`${SITE}/system`, { timeout: 30_000 });
   await page.goBack();
-  await expect(page).toHaveURL(`${APP}/void`);
+  await expect(page).toHaveURL(`${APP}/sign-in`);
 });
 
 test("on the app host, Contact links to the site's form in a new tab, and the held registration stays", async ({ page }) => {
   const invite = await newInvite();
-  await page.goto(`${APP}/void#invite=${invite.token}`);
+  await page.goto(`${APP}/sign-in#invite=${invite.token}`);
   await waitForSunPhase(page, "formed");
   await page.keyboard.press("Escape");
   await expect(page).toHaveURL(`${APP}/system`);
@@ -139,7 +204,7 @@ test("on the app host, Contact links to the site's form in a new tab, and the he
 
   await page.goBack();
   await page.goBack();
-  await expect(page).toHaveURL(`${APP}/void`);
+  await expect(page).toHaveURL(`${APP}/sign-in`);
   await waitForSunPhase(page, "formed");
   await expect(page.getByRole("dialog", { name: "Create account" }).getByLabel("Email")).toHaveValue(invite.email);
 });
@@ -153,6 +218,17 @@ test("as in vercel.json, the app host sends the resume's pages to the site, and 
     expect(response.status(), path).toBe(307);
     expect(response.headers().location, path).toBe(`${SITE}${path}`);
   }
+  expect((await at(APP, "/sign-in")).status()).toBe(200);
+  // /void is any unknown path: on the app host the gate's, on the site the resume's page.
+  for (const host of [APP, SITE]) {
+    const [old, unknown] = [await at(host, "/void"), await at(host, "/nope")];
+    expect(old.status(), host).toBe(unknown.status());
+    expect(old.headers().location, host).toBe(unknown.headers().location);
+    expect(old.headers()["content-security-policy"], host).toBe(unknown.headers()["content-security-policy"]);
+    expect(await old.text(), host).toBe(await unknown.text());
+  }
+  expect((await at(APP, "/void")).headers().location).toBe("/sign-in");
+  expect((await at(SITE, "/void")).status()).toBe(200);
   expect((await at(APP, "/api/auth/get-session")).status()).toBe(200);
   expect((await at(APP, "/api/me")).status()).toBe(401);
   expect((await at(SITE, "/api/auth/get-session")).status()).toBe(404);

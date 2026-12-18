@@ -1,6 +1,6 @@
 /**
  * Each invite link opened is a registration with its own id: its flow (the token and the steps so
- * far), then the new account's backup codes until its Sign in, so closing /void loses neither.
+ * far), then the new account's backup codes until its Sign in, so closing /sign-in loses neither.
  * Memory only: never in storage, the URL or the DOM.
  */
 
@@ -26,7 +26,7 @@ export function holdInviteToken(token: string | null) {
   changed();
 }
 
-/** The registration /void shows: the one whose codes are held, else the held link's; null for none. */
+/** The registration /sign-in shows: the one whose codes are held, else the held link's; null for none. */
 export const shownRegistration = () => finished?.id ?? held?.id ?? null;
 
 /** Registration `id`'s flow while its link is held, else null. */

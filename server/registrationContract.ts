@@ -1,4 +1,4 @@
-// What the registration routes, the owner scripts and the /void page share. No imports: the page bundles this file.
+// What the registration routes, the owner scripts and the /sign-in page share. No imports: the page bundles this file.
 
 /** Every account's role, lowest first, as server/appPages.ts ranks them. The owner scripts make the one owner; invites make the rest. */
 export const ACCOUNT_ROLES = ["member", "premium", "owner"] as const;
@@ -58,9 +58,9 @@ export type RegisterErrorCode = keyof typeof REGISTER_ERRORS;
 /** The fragment key of an invite link. A fragment never reaches the server, its logs or a Referer. */
 export const INVITE_FRAGMENT = "invite";
 
-/** The link the owner sends: the registration page at /void, with the token in the fragment. */
+/** The link the owner sends: the registration page at /sign-in, with the token in the fragment. */
 export function inviteLink(baseURL: string, token: string) {
-  return `${new URL(baseURL).origin}/void#${INVITE_FRAGMENT}=${token}`;
+  return `${new URL(baseURL).origin}/sign-in#${INVITE_FRAGMENT}=${token}`;
 }
 
 /** The token in a location.hash such as "#invite=…", or null. */

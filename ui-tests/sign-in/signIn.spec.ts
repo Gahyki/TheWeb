@@ -101,8 +101,8 @@ async function hold(page: Page, url: string, reply: Reply) {
   return { release, answered: () => Promise.all(answers) };
 }
 
-async function openVoid(page: Page) {
-  await page.goto("/void");
+async function openSignIn(page: Page) {
+  await page.goto("/sign-in");
   await waitForSunPhase(page, "formed");
   return page.getByRole("dialog", { name: "Sign in" });
 }
@@ -146,7 +146,7 @@ const SIGN_OUT_LOOK = "signed in at load, Sign out posts {} and brings the form 
 /** Signed in at load, then Sign out: run at the form's three looks (desktop, phone, sideways), as the signed-in view copies them by hand. */
 async function signOutKeepsTheLook(page: Page) {
   const api = await stubAuth(page, { "/api/me": OWNER });
-  const dialog = await openVoid(page);
+  const dialog = await openSignIn(page);
   const signOut = dialog.getByRole("button", { name: "Sign out" });
   await expect(signOut).toBeFocused();
   const looks = (text: Locator) =>
@@ -171,7 +171,7 @@ async function signOutKeepsTheLook(page: Page) {
 
 test("a wrong password says so, keeps the email, and selects the password", async ({ page }) => {
   const api = await stubAuth(page, { "/api/auth/sign-in/email": refused(401, "INVALID_EMAIL_OR_PASSWORD") });
-  const dialog = await openVoid(page);
+  const dialog = await openSignIn(page);
   await submitPassword(dialog);
 
   await expect(dialog.getByRole("alert")).toHaveText("Wrong email or password.");
@@ -197,7 +197,7 @@ test("a wrong password sent while shown comes back hidden, marked, described, fo
   page,
 }) => {
   await stubAuth(page, { "/api/auth/sign-in/email": refused(401, "INVALID_EMAIL_OR_PASSWORD") });
-  const dialog = await openVoid(page);
+  const dialog = await openSignIn(page);
   const password = dialog.getByLabel("Password");
   await dialog.getByLabel("Email").fill(EMAIL);
   await password.fill(PASSWORD);
@@ -220,7 +220,7 @@ test("a wrong password sent while shown comes back hidden, marked, described, fo
 
 test("a password that needs a code shows the code step: one empty, focused Code field that says what to enter, and Verify", async ({ page }) => {
   await stubAuth(page);
-  const dialog = await openVoid(page);
+  const dialog = await openSignIn(page);
   await submitPassword(dialog);
 
   const code = dialog.getByLabel("Code");
@@ -255,7 +255,7 @@ test("a password that needs a code shows the code step: one empty, focused Code 
 
 test("a wrong code says so, in the alert and to the Code field and Verify, and selects it, still at the code step", async ({ page }) => {
   const api = await stubAuth(page, { [TOTP]: refused(401, "INVALID_CODE") });
-  const dialog = await openVoid(page);
+  const dialog = await openSignIn(page);
   await toCodeStep(dialog);
   await submitCode(dialog, "123456");
 
@@ -274,7 +274,7 @@ test("a code step that ended, ran out of tries, or is locked goes back to the pa
   page,
 }) => {
   const api = await stubAuth(page);
-  const dialog = await openVoid(page);
+  const dialog = await openSignIn(page);
   for (const [reply, message] of [
     [refused(401, "INVALID_TWO_FACTOR_COOKIE"), "That sign-in ended. Allow cookies if they're off, and sign in again."],
     [refused(400, "TOO_MANY_ATTEMPTS_REQUEST_NEW_CODE"), "Too many wrong codes. Sign in again."],
@@ -298,7 +298,7 @@ test("a backup code goes to verify-backup-code exactly as typed, and signs in; a
   page,
 }) => {
   const api = await stubAuth(page, { [BACKUP]: refused(401, "INVALID_BACKUP_CODE") });
-  const dialog = await openVoid(page);
+  const dialog = await openSignIn(page);
   await toCodeStep(dialog);
   const before = api.sent.length;
   const alert = dialog.getByRole("alert");
@@ -328,7 +328,7 @@ test("too many tries says how long to wait, from X-Retry-After, or later without
   page,
 }) => {
   const api = await stubAuth(page);
-  const dialog = await openVoid(page);
+  const dialog = await openSignIn(page);
   for (const [headers, message] of [
     [{ "X-Retry-After": "7" }, "Too many tries. Try again in 7 seconds."],
     [undefined, "Too many tries. Try again later."],
@@ -345,7 +345,7 @@ test("too many tries says how long to wait, from X-Retry-After, or later without
 
 test("a rate-limited code says how long to wait and stays at the code step", async ({ page }) => {
   await stubAuth(page, { [TOTP]: { status: 429, json: RATE_LIMITED, headers: { "X-Retry-After": "3" } } });
-  const dialog = await openVoid(page);
+  const dialog = await openSignIn(page);
   await toCodeStep(dialog);
   await submitCode(dialog, "123456");
 
@@ -358,7 +358,7 @@ test("the password, then a code, then /api/me signs the owner in; Sign out then 
   page,
 }) => {
   const api = await stubAuth(page);
-  const dialog = await openVoid(page);
+  const dialog = await openSignIn(page);
   await toCodeStep(dialog);
   api.replies["/api/me"] = OWNER;
   const verdict = page.waitForRequest("**/api/me");
@@ -384,7 +384,7 @@ test("the password, then a code, then /api/me signs the owner in; Sign out then 
 
 test("each new step takes focus as it appears, so focus never rests on the page in between", async ({ page }) => {
   const api = await stubAuth(page);
-  const dialog = await openVoid(page);
+  const dialog = await openSignIn(page);
   await expect(dialog.getByLabel("Email")).toBeFocused();
   // A mutation observer runs before the browser can paint: it sees where focus is as each change lands.
   await dialog.evaluate((element) => {
@@ -412,7 +412,7 @@ test(SIGN_OUT_LOOK, ({ page }) => signOutKeepsTheLook(page));
 
 test("a failed sign-out stays signed in, says so, and keeps focus on Sign out", async ({ page }) => {
   await stubAuth(page, { "/api/me": OWNER, "/api/auth/sign-out": { status: 503, json: { error: "Sign-in is not configured." } } });
-  const dialog = await openVoid(page);
+  const dialog = await openSignIn(page);
   const signOut = dialog.getByRole("button", { name: "Sign out" });
   await expect(signOut).toBeFocused();
   await signOut.click();
@@ -427,7 +427,7 @@ test("each /api/me refusal after a code goes back to the password step with its 
   page,
 }) => {
   const api = await stubAuth(page);
-  const dialog = await openVoid(page);
+  const dialog = await openSignIn(page);
   for (const [reply, message, asks] of ME_REFUSALS) {
     api.replies["/api/me"] = reply;
     await toCodeStep(dialog);
@@ -443,7 +443,7 @@ test("each /api/me refusal after a code goes back to the password step with its 
 
 test("a lost /api/me after a code is asked again, and its answer signs the owner in", async ({ page }) => {
   const api = await stubAuth(page);
-  const dialog = await openVoid(page);
+  const dialog = await openSignIn(page);
   await toCodeStep(dialog);
   api.replies["/api/me"] = OWNER;
   let asked = 0;
@@ -460,7 +460,7 @@ test("each /api/me refusal at load leaves the form at rest", async ({ page }) =>
   for (const [reply] of ME_REFUSALS) {
     api.replies["/api/me"] = reply;
     const answered = page.waitForResponse("**/api/me");
-    const dialog = await openVoid(page);
+    const dialog = await openSignIn(page);
     await answered;
     await settle(page);
 
@@ -477,7 +477,7 @@ test("each /api/me refusal at load leaves the form at rest", async ({ page }) =>
 test("a late /api/me 200 shows the signed-in view, unless the owner has started typing", async ({ page }) => {
   await stubAuth(page);
   const typed = await hold(page, "**/api/me", OWNER);
-  let dialog = await openVoid(page);
+  let dialog = await openSignIn(page);
   const email = dialog.getByLabel("Email");
   await expect(email).toBeFocused();
   await email.fill(EMAIL);
@@ -489,7 +489,7 @@ test("a late /api/me 200 shows the signed-in view, unless the owner has started 
   await expect(dialog.getByText("Signed in"), "typed").toHaveCount(0);
 
   const untouched = await hold(page, "**/api/me", OWNER);
-  dialog = await openVoid(page);
+  dialog = await openSignIn(page);
   await expect(dialog.getByLabel("Email")).toBeFocused();
   untouched.release();
   await expect(dialog.getByRole("button", { name: "Sign out" }), "not typed").toBeFocused();
@@ -527,7 +527,7 @@ test("a fill before the form shows, like a password manager's, keeps the /api/me
   await stubAuth(page);
   const me = await hold(page, "**/api/me", OWNER);
   const filledInert = await fillOnCheck(page);
-  const dialog = await openVoid(page);
+  const dialog = await openSignIn(page);
   await expect(dialog.getByLabel("Email")).toHaveValue(EMAIL);
   expect(await filledInert(), "filled while the form was inert").toBe(true);
   me.release();
@@ -541,7 +541,7 @@ test("a late reply, a new step or a refused field, leaves focus where it went ou
   await stubAuth(page);
   const experience = tab(page, "Experience");
   const wrong = await hold(page, "**/api/auth/sign-in/email", refused(401, "INVALID_EMAIL_OR_PASSWORD"));
-  let dialog = await openVoid(page);
+  let dialog = await openSignIn(page);
   await submitPassword(dialog);
   await expect(dialog.getByRole("status")).toHaveText("Signing in…");
   expect(await statusHeight(dialog), "seen").toBeGreaterThan(0);
@@ -552,7 +552,7 @@ test("a late reply, a new step or a refused field, leaves focus where it went ou
   await expect(experience, "a refused field").toBeFocused();
 
   const signedIn = await hold(page, "**/api/me", OWNER);
-  dialog = await openVoid(page);
+  dialog = await openSignIn(page);
   await expect(dialog.getByLabel("Email")).toBeFocused();
   await experience.focus();
   signedIn.release();
@@ -570,7 +570,7 @@ test("a refused field leaves focus where the owner moved it while the reply was 
 }) => {
   await stubAuth(page);
   const wrong = await hold(page, "**/api/auth/sign-in/email", refused(401, "INVALID_EMAIL_OR_PASSWORD"));
-  const dialog = await openVoid(page);
+  const dialog = await openSignIn(page);
   const status = dialog.getByRole("status");
   const email = dialog.getByLabel("Email");
   await submitPassword(dialog);
@@ -603,7 +603,7 @@ test("a code accepted after focus left the dialog leaves it there, and the statu
 }) => {
   const api = await stubAuth(page);
   const accepted = await hold(page, `**${TOTP}`, { status: 200, json: { token: "session-token", user: { email: EMAIL } } });
-  const dialog = await openVoid(page);
+  const dialog = await openSignIn(page);
   await toCodeStep(dialog);
   api.replies["/api/me"] = OWNER;
   await submitCode(dialog, "123456");
@@ -626,7 +626,7 @@ test("a code step reached after focus left the dialog leaves it there and tells 
     status: 200,
     json: { twoFactorRedirect: true, twoFactorMethods: ["totp"] },
   });
-  const dialog = await openVoid(page);
+  const dialog = await openSignIn(page);
   const status = dialog.getByRole("status");
   await submitPassword(dialog);
   await expect(status).toHaveText("Signing in…");
@@ -655,7 +655,7 @@ test("signed in before the form shows, with focus on the tab that went Back, the
 }) => {
   test.setTimeout(60_000); // full motion runs slow on CI
   await stubAuth(page, { "/api/me": OWNER });
-  const dialog = await openVoid(page);
+  const dialog = await openSignIn(page);
   const experience = tab(page, "Experience");
   await experience.click();
   await waitForArrival(page, "saturn");
@@ -678,7 +678,7 @@ test("signed in, it shows Signed in, the email, and Sign out but no app cards or
   page,
 }) => {
   await stubAuth(page, { "/api/me": OWNER });
-  const dialog = await openVoid(page);
+  const dialog = await openSignIn(page);
   const signOut = dialog.getByRole("button", { name: "Sign out" });
   await expect(signOut).toBeFocused();
   await expectSeen(signOut);
@@ -707,33 +707,33 @@ test("signed in, it shows Signed in, the email, and Sign out but no app cards or
 test("a member's session shows the email and Member, a premium one Premium; the owner's shows no role", async ({ page }) => {
   const member = "member@example.com";
   const api = await stubAuth(page, { "/api/me": { status: 200, json: { email: member, role: "member" } } });
-  let dialog = await openVoid(page);
+  let dialog = await openSignIn(page);
   await expect(dialog.getByRole("button", { name: "Sign out" })).toBeFocused();
   await expect(dialog.getByText(member, { exact: true })).toBeVisible();
   await expect(dialog.getByText("Member", { exact: true })).toBeVisible();
 
   api.replies["/api/me"] = { status: 200, json: { email: "premium@example.com", role: "premium" } };
-  dialog = await openVoid(page);
+  dialog = await openSignIn(page);
   await expect(dialog.getByRole("button", { name: "Sign out" })).toBeFocused();
   await expect(dialog.getByText("premium@example.com", { exact: true })).toBeVisible();
   await expect(dialog.getByText("Premium", { exact: true })).toBeVisible();
   await expect(dialog.getByText("Member", { exact: true })).toHaveCount(0);
 
   api.replies["/api/me"] = OWNER;
-  dialog = await openVoid(page);
+  dialog = await openSignIn(page);
   await expect(dialog.getByRole("button", { name: "Sign out" })).toBeFocused();
   await expect(dialog.getByText("Member", { exact: true })).toHaveCount(0);
   await expect(dialog.getByText("Premium", { exact: true })).toHaveCount(0);
 
   api.replies["/api/me"] = { status: 200, json: { email: EMAIL } };
-  dialog = await openVoid(page);
+  dialog = await openSignIn(page);
   await expect(dialog.getByLabel("Email"), "a 200 without a role is not signed in").toBeFocused();
 });
 
 test("signed in, Sign out keeps a focus outline under forced colors", async ({ page }) => {
   await page.emulateMedia({ forcedColors: "active" });
   await stubAuth(page, { "/api/me": OWNER });
-  const dialog = await openVoid(page);
+  const dialog = await openSignIn(page);
   const signOut = dialog.getByRole("button", { name: "Sign out" });
   await expect(signOut).toBeFocused();
   await expectOutlineOnFocus(signOut);
@@ -769,7 +769,7 @@ test.describe("phone", () => {
 
   test("signed in, it stacks across the bottom, with a 44px+ Sign out above the tab bar", async ({ page }) => {
     await stubAuth(page, { "/api/me": OWNER });
-    const dialog = await openVoid(page);
+    const dialog = await openSignIn(page);
     const signOut = dialog.getByRole("button", { name: "Sign out" });
     await expect(signOut).toBeFocused();
     await expectSeen(signOut);
@@ -786,7 +786,7 @@ test.describe("phone", () => {
 
   test("at the code step, the Code field is touch-sized and types without its label's tracking", async ({ page }) => {
     await stubAuth(page);
-    const dialog = await openVoid(page);
+    const dialog = await openSignIn(page);
     await toCodeStep(dialog);
     await expectTouchSized(dialog);
     await expectNormalLetterSpacing(dialog);
@@ -801,7 +801,7 @@ test.describe("phone on its side", () => {
   }) => {
     const long = "first.middle.lastname.owner@subdomain.example.com";
     await stubAuth(page, { "/api/me": { status: 200, json: { email: long, role: "owner" } } });
-    const dialog = await openVoid(page);
+    const dialog = await openSignIn(page);
     const signOut = dialog.getByRole("button", { name: "Sign out" });
     await expect(signOut).toBeFocused();
     await expectSeen(signOut);
@@ -831,7 +831,7 @@ test.describe("phone on its side", () => {
     page,
   }) => {
     await stubAuth(page);
-    const dialog = await openVoid(page);
+    const dialog = await openSignIn(page);
     await toCodeStep(dialog);
     await submitCode(dialog, "12345");
     const alert = dialog.getByRole("alert");
@@ -866,7 +866,7 @@ test.describe("a short, narrow window, like a desktop zoomed to 300-400%", () =>
 
       test("signed in at load, Sign out takes focus above the tab bar", async ({ page }) => {
         await stubAuth(page, { "/api/me": OWNER });
-        const dialog = await openVoid(page);
+        const dialog = await openSignIn(page);
         const signOut = dialog.getByRole("button", { name: "Sign out" });
         await expect(signOut).toBeFocused();
         await expectSeen(signOut);
@@ -882,7 +882,7 @@ test.describe("a short, narrow window, like a desktop zoomed to 300-400%", () =>
       test("a fill before the form shows puts focus on Password, above the tab bar", async ({ page }) => {
         await stubAuth(page);
         const filledInert = await fillOnCheck(page);
-        const dialog = await openVoid(page);
+        const dialog = await openSignIn(page);
         const password = dialog.getByLabel("Password");
         await expect(password).toBeFocused();
         expect(await filledInert(), "filled while the form was inert").toBe(true);
@@ -894,7 +894,7 @@ test.describe("a short, narrow window, like a desktop zoomed to 300-400%", () =>
         page,
       }) => {
         const api = await stubAuth(page);
-        const dialog = await openVoid(page);
+        const dialog = await openSignIn(page);
         const bar = await tabBarTop(page);
         const focusedBottom = () =>
           page.evaluate(() => document.activeElement?.getBoundingClientRect().bottom ?? Number.POSITIVE_INFINITY);
@@ -920,7 +920,7 @@ test.describe("a short, narrow window, like a desktop zoomed to 300-400%", () =>
       test("a late /api/me 200 moves focus to Sign out above the tab bar", async ({ page }) => {
         await stubAuth(page);
         const late = await hold(page, "**/api/me", OWNER);
-        const dialog = await openVoid(page);
+        const dialog = await openSignIn(page);
         await expect(dialog.getByLabel("Email")).toBeFocused();
         late.release();
         const signOut = dialog.getByRole("button", { name: "Sign out" });

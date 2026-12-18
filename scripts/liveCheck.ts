@@ -210,7 +210,7 @@ export function cantSend(baseURL: string) {
   if (protocol === "http:" && !LOOPBACK_HOSTS.has(hostname)) {
     return (
       `This check would look ${hostname} up in DNS and send the password there over http, so nothing was sent.` +
-      ` Sign in at ${baseURL}/void in a browser instead.`
+      ` Sign in at ${baseURL}/sign-in in a browser instead.`
     );
   }
   return undefined;

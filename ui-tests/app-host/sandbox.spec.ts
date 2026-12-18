@@ -5,7 +5,7 @@ import { card, expectLanding, expectSandbox, signIn, test } from "./appHost";
 
 async function openSandbox(page: Page) {
   const member = await newMember();
-  await page.goto(`${APP}/void`);
+  await page.goto(`${APP}/sign-in`);
   await waitForSunPhase(page, "formed");
   await signIn(page, member);
   await expectLanding(page, member, "Member");
@@ -20,7 +20,7 @@ test("the sandbox's wordmark goes back to the landing", async ({ page }) => {
   await expectLanding(page, member, "Member");
 });
 
-test("the sandbox page sends a refused /api/me to /void, and says when sign-in is down", async ({ page }) => {
+test("the sandbox page sends a refused /api/me to /sign-in, and says when sign-in is down", async ({ page }) => {
   await openSandbox(page);
   for (const [status, code] of [
     [401, "signed_out"],
@@ -28,7 +28,7 @@ test("the sandbox page sends a refused /api/me to /void, and says when sign-in i
   ] as const) {
     await page.route(`${APP}/api/me`, (route) => route.fulfill({ status, json: { error: "Refused.", code } }));
     await page.reload();
-    await expect(page, `${status}`).toHaveURL(`${APP}/void`);
+    await expect(page, `${status}`).toHaveURL(`${APP}/sign-in`);
     await page.unroute(`${APP}/api/me`);
     await page.goto(`${APP}/sandbox`);
     await expect(page.getByRole("button", { name: "Sign out" })).toBeVisible();
@@ -58,9 +58,9 @@ test("a failed Sign out says so and stays, and Sign out works again after", asyn
     await page.unroute(`${APP}/api/auth/sign-out`);
   }
   await button.click();
-  await expect(page).toHaveURL(`${APP}/void`);
+  await expect(page).toHaveURL(`${APP}/sign-in`);
   for (const path of ["/sandbox", "/"]) {
     await page.goto(`${APP}${path}`);
-    await expect(page, path).toHaveURL(`${APP}/void`);
+    await expect(page, path).toHaveURL(`${APP}/sign-in`);
   }
 });

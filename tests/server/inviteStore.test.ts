@@ -190,10 +190,10 @@ describe("invite store (Postgres)", { skip: skipPostgres }, () => {
 });
 
 describe("invite links", () => {
-  test("the token rides in the fragment of /void, and only a well-formed one is read", () => {
+  test("the token rides in the fragment of /sign-in, and only a well-formed one is read", () => {
     const token = "a".repeat(16) + "B".repeat(16);
     const link = inviteLink("https://www.example.com", token);
-    assert.equal(link, `https://www.example.com/void#invite=${token}`);
+    assert.equal(link, `https://www.example.com/sign-in#invite=${token}`);
     assert.equal(readInviteFragment(new URL(link).hash), token);
     for (const hash of ["", "#", "#invite=", `#invite=${token}x`, `#invite=${token.slice(1)}-`, `#other=${token}`]) {
       assert.equal(readInviteFragment(hash), null, hash);

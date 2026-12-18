@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { hostRole } from "../hosts";
 import { useSiteStore } from "../state/store";
 
-/** The top bar's round button, as /void's back button on a phone: the base, its colours at rest, and its size on a phone. */
+/** The top bar's round button, as /sign-in's back button on a phone: the base, its colours at rest, and its size on a phone. */
 export const ROUND_BUTTON = {
   base:
     "flex items-center justify-center rounded-full border backdrop-blur-sm focus:outline-hidden focus-visible:ring-1 focus-visible:ring-white/60",
@@ -10,7 +10,7 @@ export const ROUND_BUTTON = {
   phone: "mt-3 h-11 w-11",
 };
 
-/** On the app host, its landing, which signed out is /void's sign-in; elsewhere, the overview. */
+/** On the app host, its landing, which signed out is /sign-in; elsewhere, the overview. */
 function goHome() {
   const state = useSiteStore.getState();
   if (hostRole(window.location).role !== "app") {

@@ -29,10 +29,10 @@ type SiteState = {
   degraded: boolean;
   blackHole: BlackHole;
   /**
-   * The app host's landing at "/", or at "/" or /void as it opens, while /api/me answers.
-   * It keeps the black hole open, but /void's way out still plays.
+   * The app host's landing at "/", or at "/" or /sign-in as it opens, while /api/me answers.
+   * It keeps the black hole open, but /sign-in's way out still plays.
    */
-  landing: { at: "/" | "/void" } | null;
+  landing: { at: "/" | "/sign-in" } | null;
   /** Counts the times a landing the browser kept showed again; each mounts the sign-in afresh, which checks /api/me. */
   landingRechecks: number;
   navigate: (view: View) => void;

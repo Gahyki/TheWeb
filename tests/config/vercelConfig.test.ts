@@ -82,7 +82,7 @@ const RESUME = { file: "/index.html" };
 const GATE = { fn: "/api" };
 const NOT_FOUND = { status: 404 };
 const RESUME_PATHS = ["/system", "/experience", "/thinking", "/github", "/contact", "/home"];
-const ANY_OTHER = ["/nope", "/contact/", "/void/", "/VOID", "/apiary", "/sandbox-assets/index-a1.js", "/assets/", "/index"];
+const ANY_OTHER = ["/nope", "/contact/", "/sign-in/", "/SIGN-IN", "/apiary", "/sandbox-assets/index-a1.js", "/assets/", "/index"];
 const API_FUNCTIONS = ["/api", "/api/contact", "/api/github", "/api/age", "/api/health"];
 const SIGN_IN_API = ["/api/auth/sign-in/email", "/api/auth/get-session", "/api/auth/register/check", "/api/me"];
 const STATIC_FILES = ["/assets/index-a1.js", "/favicon.svg", "/robots.txt"];
@@ -106,7 +106,7 @@ test("vercel.json has only the fields the model reads", () => {
   }
 });
 
-test("the model's filesystem is the build's: public/ holds only what /void needs, and api/me.ts is gone", () => {
+test("the model's filesystem is the build's: public/ holds only what /sign-in needs, and api/me.ts is gone", () => {
   assert.deepEqual([...PUBLIC_FILES].sort(), ["/favicon.svg", "/robots.txt"]);
   assert.deepEqual([...FUNCTIONS].sort(), [...API_FUNCTIONS].sort());
 });
@@ -125,22 +125,30 @@ for (const host of [SITE, PREVIEW]) {
     for (const path of [...SIGN_IN_API, "/api/x", "/api/sandbox-assets/x.js"]) {
       assert.deepEqual(serve(host, path).outcome, NOT_FOUND, path);
     }
-    for (const path of ["/", "/void", "/system", "/assets/index-a1.js", "/nope"]) {
+    for (const path of ["/", "/sign-in", "/system", "/assets/index-a1.js", "/nope"]) {
       assert.ok(!serve(host, path).headers.includes("X-Robots-Tag"), path);
     }
   });
 }
 
-test(`${SITE} sends /void to the app host; a preview keeps it, as the page does`, () => {
-  assert.deepEqual(serve(SITE, "/void").outcome, { redirect: 307, location: `https://${APP}/void` });
-  assert.deepEqual(serve(PREVIEW, "/void").outcome, RESUME);
+test(`${SITE} sends /sign-in to the app host's /sign-in; a preview keeps it, as the page does`, () => {
+  assert.deepEqual(serve(SITE, "/sign-in").outcome, { redirect: 307, location: `https://${APP}/sign-in` });
+  assert.deepEqual(serve(PREVIEW, "/sign-in").outcome, RESUME);
 });
 
-test(`${APP} sends every path but /void, the files /void needs and the API to the app host's gate`, () => {
+test("/void, where the sign-in used to be, gets what any other path gets on every host", () => {
+  for (const host of [SITE, APP, PREVIEW]) {
+    assert.deepEqual(serve(host, "/void"), serve(host, "/nope"), host);
+  }
+  assert.deepEqual(serve(SITE, "/void").outcome, RESUME);
+  assert.deepEqual(serve(APP, "/void").outcome, GATE);
+});
+
+test(`${APP} sends every path but /sign-in, the files /sign-in needs and the API to the app host's gate`, () => {
   for (const path of ["/", "/index.html", ...APP_PAGES.map((page) => page.path), ...ANY_OTHER]) {
     assert.deepEqual(serve(APP, path).outcome, GATE, path);
   }
-  assert.deepEqual(serve(APP, "/void").outcome, RESUME);
+  assert.deepEqual(serve(APP, "/sign-in").outcome, RESUME);
   for (const path of STATIC_FILES) {
     assert.deepEqual(serve(APP, path).outcome, { file: path }, path);
   }
@@ -157,7 +165,7 @@ test(`${APP} sends every path but /void, the files /void needs and the API to th
   for (const path of ["/api/x", "/api/sandbox-assets/x.js"]) {
     assert.deepEqual(serve(APP, path).outcome, NOT_FOUND, path);
   }
-  for (const path of ["/void", "/assets/index-a1.js", "/nope", "/sandbox-assets/index-a1.js"]) {
+  for (const path of ["/sign-in", "/assets/index-a1.js", "/nope", "/sandbox-assets/index-a1.js"]) {
     assert.ok(serve(APP, path).headers.includes("X-Robots-Tag"), path);
   }
   // Answered before vercel.json's headers, so the gate sets its own.
@@ -212,7 +220,7 @@ test("hashed files under /assets/ are kept a year on every host; every other pat
       assert.equal(cacheControl(host, path), "public, max-age=31536000, immutable", `${host}${path}`);
     }
     // Vercel's own default for these, public, max-age=0, must-revalidate, stays.
-    for (const path of ["/", "/index.html", "/void", "/system", "/experience", "/favicon.svg", "/robots.txt", "/nope", "/assets", "/assets/", ...API_FUNCTIONS]) {
+    for (const path of ["/", "/index.html", "/sign-in", "/system", "/experience", "/favicon.svg", "/robots.txt", "/nope", "/assets", "/assets/", ...API_FUNCTIONS]) {
       assert.equal(cacheControl(host, path), undefined, `${host}${path}`);
     }
   }
@@ -244,7 +252,7 @@ test("every page gets one CSP that keeps code same-origin; only www and app may 
   };
   const policies = new Set<string>();
   for (const host of [SITE, APP, PREVIEW]) {
-    for (const path of ["/", "/system", "/void", "/nope", "/contact/", "/assets/index-a1.js", "/favicon.svg"]) {
+    for (const path of ["/", "/system", "/sign-in", "/nope", "/contact/", "/assets/index-a1.js", "/favicon.svg"]) {
       const { outcome, headers, values } = serve(host, path);
       if (!("file" in outcome)) {
         continue;
@@ -264,5 +272,5 @@ test("every page gets one CSP that keeps code same-origin; only www and app may 
   assert.equal(policies.size, 1, "the hosts' policies differ only in connect-src");
 
   // The gate sends the app host's CSP with the landing, which vercel.json's headers don't reach.
-  assert.equal(SITE_CSP, serve(APP, "/void").values["Content-Security-Policy"]);
+  assert.equal(SITE_CSP, serve(APP, "/sign-in").values["Content-Security-Policy"]);
 });

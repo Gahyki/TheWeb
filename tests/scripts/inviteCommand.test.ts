@@ -65,7 +65,7 @@ describe("npm run owner:invite", () => {
     const token = tokenOf(said);
     assert.deepEqual(said, [
       `Invite for ${MEMBER} (member): works until ${printed(NOW + INVITE_TTL_MS)} (7 days), once.`,
-      `  ${ORIGIN}/void#invite=${token}`,
+      `  ${ORIGIN}/sign-in#invite=${token}`,
       `Send it yourself; anyone with the link can register as ${MEMBER}.`,
     ]);
     // The token shows once, inside the link, and is stored only as its hash.

@@ -1,4 +1,4 @@
-// The app host's landing at "/": the black hole, the account's cards and its Account button, in the page /void loads.
+// The app host's landing at "/": the black hole, the account's cards and its Account button, in the page /sign-in loads.
 import { hostRole } from "../../hosts";
 import { ROUTE_PATHS, ROUTE_TITLES, routeFromPath } from "../../router";
 import { useSiteStore } from "../../state/store";
@@ -11,7 +11,7 @@ const LANDING_TITLE = "Gahyki";
 const atLanding = () => useSiteStore.getState().landing?.at === LANDING_PATH;
 
 /**
- * The path main.tsx routes by. On the app host, "/" and /void, as the site's sun opens it too, and /void
+ * The path main.tsx routes by. On the app host, "/" and /sign-in, as the site's sun opens it too, and /sign-in
  * opened again in this page show the black hole with the landing's chrome, the wordmark alone, until /api/me
  * answers (SignInDialog caps the wait), so a signed-in account doesn't see the form or the resume's tabs
  * first; an invite link's registration ends that at once.
@@ -21,7 +21,7 @@ export function bootLanding(location: Location) {
   if (hostRole(location).role !== "app" || (!landing && routeFromPath(location.pathname) !== "blackHole")) {
     return location.pathname;
   }
-  useSiteStore.setState({ landing: { at: landing ? LANDING_PATH : "/void" } });
+  useSiteStore.setState({ landing: { at: landing ? LANDING_PATH : "/sign-in" } });
   subscribeRegistration(() => {
     if (shownRegistration() !== null && useSiteStore.getState().landing) {
       leaveLanding();
@@ -29,7 +29,7 @@ export function bootLanding(location: Location) {
   });
   useSiteStore.subscribe((state, previous) => {
     if (previous.blackHole === "off" && state.blackHole !== "off" && !state.landing && shownRegistration() === null) {
-      useSiteStore.setState({ landing: { at: "/void" } });
+      useSiteStore.setState({ landing: { at: "/sign-in" } });
     }
   });
   // Capture, so they run before App's handlers.
@@ -40,7 +40,7 @@ export function bootLanding(location: Location) {
 
 /**
  * Back, Forward, a new fragment or a page the browser kept: the landing keeps "/", and a kept one holds
- * and checks /api/me again, as the session may have ended meanwhile; otherwise "/" is /void's sign-in.
+ * and checks /api/me again, as the session may have ended meanwhile; otherwise "/" becomes /sign-in.
  */
 function keepLanding(event: PopStateEvent | PageTransitionEvent) {
   if ("persisted" in event && !event.persisted) {
@@ -59,7 +59,7 @@ function keepLanding(event: PopStateEvent | PageTransitionEvent) {
   }
 }
 
-/** Signed in on the app host: the landing takes /void's place, in this page and its history entry. */
+/** Signed in on the app host: the landing takes /sign-in's place, in this page and its history entry. */
 export function showLanding() {
   useSiteStore.setState({ landing: { at: LANDING_PATH } });
   if (window.location.pathname !== LANDING_PATH) {
@@ -68,7 +68,7 @@ export function showLanding() {
   document.title = LANDING_TITLE;
 }
 
-/** Signed out, or the check at load found no account in time: /void's sign-in, in place. */
+/** Signed out, or the check at load found no account in time: /sign-in, in place. */
 export function leaveLanding() {
   useSiteStore.setState({ landing: null });
   if (window.location.pathname !== ROUTE_PATHS.blackHole) {

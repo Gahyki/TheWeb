@@ -96,5 +96,5 @@ test("warm: resolves, and never rejects, where the browser can't watch for its a
   t.after(() => {
     globalThis.PerformanceObserver = real;
   });
-  await warm(`${APP}/void`);
+  await warm(`${APP}/sign-in`);
 });

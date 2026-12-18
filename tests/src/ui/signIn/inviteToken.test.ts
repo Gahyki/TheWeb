@@ -31,7 +31,7 @@ test("a held link's flow reads back, the same each time, until it is dropped, an
   const id = open(TOKEN);
   const flow = registrationFlowOf(id);
   assert.deepEqual(flow?.state, { step: "checking" });
-  assert.equal(registrationFlowOf(id), flow, "so a reopened /void goes on where it was");
+  assert.equal(registrationFlowOf(id), flow, "so a reopened /sign-in goes on where it was");
   assert.equal(registrationFlowOf(id + 1), null);
 
   dropInviteToken(id);

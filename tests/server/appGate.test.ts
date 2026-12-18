@@ -136,13 +136,13 @@ function assertGateHeaders(reply: Reply, label: string, csp = SANDBOX_CSP) {
 
 function assertToSignIn(reply: Reply, label: string) {
   assert.equal(reply.status, 302, label);
-  assert.equal(reply.headers.location, "/void", label);
+  assert.equal(reply.headers.location, "/sign-in", label);
   assert.equal(reply.headers["cache-control"], "no-store", label);
   assert.equal(reply.body, "", label);
   assertGateHeaders(reply, label);
 }
 
-const PAGES = ["/", "/sandbox", "/sandbox-assets/x.js", "/x", "/index.html", "/sandbox/", "/sandbox-assets/missing.js", "/system", "/apiary"];
+const PAGES = ["/", "/sandbox", "/sandbox-assets/x.js", "/x", "/index.html", "/sandbox/", "/sandbox-assets/missing.js", "/system", "/void", "/apiary"];
 /** Paths no page is at, for any account. */
 const NO_PAGE = [
   "/x",
@@ -154,6 +154,7 @@ const NO_PAGE = [
   "/Sandbox-Assets/x.js",
   "/sandbox-assets/missing.js",
   "/system",
+  "/sign-in",
   "/void",
   "/apiary",
 ];
@@ -196,7 +197,7 @@ describe("the gate", () => {
     await build.remove();
   });
 
-  test("sends anyone signed out to /void, with none of its files", async () => {
+  test("sends anyone signed out to /sign-in, with none of its files", async () => {
     for (const method of ["GET", "HEAD"]) {
       for (const path of PAGES) {
         for (const cookie of [undefined, "theme=dark"]) {
@@ -207,7 +208,7 @@ describe("the gate", () => {
     }
   });
 
-  test("sends every account /api/me refuses to /void, and lets in the owner, premium accounts and members", async (t) => {
+  test("sends every account /api/me refuses to /sign-in, and lets in the owner, premium accounts and members", async (t) => {
     t.mock.method(console, "warn", () => {});
     for (const account of REFUSED) {
       const cookie = signedIn(account);
@@ -297,10 +298,10 @@ describe("the gate", () => {
     }
   });
 
-  test("never redirects /void to itself, signed in or not", async () => {
+  test("never redirects /sign-in to itself, signed in or not", async () => {
     const cookie = signedIn({ role: "owner", email: OWNER_EMAIL });
     for (const headers of [{}, { cookie }] as Record<string, string>[]) {
-      const reply = await raw(api.baseUrl, "/void", { headers });
+      const reply = await raw(api.baseUrl, "/sign-in", { headers });
       assert.equal(reply.status, 404);
       assert.equal(reply.headers.location, undefined);
       assert.equal(reply.body, "Not found.");
@@ -360,7 +361,7 @@ describe("the gate", () => {
     }
   });
 
-  test("without its builds, still sends anyone signed out to /void, and is 503 for each missing one after the check", async () => {
+  test("without its builds, still sends anyone signed out to /sign-in, and is 503 for each missing one after the check", async () => {
     for (const path of ["/", "/sandbox", "/sandbox-assets/x.js"]) {
       assertToSignIn(await raw(unbuilt.baseUrl, path), path);
     }
@@ -444,7 +445,7 @@ describe("the gate when sign-in is down", () => {
         [off, sessionCookie("token-1")],
         [down, sessionCookie("token-1")],
       ] as const) {
-        for (const path of ["/", "/sandbox"]) {
+        for (const path of ["/", "/sandbox", "/void"]) {
           const reply = await raw(server.baseUrl, path, { headers: cookie ? { cookie } : {} });
           assert.equal(reply.status, 503, `${cookie} ${path}`);
           assert.equal(reply.body, "Sign-in is unavailable.", `${cookie} ${path}`);
@@ -525,7 +526,7 @@ describe("the gate after a real sign-in", () => {
     await build.remove();
   });
 
-  test("a password-only session is sent to /void; password and code open it; sign-out closes it", async () => {
+  test("a password-only session is sent to /sign-in; password and code open it; sign-out closes it", async () => {
     const passwordOnly = await post("/sign-in/email", { email: OWNER_EMAIL, password: OWNER_PASSWORD });
     assert.equal(passwordOnly.status, 200);
     assertToSignIn(await page(cookieHeader(cookiesOf(passwordOnly))), "password only");

@@ -70,17 +70,17 @@ async function expectProminentHeading(page: Page, px: number) {
   await expect(heading, "its glow").not.toHaveCSS("text-shadow", "none");
 }
 
-async function openVoid(page: Page) {
-  await page.goto(`${APP}/void`);
+async function openSignIn(page: Page) {
+  await page.goto(`${APP}/sign-in`);
   await waitForSunPhase(page, "formed");
 }
 
-test("after the code, the landing takes /void's place in the same page, focused on the Apps heading; Enter, Escape and the wordmark keep it, and Sign out from the Account panel brings back /void's form there", async ({
+test("after the code, the landing takes /sign-in's place in the same page, focused on the Apps heading; Enter, Escape and the wordmark keep it, and Sign out from the Account panel brings back /sign-in's form there", async ({
   page,
 }) => {
   const member = await newMember();
   const loads = documentLoads(page);
-  await openVoid(page);
+  await openSignIn(page);
   await markDocument(page);
   await signIn(page, member);
   await expectLanding(page, member, "Member");
@@ -96,7 +96,7 @@ test("after the code, the landing takes /void's place in the same page, focused 
   await waitForSunPhase(page, "formed");
 
   await (await openAccount(page)).getByRole("button", { name: "Sign out" }).click();
-  await expect(page).toHaveURL(`${APP}/void`);
+  await expect(page).toHaveURL(`${APP}/sign-in`);
   await expect(signInForm(page).getByLabel("Password")).toBeFocused();
   await expect(signInForm(page).getByLabel("Email")).toHaveValue(member.email);
   await expect(signInForm(page).getByRole("status")).toHaveText("Signed out.");
@@ -105,18 +105,18 @@ test("after the code, the landing takes /void's place in the same page, focused 
   await expect(accountButton(page)).toHaveCount(0);
   await expect(page).toHaveTitle("Sign in — Jason Kim");
   expect(await sameDocument(page), "the same page").toBe(true);
-  expect(loads, "one page load").toEqual([`${APP}/void`]);
+  expect(loads, "one page load").toEqual([`${APP}/sign-in`]);
 
   await page.goto(`${APP}/`);
-  await expect(page).toHaveURL(`${APP}/void`);
+  await expect(page).toHaveURL(`${APP}/sign-in`);
 });
 
-for (const path of ["/", "/void"]) {
+for (const path of ["/", "/sign-in"]) {
   test(`signed in and loaded at ${path}, the page shows only the wordmark while /api/me answers, then the Account button and the cards in one frame, which hold still`, async ({
     page,
   }) => {
     const member = await newMember();
-    await openVoid(page);
+    await openSignIn(page);
     await signIn(page, member);
     await expectLanding(page, member, "Member");
 
@@ -181,9 +181,9 @@ for (const path of ["/", "/void"]) {
   });
 }
 
-test("if the session is gone when the landing checks /api/me, it shows /void's sign-in in its place", async ({ page }) => {
+test("if the session is gone when the landing checks /api/me, it shows /sign-in's form in its place", async ({ page }) => {
   const member = await newMember();
-  await openVoid(page);
+  await openSignIn(page);
   await signIn(page, member);
   await expectLanding(page, member, "Member");
 
@@ -191,7 +191,7 @@ test("if the session is gone when the landing checks /api/me, it shows /void's s
   await page.route(`${APP}/api/me`, (route) => route.fulfill({ status: 401, json: { error: "Sign in to continue.", code: "signed_out" } }));
   const loads = documentLoads(page);
   await page.goto(`${APP}/`);
-  await expect(page).toHaveURL(`${APP}/void`);
+  await expect(page).toHaveURL(`${APP}/sign-in`);
   await waitForSunPhase(page, "formed");
   await expect(signInForm(page).getByLabel("Email")).toBeVisible();
   await expect(page.getByRole("navigation", { name: "Sections" })).toBeVisible();
@@ -200,19 +200,19 @@ test("if the session is gone when the landing checks /api/me, it shows /void's s
   expect(loads, "one page load").toEqual([`${APP}/`]);
 });
 
-test("signed out, / goes to /void, whose wordmark keeps the sign-in", async ({ page }) => {
+test("signed out, / goes to /sign-in, whose wordmark keeps the sign-in", async ({ page }) => {
   await page.goto(`${APP}/`);
-  await expect(page).toHaveURL(`${APP}/void`);
+  await expect(page).toHaveURL(`${APP}/sign-in`);
   await waitForSunPhase(page, "formed");
   await markDocument(page);
   await wordmark(page).click();
   await page.waitForTimeout(1_000);
-  await expect(page).toHaveURL(`${APP}/void`);
+  await expect(page).toHaveURL(`${APP}/sign-in`);
   await expect(signInForm(page).getByLabel("Email")).toBeVisible();
   expect(await sameDocument(page), "the same page").toBe(true);
 });
 
-test("signed out at /void, the form and the resume's tabs show once /api/me answers, with the wordmark in place; meanwhile screen readers hear that it checks", async ({
+test("signed out at /sign-in, the form and the resume's tabs show once /api/me answers, with the wordmark in place; meanwhile screen readers hear that it checks", async ({
   page,
 }) => {
   let release = () => {};
@@ -223,7 +223,7 @@ test("signed out at /void, the form and the resume's tabs show once /api/me answ
     await held;
     await route.continue();
   });
-  await openVoid(page);
+  await openSignIn(page);
   await expect(signInForm(page)).toHaveAttribute("inert", "");
   await expect(page.getByRole("navigation", { name: "Sections" })).toHaveCount(0);
   await expect.poll(() => readableText(page), { message: "the hold's status, outside the inert form" }).toContain(CHECKING);
@@ -235,18 +235,18 @@ test("signed out at /void, the form and the resume's tabs show once /api/me answ
   await expect(page.getByRole("navigation", { name: "Sections" })).toBeVisible();
   expect(await wordmark(page).boundingBox(), "the wordmark where the hold's chrome had it").toEqual(wordmarkBox);
   expect(await readableText(page)).not.toContain(CHECKING);
-  await expect(page).toHaveURL(`${APP}/void`);
+  await expect(page).toHaveURL(`${APP}/sign-in`);
   await page.keyboard.press("Escape");
   // The sun re-forms on the app host first (transitions.spec.ts).
   await expect(page).toHaveURL(`${SITE}/system`, { timeout: 30_000 });
 });
 
-test("if /api/me doesn't answer in time, /void shows its form and the resume's tabs, and a later answer with an account still goes on to the landing", async ({
+test("if /api/me doesn't answer in time, /sign-in shows its form and the resume's tabs, and a later answer with an account still goes on to the landing", async ({
   page,
 }) => {
   test.setTimeout(120_000);
   const member = await newMember();
-  await openVoid(page);
+  await openSignIn(page);
   await signIn(page, member);
   await expectLanding(page, member, "Member");
 
@@ -259,20 +259,20 @@ test("if /api/me doesn't answer in time, /void shows its form and the resume's t
     await route.continue();
   });
   const loads = documentLoads(page);
-  await page.goto(`${APP}/void`);
+  await page.goto(`${APP}/sign-in`);
   await expect(signInForm(page)).toHaveAttribute("inert", "");
   // A ceiling: the cap runs on GSAP's clock, which slow frames hold back.
   await expect(signInForm(page).getByLabel("Email")).toBeFocused({ timeout: 90_000 });
   await expect(page.getByRole("navigation", { name: "Sections" })).toBeVisible();
   await expect(cards(page)).toHaveCount(0);
-  await expect(page).toHaveURL(`${APP}/void`);
+  await expect(page).toHaveURL(`${APP}/sign-in`);
 
   release();
   await expectLanding(page, member, "Member");
-  expect(loads, "one page load").toEqual([`${APP}/void`]);
+  expect(loads, "one page load").toEqual([`${APP}/sign-in`]);
 });
 
-test("an invite link opened while /void's check runs shows its registration with the resume's tabs, and its Sign in shows the form", async ({
+test("an invite link opened while /sign-in's check runs shows its registration with the resume's tabs, and its Sign in shows the form", async ({
   page,
 }) => {
   const invite = await newInvite();
@@ -286,7 +286,7 @@ test("an invite link opened while /void's check runs shows its registration with
     // The check that was held ends with its dialog, so its request may be gone.
     await route.continue().catch(() => {});
   });
-  await openVoid(page);
+  await openSignIn(page);
   await expect(signInForm(page)).toHaveAttribute("inert", "");
   await page.evaluate((token) => {
     window.location.hash = `invite=${token}`;
@@ -294,7 +294,7 @@ test("an invite link opened while /void's check runs shows its registration with
   const dialog = page.getByRole("dialog", { name: "Create account" });
   await expect(dialog.getByLabel("Email")).toHaveValue(invite.email);
   await expect(page.getByRole("navigation", { name: "Sections" })).toBeVisible();
-  await expect(page).toHaveURL(`${APP}/void`);
+  await expect(page).toHaveURL(`${APP}/sign-in`);
   // Past the 5 s cap of the check the registration ended.
   await page.waitForTimeout(8_000);
   await expect(page).toHaveTitle("Create account — Jason Kim");
@@ -309,17 +309,17 @@ test("an invite link opened while /void's check runs shows its registration with
   await expectLanding(page, invite, "Member");
 });
 
-test("Back and Forward keep the landing at /, past the pages a held registration opened in place, and signed out, / is /void", async ({
+test("Back and Forward keep the landing at /, past the pages a held registration opened in place, and signed out, / is /sign-in", async ({
   page,
 }) => {
   const invite = await newInvite();
   const password = "a long passphrase for the app host";
-  await page.goto(`${APP}/void#invite=${invite.token}`);
+  await page.goto(`${APP}/sign-in#invite=${invite.token}`);
   await waitForSunPhase(page, "formed");
   await page.keyboard.press("Escape");
   await expect(page).toHaveURL(`${APP}/system`);
   await wordmark(page).click();
-  await expect(page).toHaveURL(`${APP}/void`);
+  await expect(page).toHaveURL(`${APP}/sign-in`);
   await waitForSunPhase(page, "formed");
   const key = await register(page, invite, password);
   await page.getByRole("dialog", { name: "Create account" }).getByRole("button", { name: "Sign in" }).click();
@@ -335,21 +335,21 @@ test("Back and Forward keep the landing at /, past the pages a held registration
   await expectLanding(page, invite, "Member");
 
   await (await openAccount(page)).getByRole("button", { name: "Sign out" }).click();
-  await expect(page).toHaveURL(`${APP}/void`);
-  // The entry the landing left ahead is "/", which signed out is /void's sign-in.
+  await expect(page).toHaveURL(`${APP}/sign-in`);
+  // The entry the landing left ahead is "/", which signed out is /sign-in.
   await page.goForward();
-  await expect(page).toHaveURL(`${APP}/void`);
+  await expect(page).toHaveURL(`${APP}/sign-in`);
   await expect(signInForm(page).getByLabel("Email")).toBeVisible();
   await page.waitForTimeout(1_000);
-  await expect(page).toHaveURL(`${APP}/void`);
+  await expect(page).toHaveURL(`${APP}/sign-in`);
   expect(await sameDocument(page), "the same page").toBe(true);
 });
 
-test("a landing the browser kept checks /api/me again when shown: still signed in, it stays at / with the Account panel closed; signed out meanwhile, it shows /void's form, hiding the account while it checks", async ({
+test("a landing the browser kept checks /api/me again when shown: still signed in, it stays at / with the Account panel closed; signed out meanwhile, it shows /sign-in's form, hiding the account while it checks", async ({
   page,
 }) => {
   const member = await newMember();
-  await openVoid(page);
+  await openSignIn(page);
   await signIn(page, member);
   await expectLanding(page, member, "Member");
   await markDocument(page);
@@ -378,14 +378,14 @@ test("a landing the browser kept checks /api/me again when shown: still signed i
   await expect(cards(page)).toHaveCount(0);
   await expect(page).toHaveURL(`${APP}/`);
   release();
-  await expect(page).toHaveURL(`${APP}/void`);
+  await expect(page).toHaveURL(`${APP}/sign-in`);
   await expect(signInForm(page).getByLabel("Email")).toBeFocused();
   await expect(page.getByRole("navigation", { name: "Sections" })).toBeVisible();
   await expect(page).toHaveTitle("Sign in — Jason Kim");
   expect(await sameDocument(page), "the same page").toBe(true);
 });
 
-test("Escape while /void's check runs plays the way out, with the resume's chrome back", async ({ page }) => {
+test("Escape while /sign-in's check runs plays the way out, with the resume's chrome back", async ({ page }) => {
   let release = () => {};
   const held = new Promise<void>((resolve) => {
     release = resolve;
@@ -395,7 +395,7 @@ test("Escape while /void's check runs plays the way out, with the resume's chrom
     // The check ends with its dialog, so its request may be gone.
     await route.continue().catch(() => {});
   });
-  await openVoid(page);
+  await openSignIn(page);
   await expect(signInForm(page)).toHaveAttribute("inert", "");
   const asked = await keep(page, `${SITE}/system`);
   await page.keyboard.press("Escape");
@@ -404,11 +404,11 @@ test("Escape while /void's check runs plays the way out, with the resume's chrom
   release();
 });
 
-test("signed in, back at /void in the same page after Escape during its check, the page holds the form and the resume's tabs again until /api/me answers, then the landing", async ({
+test("signed in, back at /sign-in in the same page after Escape during its check, the page holds the form and the resume's tabs again until /api/me answers, then the landing", async ({
   page,
 }) => {
   const member = await newMember();
-  await openVoid(page);
+  await openSignIn(page);
   await signIn(page, member);
   await expectLanding(page, member, "Member");
 
@@ -421,7 +421,7 @@ test("signed in, back at /void in the same page after Escape during its check, t
     // The first check ends with its dialog, so its request may be gone.
     await route.continue().catch(() => {});
   });
-  await openVoid(page);
+  await openSignIn(page);
   await markDocument(page);
   await expect(signInForm(page)).toHaveAttribute("inert", "");
   const asked = await keep(page, `${SITE}/system`);
@@ -430,7 +430,7 @@ test("signed in, back at /void in the same page after Escape during its check, t
   await expect(page.getByRole("navigation", { name: "Sections" })).toBeVisible();
   await wordmark(page).click();
   await waitForSunPhase(page, "formed");
-  await expect(page).toHaveURL(`${APP}/void`);
+  await expect(page).toHaveURL(`${APP}/sign-in`);
   await expect(signInForm(page)).toHaveAttribute("inert", "");
   await expect(page.getByRole("navigation", { name: "Sections" })).toHaveCount(0);
   await page.waitForTimeout(1_000);
@@ -446,7 +446,7 @@ test("the card sits under the Apps heading, clear of the black hole: from the he
   page,
 }) => {
   const member = await newMember();
-  await openVoid(page);
+  await openSignIn(page);
   await signIn(page, member);
   await expectLanding(page, member, "Member");
   const heading = appsHeading(page);
@@ -477,7 +477,7 @@ test("the card sits under the Apps heading, clear of the black hole: from the he
 
 test("under forced colors, the landing's card and wordmark keep a focus outline", async ({ page }) => {
   const member = await newMember();
-  await openVoid(page);
+  await openSignIn(page);
   await signIn(page, member);
   await expectLanding(page, member, "Member");
   await page.emulateMedia({ forcedColors: "active" });
@@ -521,7 +521,7 @@ async function answerMenu(page: Page, menu: unknown) {
 
 test("the cards follow /api/me's menu, in its order, and a menu in the old shape shows no Apps", async ({ page }) => {
   const member = await newMember();
-  await openVoid(page);
+  await openSignIn(page);
   await signIn(page, member);
   await expectLanding(page, member, "Member");
 
@@ -546,16 +546,16 @@ test("the cards follow /api/me's menu, in its order, and a menu in the old shape
   await expect(page.getByRole("navigation")).toHaveCount(0);
 });
 
-test("with a registration held on a resume page, the app host's wordmark reopens it at /void, not the site, with the resume's tabs", async ({
+test("with a registration held on a resume page, the app host's wordmark reopens it at /sign-in, not the site, with the resume's tabs", async ({
   page,
 }) => {
   const invite = await newInvite();
-  await page.goto(`${APP}/void#invite=${invite.token}`);
+  await page.goto(`${APP}/sign-in#invite=${invite.token}`);
   await waitForSunPhase(page, "formed");
   await page.keyboard.press("Escape");
   await expect(page).toHaveURL(`${APP}/system`);
   await wordmark(page).click();
-  await expect(page).toHaveURL(`${APP}/void`);
+  await expect(page).toHaveURL(`${APP}/sign-in`);
   await waitForSunPhase(page, "formed");
   await expect(page.getByRole("dialog", { name: "Create account" }).getByLabel("Email")).toHaveValue(invite.email);
   await expect(page.getByRole("navigation", { name: "Sections" })).toBeVisible();
@@ -575,7 +575,7 @@ for (const [device, viewport, beside, headingPx] of [
       page,
     }) => {
       const member = await newMember();
-      await openVoid(page);
+      await openSignIn(page);
       await markDocument(page);
       await signIn(page, member);
       await expectLanding(page, member, "Member");
@@ -620,7 +620,7 @@ for (const [device, viewport, beside, headingPx] of [
       page,
     }) => {
       const member = await newMember();
-      await openVoid(page);
+      await openSignIn(page);
       await signIn(page, member);
       await expectLanding(page, member, "Member");
       await answerMenu(page, EVERY_APP);
@@ -662,7 +662,7 @@ for (const [size, viewport, columns] of [
         page,
       }) => {
         const member = await newMember();
-        await openVoid(page);
+        await openSignIn(page);
         await signIn(page, member);
         await expectLanding(page, member, "Member");
         if (menu.length > 1) {
@@ -724,7 +724,7 @@ test("at each desktop width where the cards are narrowest, from 769px, every pag
   page,
 }) => {
   const member = await newMember();
-  await openVoid(page);
+  await openSignIn(page);
   await signIn(page, member);
   await expectLanding(page, member, "Member");
   await answerMenu(page, EVERY_APP);
@@ -760,8 +760,8 @@ test("at each desktop width where the cards are narrowest, from 769px, every pag
 test.describe("on a full HD desktop 1920x1080", () => {
   test.use({ viewport: { width: 1920, height: 1080 } });
 
-  test("signed out, /void's form keeps the sign-in's column, not the landing's: 576px wide at the right edge", async ({ page }) => {
-    await openVoid(page);
+  test("signed out, /sign-in's form keeps its own column, not the landing's: 576px wide at the right edge", async ({ page }) => {
+    await openSignIn(page);
     const form = signInForm(page);
     await expect(form).not.toHaveAttribute("inert");
     await expect(form.getByLabel("Email")).toBeFocused();
@@ -783,7 +783,7 @@ for (const [device, viewport, touch] of [
       page,
     }) => {
       const member = await newMember();
-      await openVoid(page);
+      await openSignIn(page);
       await signIn(page, member);
       await expectLanding(page, member, "Member");
       await answerMenu(page, FOUR_APPS);
@@ -816,7 +816,7 @@ test.describe("full motion", () => {
   }) => {
     test.setTimeout(120_000);
     const member = await newMember();
-    await openVoid(page);
+    await openSignIn(page);
     await signIn(page, member);
     await expectLanding(page, member, "Member");
 
@@ -871,7 +871,7 @@ test.describe("full motion", () => {
   }) => {
     test.setTimeout(120_000);
     const member = await newMember();
-    await openVoid(page);
+    await openSignIn(page);
     await signIn(page, member);
     await expectLanding(page, member, "Member");
 

@@ -643,7 +643,7 @@ describe("the live check", () => {
     const { sent, fetch } = client({ answer: () => new Response(null, { status: 404 }) });
     const refused =
       "This check would look app.localhost up in DNS and send the password there over http, so nothing was sent." +
-      " Sign in at http://app.localhost:4176/void in a browser instead.";
+      " Sign in at http://app.localhost:4176/sign-in in a browser instead.";
     assert.equal(await check("http://app.localhost:4176", { fetch }), refused);
     // Says so before it asks anything.
     assert.deepEqual(await report("http://app.localhost:4176", { fetch }), {
@@ -883,7 +883,7 @@ describe("owner:create, owner:reset and owner:check, against production", () => 
     assert.deepEqual(reset.sent, []);
     assert.deepEqual(reset.log, [
       "\nThe live check didn't run. This check would look app.localhost up in DNS and send the password there over http," +
-        " so nothing was sent. Sign in at http://app.localhost:4176/void in a browser instead.",
+        " so nothing was sent. Sign in at http://app.localhost:4176/sign-in in a browser instead.",
       "Setup itself finished, so keep the backup codes above and the new authenticator entry.",
       closing(reset.secret),
     ]);

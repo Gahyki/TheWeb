@@ -21,7 +21,7 @@ function useRouterSync() {
       if (route !== routeOf(previous)) {
         // Scrolling, Back/Forward and the no-WebGL switch replace the entry; clicks and keys add one.
         const replace = state.viewSource === "scroll" || traversing || (state.degraded && !previous.degraded);
-        // The app host serves only /void, and the site the rest: the way to the other plays here first.
+        // The app host serves only /sign-in, and the site the rest: the way to the other plays here first.
         if (handOff(route, replace)) {
           return;
         }

@@ -1,7 +1,7 @@
 # Versions read from Maven Central's maven-metadata.xml on 2026-12-17.
 [versions]
 # Kotlin is the version the Spring Boot 4.2.1 BOM manages.
-kotlin = "2.4.21"
+kotlin = "2.5.0"
 spring-boot = "4.2.1"
 graalvm-native = "1.1.21"
 bouncycastle = "1.87"

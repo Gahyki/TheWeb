@@ -1,5 +1,5 @@
 import { expect } from "@playwright/test";
-import { inviteLink } from "../../server/registrationContract";
+import { inviteLink } from "../../src/contract/registration";
 import { forLocalPair, holdsOn, vercelDestination } from "../../src/hosts";
 import vercel from "../../vercel.json" with { type: "json" };
 import { type Pose, recordSunFrames, type Sun, tab, waitForArrival, waitForSunPhase } from "../helpers";

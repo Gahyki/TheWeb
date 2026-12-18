@@ -156,12 +156,12 @@ describe("the code step", () => {
   });
 
   test("a wrong code, either kind, stays at the code step and marks the code", async () => {
-    for (const [typed, url, code] of [
-      ["123456", TOTP_URL, "INVALID_CODE"],
-      ["AbCdE-12345", BACKUP_URL, "INVALID_BACKUP_CODE"],
+    for (const [typed, url, code, error] of [
+      ["123456", TOTP_URL, "INVALID_CODE", MESSAGES.WRONG_CODE],
+      ["AbCdE-12345", BACKUP_URL, "INVALID_BACKUP_CODE", MESSAGES.WRONG_BACKUP_CODE],
     ] as const) {
       const { flow } = await atCodeStep({ [`POST ${url}`]: refused(401, code) });
-      const expected = { step: "code", error: MESSAGES.WRONG_CODE, invalid: "code" };
+      const expected = { step: "code", error, invalid: "code" };
       assert.deepEqual(await flow.verify(typed), expected, code);
       assert.deepEqual(flow.state, expected, code);
     }

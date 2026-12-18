@@ -32,10 +32,16 @@ test("the sandbox builds to its own page and sandbox-assets/, with nothing from 
     names.filter((name) => name !== "index.html" && !name.startsWith("sandbox-assets/")),
     [],
   );
+  // The gate serves only these (GateBuild's ASSET_NAME and typeOf): any other file would be a silent 404 there.
+  assert.deepEqual(
+    names.filter((name) => name.startsWith("sandbox-assets/") && !/^sandbox-assets\/[A-Za-z0-9][A-Za-z0-9._-]*\.(js|css)$/.test(name)),
+    [],
+  );
   const modules = modulesOf(files);
   assert.ok(modules.some((id) => id.startsWith(`${root}sandbox/`)));
+  // The shared contract (src/contract/, no imports) is the only part of src/ it may take.
   assert.deepEqual(
-    modules.filter((id) => id.startsWith(`${root}src/`)),
+    modules.filter((id) => id.startsWith(`${root}src/`) && !id.startsWith(`${root}src/contract/`)),
     [],
   );
   assert.deepEqual(

@@ -34,15 +34,16 @@ export default defineConfig({
     // The site and app hosts apart, as vercel.json splits them, with a real sign-in and the app host's gate.
     ...(runsAppHost ? [{ name: "app-host", testMatch: "ui-tests/app-host/**/*.spec.ts", use: { baseURL: APP } }] : []),
   ],
-  // The API runs for real so wiring.spec.ts and prod.spec.ts can exercise
+  // The Kotlin API runs for real so wiring.spec.ts and prod.spec.ts can exercise
   // the Vite→API proxy path; all other specs stub /api/* with page.route().
+  // It needs `npm run build:api` first, and Java 25.
   webServer: [
     {
-      command: "npm run dev:api",
+      command: "npm run start:api",
       url: "http://127.0.0.1:3001/api/health",
       // Pin against ambient PORT/.env overrides desyncing the server from
-      // the health-check URL and the Vite proxy.
-      env: { PORT: "3001" },
+      // the health-check URL and the Vite proxy, whose changeOrigin sends Host 127.0.0.1.
+      env: { PORT: "3001", ALLOWED_HOSTS: "127.0.0.1" },
       reuseExistingServer: !process.env.CI,
       timeout: 30_000,
     },
@@ -66,11 +67,14 @@ export default defineConfig({
     ...(runsAppHost
       ? [
           {
-            command: "npm run build:sandbox && tsx ui-tests/app-host/server.ts",
+            // The real app with its own fresh database on TEST_DATABASE_URL's server (see the app-host group in README.md).
+            command: "npm run build:sandbox && java -cp 'backend/build/test-server/lib/*' com.gahyki.theweb.fixture.AppHostFixtureKt",
             url: `http://127.0.0.1:${API_PORT}/api/health`,
             // Fresh accounts each run.
             reuseExistingServer: false,
             timeout: 120_000,
+            // Time to drop its database.
+            gracefulShutdown: { signal: "SIGTERM" as const, timeout: 10_000 },
           },
           {
             // Its own outDir, so it never races the prod project's dist; --bypass-lock lets both

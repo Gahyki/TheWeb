@@ -259,14 +259,14 @@ test("a wrong code says so, in the alert and to the Code field and Verify, and s
   await toCodeStep(dialog);
   await submitCode(dialog, "123456");
 
-  await expect(dialog.getByRole("alert")).toHaveText("Wrong code.");
+  await expect(dialog.getByRole("alert")).toHaveText("Wrong code, or one already used: wait for the next code.");
   const code = dialog.getByLabel("Code");
   await expect(code).toHaveAttribute("aria-invalid", "true");
   await expect(code).toBeFocused();
   expect(await selection(code), "the code is selected").toEqual([0, 6]);
-  await expect(code).toHaveAccessibleDescription(`Wrong code. ${CODE_SHAPE}`);
+  await expect(code).toHaveAccessibleDescription(`Wrong code, or one already used: wait for the next code. ${CODE_SHAPE}`);
   await expect(dialog.getByRole("button")).toHaveText(["Verify"]);
-  await expect(dialog.getByRole("button", { name: "Verify" })).toHaveAccessibleDescription("Wrong code.");
+  await expect(dialog.getByRole("button", { name: "Verify" })).toHaveAccessibleDescription("Wrong code, or one already used: wait for the next code.");
   expect(api.sent.at(-1)).toEqual({ method: "POST", path: TOTP, type: "application/json", body: { code: "123456" } });
 });
 
@@ -311,7 +311,7 @@ test("a backup code goes to verify-backup-code exactly as typed, and signs in; a
   expect(api.sent.length, "nothing sent").toBe(before);
 
   await submitCode(dialog, "AbCdE-00000");
-  await expect(alert).toHaveText("Wrong code.");
+  await expect(alert).toHaveText("Wrong code, or one already used.");
 
   api.replies[BACKUP] = { status: 200, json: { token: "session-token", user: { email: EMAIL } } };
   api.replies["/api/me"] = OWNER;
@@ -591,7 +591,7 @@ test("a refused field leaves focus where the owner moved it while the reply was 
   await expect(status).toHaveText("Signing in…");
   await page.keyboard.type("7");
   typed.release();
-  await expect(dialog.getByRole("alert")).toHaveText("Wrong code.");
+  await expect(dialog.getByRole("alert")).toHaveText("Wrong code, or one already used: wait for the next code.");
   await settle(page);
   await expect(code).toBeFocused();
   await expect(code).toHaveValue("1234567");
@@ -644,7 +644,7 @@ test("a code step reached after focus left the dialog leaves it there and tells 
   await expect(status).toHaveText("Signing in…");
   await experience.focus();
   wrong.release();
-  await expect(dialog.getByRole("alert")).toHaveText("Wrong code.");
+  await expect(dialog.getByRole("alert")).toHaveText("Wrong code, or one already used: wait for the next code.");
   await settle(page);
   await expect(status, "the same step").toHaveText("");
   await expect(experience).toBeFocused();

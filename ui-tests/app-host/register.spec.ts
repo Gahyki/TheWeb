@@ -1,8 +1,7 @@
 import { expect } from "@playwright/test";
-import { totpCode } from "../../tests/helpers/totp";
 import { waitForSunPhase } from "../helpers";
 import { APP, newInvite, newPremiumInvite, SITE } from "./accounts";
-import { accountButton, card, expectLanding, expectSandbox, openAccount, register, signIn, test } from "./appHost";
+import { accountButton, card, expectLanding, expectSandbox, openAccount, register, signIn, test, verifyCode } from "./appHost";
 
 test("a real invite registers, shows the backup codes until Sign in, then signs in to the landing", async ({ page }) => {
   const invite = await newInvite();
@@ -23,8 +22,8 @@ test("a real invite registers, shows the backup codes until Sign in, then signs 
   await expect(form.getByLabel("Email")).toHaveValue(invite.email);
   await form.getByLabel("Password").fill(password);
   await form.getByRole("button", { name: "Sign in" }).click();
-  await form.getByLabel("Code", { exact: true }).fill(totpCode(key));
-  await form.getByRole("button", { name: "Verify" }).click();
+  // The code registration took works once; this is the next one.
+  await verifyCode(page, key);
   await expectLanding(page, invite, "Member");
 });
 

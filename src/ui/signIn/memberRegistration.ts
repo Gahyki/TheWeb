@@ -13,7 +13,7 @@ import {
   type RegisterErrorCode,
   setupKeyOf,
   TOTP_CODE,
-} from "../../../server/registrationContract.js";
+} from "../../contract/registration.js";
 import { oneAtATime, post, type Reply, type Send, tooMany } from "./requests.js";
 
 export type RegistrationState =
@@ -39,6 +39,7 @@ const said = (code: RegisterErrorCode) => REGISTER_ERRORS[code].message;
 export const REGISTER_MESSAGES = {
   UNAVAILABLE: "Registration is unavailable.",
   PASSWORD_LENGTH: `Use ${PASSWORD_MIN_LENGTH} to ${PASSWORD_MAX_LENGTH} characters.`,
+  PASSWORD_CHARACTERS: "Leave out tabs and other control characters.",
   PASSWORDS_DIFFER: "The passwords don't match.",
   CODE_SHAPE: "Enter the 6-digit code from the app.",
   INVALID_INVITE: said("INVALID_INVITE"),
@@ -53,6 +54,23 @@ export const REGISTER_MESSAGES = {
     "Your last try may have created your account. Try signing in. " +
     "Its backup codes weren't shown, so ask for a new invite to get new ones.",
 } as const;
+
+/** The backend's rule for a new password: no C0 or C1 control, no unpaired surrogate and no U+FFFD. */
+export function acceptableNewPassword(password: string) {
+  for (let i = 0; i < password.length; i++) {
+    const unit = password.charCodeAt(i);
+    if (unit >= 0xd800 && unit <= 0xdbff) {
+      const next = password.charCodeAt(i + 1);
+      if (!(next >= 0xdc00 && next <= 0xdfff)) {
+        return false;
+      }
+      i++;
+    } else if ((unit >= 0xdc00 && unit <= 0xdfff) || unit < 0x20 || (unit >= 0x7f && unit <= 0x9f) || unit === 0xfffd) {
+      return false;
+    }
+  }
+  return true;
+}
 
 /** The answers that end the invite, at any step: what each says. */
 const ENDINGS: Readonly<Record<string, string>> = {
@@ -146,6 +164,10 @@ export function createMemberRegistration(
       from("password", async ({ email }) => {
         if (typed.length < PASSWORD_MIN_LENGTH || typed.length > PASSWORD_MAX_LENGTH) {
           return { step: "password", email, error: REGISTER_MESSAGES.PASSWORD_LENGTH, invalid: "password" };
+        }
+        // The server refuses these in a new password, and a retry would send the same one.
+        if (!acceptableNewPassword(typed)) {
+          return { step: "password", email, error: REGISTER_MESSAGES.PASSWORD_CHARACTERS, invalid: "password" };
         }
         if (typed !== repeat) {
           return { step: "password", email, error: REGISTER_MESSAGES.PASSWORDS_DIFFER, invalid: "repeat" };

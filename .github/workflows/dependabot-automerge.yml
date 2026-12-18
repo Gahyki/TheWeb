@@ -5,7 +5,8 @@ name: Dependabot auto-merge
 # merge-before-green race and no need for branch protection or the
 # repo-level auto-merge setting. Scoped to low-risk groups: the
 # minor-and-patch npm group and grouped GitHub Actions bumps, majors
-# included. npm majors and the auth group wait for review.
+# included. npm majors, lean-qr (its totp-qr group) and every Gradle
+# (backend-security included) and Docker update wait for review.
 on:
   workflow_run:
     workflows: [CI]

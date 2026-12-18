@@ -1,14 +1,23 @@
 import type { IncomingMessage } from "node:http";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
-import { defineConfig, type Plugin } from "vite";
-import { forLocalPair, HOST_PAIRS, holdsOn, hostRole, vercelDestination, vercelSource } from "./src/hosts.ts";
+import { defineConfig, loadEnv, type Plugin } from "vite";
+import { forLocalPair, HOST_PAIRS, holdsOn, hostRole, vercelDestination, vercelService, vercelSource } from "./src/hosts.ts";
 import vercel from "./vercel.json" with { type: "json" };
 
 const apiTarget = process.env.API_PROXY_TARGET ?? "http://127.0.0.1:3001";
 
-/** vercel.json's header rules, so `vite preview` serves the deployed CSP and caching. */
-const deployedHeaders = vercel.headers.map((rule) => ({ rule, pattern: vercelSource(rule.source) }));
+// The api service's image builds the landing apart from the web service, and both must be the same bytes;
+// the committed defaults are production's, so a Vercel build refuses the build-time variables the pages
+// read. Vercel adds its own VITE_VERCEL_* names to every build; the pages read none of them.
+const PAGE_VARIABLES = ["VITE_API_BASE_URL", "VITE_PUBLIC_CONTACT_EMAIL"];
+const pageVariablesSet = Object.keys(loadEnv("production", process.cwd(), "VITE_")).filter((name) => PAGE_VARIABLES.includes(name));
+if (process.env.VERCEL && pageVariablesSet.length > 0) {
+  throw new Error(`Unset ${pageVariablesSet.join(", ")} in the Vercel project: the landing in the api image is built without them.`);
+}
+
+/** The web service's header rules in vercel.json, so `vite preview` serves the deployed CSP and caching. */
+const deployedHeaders = vercel.services.web.headers.map((rule) => ({ rule, pattern: vercelSource(rule.source) }));
 
 /** The address the request was sent to, or null when its Host can't be read. */
 function addressOf(request: IncomingMessage) {
@@ -20,9 +29,9 @@ function addressOf(request: IncomingMessage) {
 }
 
 /**
- * vercel.json's host split, for `vite preview` on the local pair in src/hosts.ts: on an app host,
- * only /sign-in and the resume files it needs are Vite's; every other path goes to the API's gate,
- * which serves the landing at "/" (this build's index.html, read from the API's appDir) and the sandbox.
+ * vercel.json's host split, for `vite preview` on the local pair in src/hosts.ts: on an app host, the paths
+ * its rewrites send to the api service go to the API's gate, which serves the landing at "/" (this build's
+ * index.html, read from the API's appDir) and the sandbox; /sign-in and the files it needs are the web service's.
  */
 function servedByVite(request: IncomingMessage) {
   const url = addressOf(request);
@@ -30,7 +39,7 @@ function servedByVite(request: IncomingMessage) {
     return true;
   }
   const appHost = HOST_PAIRS.some((pair) => pair.app === url.hostname);
-  return !appHost || /^\/(?:sign-in|favicon\.svg|robots\.txt|assets\/.+)$/.test(url.pathname);
+  return !appHost || vercelService(vercel.rewrites, url.hostname, url.pathname) !== "api";
 }
 
 /** vercel.json's rules for the app host alone. */

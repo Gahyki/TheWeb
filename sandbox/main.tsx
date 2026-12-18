@@ -1,6 +1,6 @@
 import { StrictMode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { isAccountRole, type MeResponse, ROLE_LABELS } from "../server/registrationContract.js";
+import { isAccountRole, type MeResponse, ROLE_LABELS } from "../src/contract/registration.js";
 import "./style.css";
 
 type View =

@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { REGISTER_ERRORS } from "../../../../server/registrationContract.js";
+import { REGISTER_ERRORS } from "../../../../src/contract/registration.js";
 import {
+  acceptableNewPassword,
   createMemberRegistration,
   REGISTER_MESSAGES,
   type RegistrationState,
@@ -193,6 +194,31 @@ describe("the password step", () => {
       const { flow, calls } = await atPasswordStep();
       assert.deepEqual(await flow.setPassword(typed, repeat), { ...PASSWORD_STEP, ...expected }, label);
       assert.deepEqual(calls, [], label);
+    }
+  });
+
+  test("a password holding a control character, a lone surrogate or U+FFFD is refused before sending, as the backend refuses it", async () => {
+    for (const typed of [
+      "correct horse\tbattery",
+      "correct horse\nbattery",
+      "correct horse\u0000battery",
+      "correct horse\u0085battery",
+      "correct horse \ud83d battery",
+      "correct horse \ude00 battery",
+      "correct horse battery \ud83d",
+      "correct horse \ufffd battery",
+    ]) {
+      const { flow, calls } = await atPasswordStep();
+      assert.deepEqual(
+        await flow.setPassword(typed, typed),
+        { ...PASSWORD_STEP, error: REGISTER_MESSAGES.PASSWORD_CHARACTERS, invalid: "password" },
+        JSON.stringify(typed),
+      );
+      assert.deepEqual(calls, [], JSON.stringify(typed));
+    }
+    // Spaces, symbols, letters beyond ASCII and a whole emoji are fine.
+    for (const typed of [PASSWORD, "correct horse \ud83d\ude00 battery", "naïve café ünïcode 9!"]) {
+      assert.equal(acceptableNewPassword(typed), true, typed);
     }
   });
 

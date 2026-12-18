@@ -5,12 +5,10 @@ updates:
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
-    # Auto-merged updates run next to the production auth secrets; give bad releases time to be pulled.
+    # Auto-merged updates run next to the production auth secrets (Vercel's build step can read the
+    # project's variables); give bad releases time to be pulled.
     cooldown:
       default-days: 7
-    # Pinned to better-auth's own version; bump it with better-auth (tests/config/dependabot.test.ts).
-    ignore:
-      - dependency-name: "@better-auth/utils"
     groups:
       # Majors for lockstep ecosystems must land in ONE PR — separate
       # vite/plugin-react PRs deadlock on each other's peer ranges.
@@ -20,15 +18,43 @@ updates:
       react-major:
         patterns: ["react", "react-dom", "@types/react", "@types/react-dom"]
         update-types: [major]
-      # Not auto-merged: no test pins most library defaults or the TLS path
-      # (docs/owner-sign-in.md, Library updates). lean-qr draws TOTP secrets.
-      auth:
-        patterns: ["better-auth", "@better-auth/*", "pg", "lean-qr"]
+      # Not auto-merged: lean-qr draws TOTP secrets (the register dialog's QR code).
+      totp-qr:
+        patterns: ["lean-qr"]
         update-types: [minor, patch]
       minor-and-patch:
-        # Same as auth's patterns: a group with no patterns takes them too.
-        exclude-patterns: ["better-auth", "@better-auth/*", "pg", "lean-qr"]
+        # Same as totp-qr's patterns: a group with no patterns takes them too.
+        exclude-patterns: ["lean-qr"]
         update-types: [minor, patch]
+
+  # The Kotlin backend. Never auto-merged: each update needs its verification
+  # metadata regenerated and every new signing key checked (README.md, Backend
+  # dependencies), so CI fails until the owner does that.
+  - package-ecosystem: gradle
+    directory: /backend
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    cooldown:
+      default-days: 7
+    groups:
+      # What guards sign-in: the Spring Boot plugin and BOM (Spring Security,
+      # Tomcat, pgjdbc, Angus Mail), Bouncy Castle and java-otp.
+      backend-security:
+        patterns: ["org.springframework.boot*", "org.bouncycastle*", "com.eatthepath*"]
+      backend:
+        exclude-patterns: ["org.springframework.boot*", "org.bouncycastle*", "com.eatthepath*"]
+
+  # The api image's bases, pinned by digest in backend/Dockerfile.
+  - package-ecosystem: docker
+    directory: /backend
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      images:
+        patterns: ["*"]
 
   - package-ecosystem: github-actions
     directory: /

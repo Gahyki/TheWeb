@@ -1,7 +1,7 @@
 import gsap from "gsap";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
-import { INVITE_FRAGMENT, readInviteFragment } from "../server/registrationContract.js";
+import { INVITE_FRAGMENT, readInviteFragment } from "./contract/registration.js";
 import App from "./App";
 import { handOffStart, servedElsewhere, takeHandOff } from "./crossHost";
 import {

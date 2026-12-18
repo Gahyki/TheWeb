@@ -1,3 +1,5 @@
+import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
 import { expect, type Locator, type Page, type TestInfo } from "@playwright/test";
 import { totpCode } from "../../tests/helpers/totp";
 import { test as base, testWithoutStubs as baseWithoutStubs } from "../fixtures";
@@ -26,14 +28,100 @@ export const testWithoutStubs = baseWithoutStubs.extend<{ clientAddress: string 
 /** For a URL change that waits out a transition: CI's software WebGL plays it about 6x slow. */
 export const AFTER_TRANSITION = { timeout: 30_000 };
 
+const STEP_MS = 30_000;
+
+/**
+ * Each key's last used TOTP step, shared by every worker, repeat and retry (the owner is one account for all
+ * of them), and the lock that keeps their codes in order. Playwright empties test-results/ before each run.
+ */
+const STEPS_DIR = fileURLToPath(new URL("../../test-results/totp-steps/", import.meta.url));
+/** Longer than any holder takes to send its code: a lock this old was left by a worker that died. */
+const STALE_LOCK_MS = 60_000;
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** The base32 key of an otpauth:// URI or of a setup key as the page shows it. */
+const keyOf = (key: string) =>
+  (key.startsWith("otpauth:") ? (new URL(key).searchParams.get("secret") ?? "") : key).replace(/[=\s]+/g, "").toUpperCase();
+
+/** Runs `work` while this process holds `id`'s lock: a directory, which only one process can make. */
+async function holding<Result>(id: string, work: () => Promise<Result>) {
+  await mkdir(STEPS_DIR, { recursive: true });
+  const lock = `${STEPS_DIR}${id}.lock`;
+  for (;;) {
+    try {
+      await mkdir(lock);
+      break;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") {
+        throw error;
+      }
+      const age = await stat(lock).then(
+        (info) => Date.now() - info.mtimeMs,
+        () => 0,
+      );
+      if (age > STALE_LOCK_MS) {
+        await rm(lock, { recursive: true, force: true });
+      } else {
+        await sleep(50);
+      }
+    }
+  }
+  try {
+    return await work();
+  } finally {
+    await rm(lock, { recursive: true, force: true });
+  }
+}
+
+/**
+ * Hands `send` a code the server still takes for `key`, which counts as used from then on, and holds `key` until
+ * `send` returns, so the server gets each key's codes in order: it takes the steps around its own (T-1 to T+1)
+ * after the last one it took. A member made by the fixture or the owner was set up with step T-1. So: the
+ * current step, else the step after the last one used, waiting for it (and giving the test that time) if needed.
+ */
+export async function nextCode<Result>(key: string, send: (code: string) => Promise<Result>): Promise<Result> {
+  const id = keyOf(key);
+  const ledger = `${STEPS_DIR}${id}.step`;
+  for (;;) {
+    const sent: { wait: number } | { result: Result } = await holding(id, async () => {
+      const last = await readFile(ledger, "utf8").then(Number, () => undefined);
+      const current = Math.floor(Date.now() / STEP_MS);
+      const step = last === undefined || last < current ? current : last + 1;
+      const wait = (step - 1) * STEP_MS - Date.now();
+      if (wait > 0) {
+        return { wait };
+      }
+      await writeFile(ledger, String(step));
+      return { result: await send(totpCode(id, step * STEP_MS)) };
+    });
+    if ("result" in sent) {
+      return sent.result;
+    }
+    const info = test.info();
+    info.setTimeout(info.timeout + sent.wait + 1_000);
+    await sleep(sent.wait + 100);
+  }
+}
+
+/** The next code for `key` in the Sign in dialog, sent with Verify. */
+export async function verifyCode(page: Page, key: string) {
+  const form = page.getByRole("dialog", { name: "Sign in" });
+  await nextCode(key, async (code) => {
+    await form.getByLabel("Code", { exact: true }).fill(code);
+    const answered = page.waitForResponse((response) => new URL(response.url()).pathname === "/api/auth/two-factor/verify-totp");
+    await form.getByRole("button", { name: "Verify" }).click();
+    await answered;
+  });
+}
+
 /** Password, then a TOTP code, on the app host's /sign-in. */
 export async function signIn(page: Page, account: Account) {
   const form = page.getByRole("dialog", { name: "Sign in" });
   await form.getByLabel("Email").fill(account.email);
   await form.getByLabel("Password").fill(account.password);
   await form.getByRole("button", { name: "Sign in" }).click();
-  await form.getByLabel("Code", { exact: true }).fill(totpCode(account.totpURI));
-  await form.getByRole("button", { name: "Verify" }).click();
+  await verifyCode(page, account.totpURI);
 }
 
 /** The landing's cards: a nav of links named by its "Apps" heading. */
@@ -146,7 +234,7 @@ export function documentLoads(page: Page) {
   return loads;
 }
 
-/** Registers `invite` in its open "Create account" dialog, up to the backup codes; returns the setup key. */
+/** Registers `invite` in its open "Create account" dialog, up to the backup codes; returns the setup key, whose step is now used. */
 export async function register(page: Page, invite: Invite, password: string) {
   const dialog = page.getByRole("dialog", { name: "Create account" });
   await expect(dialog.getByLabel("Email")).toHaveValue(invite.email);
@@ -154,9 +242,11 @@ export async function register(page: Page, invite: Invite, password: string) {
   await dialog.getByLabel("Repeat password").fill(password);
   await dialog.getByRole("button", { name: "Continue" }).click();
   const key = (await dialog.getByText(/^(?:[A-Z2-7]{4} )+[A-Z2-7]{1,4}$/).textContent()) ?? "";
-  await dialog.getByLabel("Code", { exact: true }).fill(totpCode(key));
-  await dialog.getByRole("button", { name: "Create account" }).click();
-  await expect(dialog.getByRole("list", { name: "Backup codes" }).getByRole("listitem")).toHaveCount(10);
+  await nextCode(key, async (code) => {
+    await dialog.getByLabel("Code", { exact: true }).fill(code);
+    await dialog.getByRole("button", { name: "Create account" }).click();
+    await expect(dialog.getByRole("list", { name: "Backup codes" }).getByRole("listitem")).toHaveCount(10);
+  });
   return key;
 }
 

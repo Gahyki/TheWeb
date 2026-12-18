@@ -24,10 +24,10 @@ export async function watchCsp(page: Page) {
   return violations;
 }
 
-/** vercel.json's CSP for `origin`'s host, with a local pair's origins in place of production's. */
+/** vercel.json's CSP for the web service's pages on `origin`'s host, with a local pair's origins in place of production's. */
 export function deployedCsp(origin: string) {
   const url = new URL(origin);
-  const policy = vercel.headers
+  const policy = vercel.services.web.headers
     .filter((rule) => holdsOn(rule, url.hostname))
     .flatMap((rule) => rule.headers)
     .find(({ key }) => key === "Content-Security-Policy")?.value;

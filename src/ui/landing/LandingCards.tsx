@@ -1,5 +1,5 @@
 import { useId } from "react";
-import type { MenuItem } from "../../../server/registrationContract.js";
+import type { MenuItem } from "../../contract/registration.js";
 import { signInBeside, useSiteStore } from "../../state/store";
 import { Reveal } from "../Reveal";
 

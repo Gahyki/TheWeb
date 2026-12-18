@@ -4,25 +4,37 @@ import { resolve } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { resolveConfig } from "vite";
-import { APP_PAGES } from "../../server/appPages.js";
-import { BUILD_DIRS, SITE_CSP } from "../../server/appGate.js";
-import { HOST_PAIRS, holdsOn, vercelDestination, vercelSource } from "../../src/hosts.js";
+import { HOST_PAIRS, holdsOn, type ServiceDestination, vercelDestination, vercelSource } from "../../src/hosts.js";
 import { ROUTE_PATHS } from "../../src/router.js";
 import { cspDirectives } from "../helpers/csp.js";
 
 type Condition = { type: string; value: { eq: string } };
 type Conditional = { has?: Condition[]; missing?: Condition[] };
+type Header = Conditional & { source: string; headers: { key: string; value: string }[] };
+type Rewrite<Destination> = Conditional & { source: string; destination: Destination };
 type VercelConfig = {
-  buildCommand: string;
-  outputDirectory: string;
-  functions: Record<string, { includeFiles?: string }>;
-  routes: (Conditional & { src: string; dest: string })[];
+  $schema: string;
+  services: {
+    web: {
+      root: string;
+      framework: string;
+      installCommand: string;
+      buildCommand: string;
+      outputDirectory: string;
+      rewrites: Rewrite<string>[];
+      headers: Header[];
+    };
+    api: { root: string; runtime: string; entrypoint: string };
+  };
   redirects: (Conditional & { source: string; destination: string; permanent: boolean })[];
-  rewrites: (Conditional & { source: string; destination: string })[];
-  headers: (Conditional & { source: string; headers: { key: string; value: string }[] })[];
+  rewrites: Rewrite<ServiceDestination>[];
 };
+type AppContract = { siteCsp: string; buildDirs: { appDir: string; sandboxDir: string }; appPages: { path: string }[] };
 
-const vercel: VercelConfig = JSON.parse(await readFile(new URL("../../vercel.json", import.meta.url), "utf8"));
+const read = async (path: string) => readFile(new URL(`../../${path}`, import.meta.url), "utf8");
+const vercel: VercelConfig = JSON.parse(await read("vercel.json"));
+const app: AppContract = JSON.parse(await read("contract/app.json"));
+const { web } = vercel.services;
 const { site: SITE, app: APP } = HOST_PAIRS[0];
 const PREVIEW = "theweb-git-main-gahyki.vercel.app";
 
@@ -30,10 +42,6 @@ const PREVIEW = "theweb-git-main-gahyki.vercel.app";
 const PUBLIC_FILES = (await readdir(new URL("../../public/", import.meta.url))).map((name) => `/${name}`);
 const BUILT_FILES = ["/assets/index-a1.js", "/assets/index-b2.css", "/assets/three-vendor-c3.js"];
 const isStatic = (path: string) => path === "/index.html" || PUBLIC_FILES.includes(path) || BUILT_FILES.includes(path);
-/** One function per api/*.ts file, answering on every host. */
-const FUNCTIONS = (await readdir(new URL("../../api/", import.meta.url))).map((name) =>
-  name === "index.ts" ? "/api" : `/api/${name.replace(/\.ts$/, "")}`,
-);
 
 /** Whether a rule's conditions, all on the host, hold on `host`: src/hosts.ts's holdsOn, which `vite preview` and the UI tests use too. */
 const appliesTo = (rule: Conditional, host: string) => {
@@ -43,86 +51,105 @@ const appliesTo = (rule: Conditional, host: string) => {
   return holdsOn(rule, host);
 };
 
-type Outcome = { file: string } | { fn: string } | { redirect: number; location: string } | { status: 404 };
-const fileOrFunction = (path: string): Outcome | undefined =>
-  FUNCTIONS.includes(path) ? { fn: path } : isStatic(path) ? { file: path } : undefined;
+type Outcome = { file: string } | { service: "api" } | { redirect: number; location: string } | { status: 404 };
 
 /**
- * vercel.json in Vercel's order (@vercel/routing-utils' getTransformedRoutes): routes, redirects,
- * headers, then the filesystem (dist/ and api/*.ts, with index.html for "/"), then the first
- * matching rewrite. A function sees the request's own path. `headers` are vercel.json's keys only,
- * and `values` what it sets them to.
+ * vercel.json in services mode: the top-level redirects, then the first top-level rewrite that matches, which
+ * routes into a service for good (no fallback to later rules; nothing matching is a 404). The api service
+ * sees the request's own path, and vercel.json adds no headers to its answers. Inside web: its header rules,
+ * then the filesystem (dist/, with index.html for "/"), then its first matching rewrite, else its 404.
+ * `headers` are vercel.json's keys only, and `values` what it sets them to.
  */
 function serve(host: string, path: string): { outcome: Outcome; headers: string[]; values: Record<string, string> } {
-  for (const route of vercel.routes) {
-    if (new RegExp(route.src).test(path) && appliesTo(route, host)) {
-      return { outcome: fileOrFunction(route.dest) ?? { status: 404 }, headers: [], values: {} };
-    }
-  }
+  const none = { headers: [], values: {} };
   for (const redirect of vercel.redirects) {
     const location = vercelDestination(redirect, path);
     if (location !== null && appliesTo(redirect, host)) {
-      return { outcome: { redirect: redirect.permanent ? 308 : 307, location }, headers: [], values: {} };
+      return { outcome: { redirect: redirect.permanent ? 308 : 307, location }, ...none };
     }
   }
-  const set = vercel.headers
-    .filter((rule) => vercelSource(rule.source).test(path) && appliesTo(rule, host))
-    .flatMap((rule) => rule.headers);
+  const rewrite = vercel.rewrites.find((candidate) => appliesTo(candidate, host) && vercelDestination(candidate, path) !== null);
+  if (!rewrite) {
+    return { outcome: { status: 404 }, ...none };
+  }
+  if (rewrite.destination.service === "api") {
+    return { outcome: { service: "api" }, ...none };
+  }
+  assert.equal(rewrite.destination.service, "web");
+  const set = web.headers.filter((rule) => vercelSource(rule.source).test(path) && appliesTo(rule, host)).flatMap((rule) => rule.headers);
   const headers = set.map((header) => header.key);
   const values = Object.fromEntries(set.map((header) => [header.key, header.value]));
-  const found = fileOrFunction(path === "/" ? "/index.html" : path);
-  if (found) {
-    return { outcome: found, headers, values };
+  const file = path === "/" ? "/index.html" : path;
+  if (isStatic(file)) {
+    return { outcome: { file }, headers, values };
   }
-  const rewrite = vercel.rewrites.find((candidate) => vercelSource(candidate.source).test(path) && appliesTo(candidate, host));
-  return { outcome: (rewrite && fileOrFunction(rewrite.destination)) ?? { status: 404 }, headers, values };
+  const inner = web.rewrites.find((candidate) => appliesTo(candidate, host) && vercelDestination(candidate, path) !== null);
+  const target = inner && vercelDestination(inner, path);
+  return { outcome: target && isStatic(target) ? { file: target } : { status: 404 }, headers, values };
 }
 
 const RESUME = { file: "/index.html" };
-const GATE = { fn: "/api" };
+const API = { service: "api" };
 const NOT_FOUND = { status: 404 };
 const RESUME_PATHS = ["/system", "/experience", "/thinking", "/github", "/contact", "/home"];
-const ANY_OTHER = ["/nope", "/contact/", "/sign-in/", "/SIGN-IN", "/apiary", "/sandbox-assets/index-a1.js", "/assets/", "/index"];
-const API_FUNCTIONS = ["/api", "/api/contact", "/api/github", "/api/age", "/api/health"];
+const ANY_OTHER = ["/nope", "/contact/", "/sign-in/", "/SIGN-IN", "/apiary", "/sandbox-assets/index-a1.js", "/index"];
+const PUBLIC_API = ["/api", "/api/contact", "/api/github", "/api/age", "/api/health"];
 const SIGN_IN_API = ["/api/auth/sign-in/email", "/api/auth/get-session", "/api/auth/register/check", "/api/me"];
 const STATIC_FILES = ["/assets/index-a1.js", "/favicon.svg", "/robots.txt"];
 
 /** The keys serve() reads. Vercel acts on others it would skip (trailingSlash, statusCode, methods), so those fail here. */
-const MODELED: Record<"routes" | "redirects" | "rewrites" | "headers", string[]> = {
-  routes: ["src", "has", "missing", "dest"],
+const MODELED = {
+  top: ["$schema", "services", "redirects", "rewrites"],
+  services: ["web", "api"],
+  web: ["root", "framework", "installCommand", "buildCommand", "outputDirectory", "rewrites", "headers"],
+  api: ["root", "runtime", "entrypoint"],
   redirects: ["source", "has", "missing", "destination", "permanent"],
   rewrites: ["source", "has", "missing", "destination"],
   headers: ["source", "has", "missing", "headers"],
 };
-const BUILD_KEYS = ["installCommand", "buildCommand", "outputDirectory", "framework", "functions"];
+const keysOutside = (value: object, known: string[]) => Object.keys(value).filter((key) => !known.includes(key));
 
 test("vercel.json has only the fields the model reads", () => {
-  const keysOutside = (value: object, known: string[]) => Object.keys(value).filter((key) => !known.includes(key));
-  assert.deepEqual(keysOutside(vercel, [...BUILD_KEYS, ...Object.keys(MODELED)]), []);
-  for (const [list, known] of Object.entries(MODELED)) {
-    for (const rule of vercel[list as keyof typeof MODELED]) {
-      assert.deepEqual(keysOutside(rule, known), [], `${list} ${JSON.stringify(rule)}`);
+  assert.deepEqual(keysOutside(vercel, MODELED.top), []);
+  assert.deepEqual(keysOutside(vercel.services, MODELED.services), []);
+  assert.deepEqual(keysOutside(web, MODELED.web), []);
+  assert.deepEqual(keysOutside(vercel.services.api, MODELED.api), []);
+  for (const [name, rules, known] of [
+    ["redirects", vercel.redirects, MODELED.redirects],
+    ["rewrites", vercel.rewrites, MODELED.rewrites],
+    ["web rewrites", web.rewrites, MODELED.rewrites],
+    ["web headers", web.headers, MODELED.headers],
+  ] as const) {
+    for (const rule of rules) {
+      assert.deepEqual(keysOutside(rule, known), [], `${name} ${JSON.stringify(rule)}`);
     }
+  }
+  for (const rewrite of vercel.rewrites) {
+    assert.deepEqual(keysOutside(rewrite.destination, ["service"]), [], JSON.stringify(rewrite));
+    assert.ok(rewrite.destination.service in vercel.services, JSON.stringify(rewrite));
+  }
+  for (const rewrite of web.rewrites) {
+    assert.equal(typeof rewrite.destination, "string");
   }
 });
 
-test("the model's filesystem is the build's: public/ holds only what /sign-in needs, and api/me.ts is gone", () => {
+test("the model's filesystem is the build's: public/ holds only what /sign-in needs", () => {
   assert.deepEqual([...PUBLIC_FILES].sort(), ["/favicon.svg", "/robots.txt"]);
-  assert.deepEqual([...FUNCTIONS].sort(), [...API_FUNCTIONS].sort());
 });
 
 for (const host of [SITE, PREVIEW]) {
-  test(`${host} serves the resume, and has no sign-in API`, () => {
+  test(`${host} serves the resume from web, and has no sign-in API`, () => {
     for (const path of ["/", "/index.html", ...STATIC_FILES]) {
       assert.deepEqual(serve(host, path).outcome, { file: path === "/" ? "/index.html" : path }, path);
     }
-    for (const path of [...RESUME_PATHS, ...ANY_OTHER]) {
+    for (const path of [...RESUME_PATHS, ...ANY_OTHER, "/assets/"]) {
       assert.deepEqual(serve(host, path).outcome, RESUME, path);
     }
-    for (const path of API_FUNCTIONS) {
-      assert.deepEqual(serve(host, path).outcome, { fn: path }, path);
+    for (const path of PUBLIC_API) {
+      assert.deepEqual(serve(host, path).outcome, API, path);
     }
-    for (const path of [...SIGN_IN_API, "/api/x", "/api/sandbox-assets/x.js"]) {
+    // web's fallback skips /api, so these get its 404, as the static site gave before.
+    for (const path of [...SIGN_IN_API, "/api/x", "/api/sandbox-assets/x.js", "/api/health/"]) {
       assert.deepEqual(serve(host, path).outcome, NOT_FOUND, path);
     }
     for (const path of ["/", "/sign-in", "/system", "/assets/index-a1.js", "/nope"]) {
@@ -141,12 +168,12 @@ test("/void, where the sign-in used to be, gets what any other path gets on ever
     assert.deepEqual(serve(host, "/void"), serve(host, "/nope"), host);
   }
   assert.deepEqual(serve(SITE, "/void").outcome, RESUME);
-  assert.deepEqual(serve(APP, "/void").outcome, GATE);
+  assert.deepEqual(serve(APP, "/void").outcome, API);
 });
 
-test(`${APP} sends every path but /sign-in, the files /sign-in needs and the API to the app host's gate`, () => {
-  for (const path of ["/", "/index.html", ...APP_PAGES.map((page) => page.path), ...ANY_OTHER]) {
-    assert.deepEqual(serve(APP, path).outcome, GATE, path);
+test(`${APP} sends every path but /sign-in, the files /sign-in needs and its unknown /api paths to the api service's gate`, () => {
+  for (const path of ["/", "/index.html", ...app.appPages.map((page) => page.path), ...ANY_OTHER]) {
+    assert.deepEqual(serve(APP, path).outcome, API, path);
   }
   assert.deepEqual(serve(APP, "/sign-in").outcome, RESUME);
   for (const path of STATIC_FILES) {
@@ -156,20 +183,38 @@ test(`${APP} sends every path but /sign-in, the files /sign-in needs and the API
     // 307, not 308: a browser may keep a 308, and the sandbox may want these paths one day.
     assert.deepEqual(serve(APP, path).outcome, { redirect: 307, location: `https://${SITE}${path}` }, path);
   }
-  for (const path of [...SIGN_IN_API, "/api/auth/anything"]) {
-    assert.deepEqual(serve(APP, path).outcome, GATE, path);
+  for (const path of [...SIGN_IN_API, "/api/auth/anything", ...PUBLIC_API]) {
+    assert.deepEqual(serve(APP, path).outcome, API, path);
   }
-  for (const path of API_FUNCTIONS) {
-    assert.deepEqual(serve(APP, path).outcome, { fn: path }, path);
-  }
-  for (const path of ["/api/x", "/api/sandbox-assets/x.js"]) {
+  // No rewrite matches these, so Vercel answers them itself, as before.
+  for (const path of ["/api/x", "/api/sandbox-assets/x.js", "/api/auth"]) {
     assert.deepEqual(serve(APP, path).outcome, NOT_FOUND, path);
   }
-  for (const path of ["/sign-in", "/assets/index-a1.js", "/nope", "/sandbox-assets/index-a1.js"]) {
+  // A missing file under /assets/ is web's 404 now, no longer the gate's.
+  for (const path of ["/assets/", "/assets/index-z9.js"]) {
+    assert.deepEqual(serve(APP, path).outcome, NOT_FOUND, path);
+  }
+  for (const path of ["/sign-in", "/assets/index-a1.js", "/favicon.svg"]) {
     assert.ok(serve(APP, path).headers.includes("X-Robots-Tag"), path);
   }
-  // Answered before vercel.json's headers, so the gate sets its own.
-  assert.deepEqual(serve(APP, "/").headers, []);
+  // The gate sets its own headers; vercel.json adds none to the api service's answers.
+  for (const path of ["/", "/index.html", "/sandbox", "/nope", "/api/me", "/api/health"]) {
+    assert.deepEqual(serve(APP, path).headers, [], path);
+  }
+});
+
+test("the public API reaches the api service on every host; the sign-in API only on the app host", () => {
+  for (const host of [SITE, APP, PREVIEW]) {
+    for (const path of PUBLIC_API) {
+      assert.deepEqual(serve(host, path).outcome, API, `${host}${path}`);
+      assert.deepEqual(serve(host, path).headers, [], `${host}${path}`);
+    }
+  }
+  for (const path of SIGN_IN_API) {
+    assert.deepEqual(serve(APP, path).outcome, API, path);
+    assert.notDeepEqual(serve(SITE, path).outcome, API, path);
+    assert.notDeepEqual(serve(PREVIEW, path).outcome, API, path);
+  }
 });
 
 test("the resume's paths on the app host are exactly the router's, plus the retired /home", () => {
@@ -178,7 +223,7 @@ test("the resume's paths on the app host are exactly the router's, plus the reti
 });
 
 test("every host rule names src/hosts.ts's production pair, by exact match", () => {
-  const conditions = [...vercel.routes, ...vercel.redirects, ...vercel.rewrites, ...vercel.headers].flatMap((rule) => [
+  const conditions = [...vercel.redirects, ...vercel.rewrites, ...web.rewrites, ...web.headers].flatMap((rule) => [
     ...(rule.has ?? []),
     ...(rule.missing ?? []),
   ]);
@@ -191,28 +236,78 @@ test("every host rule names src/hosts.ts's production pair, by exact match", () 
   }
 });
 
-test("the sandbox build and the site's page, the landing, ship inside the function that answers the gate", () => {
-  assert.deepEqual(vercel.functions, {
-    "api/index.ts": { includeFiles: `{${BUILD_DIRS.sandboxDir}/**,${BUILD_DIRS.appDir}/index.html}` },
-  });
+test("the api service is the container that backend/Dockerfile builds from the repository root", () => {
+  assert.deepEqual(vercel.services.api, { root: "./", runtime: "container", entrypoint: "backend/Dockerfile" });
+  assert.equal(web.root, "./");
 });
 
-test("vercel.json's build command writes the files the function bundles", async () => {
+test("the image holds the gate's files from the same build directories, and its spa stage builds both", async () => {
+  const dockerfile = await read("backend/Dockerfile");
+  const { appDir, sandboxDir } = app.buildDirs;
+  assert.ok(dockerfile.includes(`COPY --from=spa /src/${appDir}/index.html /app/${appDir}/index.html`), "the landing");
+  assert.ok(dockerfile.includes(`COPY --from=spa /src/${sandboxDir} /app/${sandboxDir}`), "the sandbox");
+  assert.match(dockerfile, /^RUN npx vite build --config vite\.sandbox\.config\.ts && npx vite build$/m);
+  assert.match(dockerfile, /^WORKDIR \/app$/m);
+  const bases = dockerfile.match(/^FROM .*$/gm) ?? [];
+  assert.ok(bases.length > 0);
+  for (const from of bases) {
+    assert.match(from, /^FROM \S+@sha256:[0-9a-f]{64}(?: AS \w+)?$/, from);
+  }
+});
+
+/** backend/Dockerfile's stages: each one's name ("" for the last, unnamed one) and its instructions, in order. */
+async function dockerStages() {
+  const lines = (await read("backend/Dockerfile")).replace(/\\\n\s*/g, " ").split("\n");
+  const stages: { name: string; lines: string[] }[] = [];
+  for (const line of lines.filter((text) => text.trim() !== "" && !text.startsWith("#"))) {
+    if (line.startsWith("FROM ")) {
+      stages.push({ name: line.match(/ AS (\w+)$/)?.[1] ?? "", lines: [] });
+    } else {
+      stages.at(-1)?.lines.push(line.trim());
+    }
+  }
+  return stages;
+}
+
+test("on Vercel, where only PORT comes from the project, the image itself runs as nonroot on every interface", async () => {
+  const final = (await dockerStages()).at(-1);
+  assert.equal(final?.name, "");
+  assert.deepEqual(
+    final?.lines.filter((line) => /^(?:USER|ENV) /.test(line)),
+    ["ENV HOST=0.0.0.0 PORT=8080 LANG=C.UTF-8", "USER nonroot"],
+  );
+});
+
+test("native-image runs under a UTF-8 locale, which fixes how the executable decodes settings, and only after the spa stage", async () => {
+  const native = (await dockerStages()).find((stage) => stage.name === "native");
+  assert.ok(native);
+  const build = native.lines.findIndex((line) => line.startsWith("RUN backend/gradlew -p backend --no-daemon --console=plain nativeCompile "));
+  assert.ok(build > 0);
+  const before = native.lines.slice(0, build);
+  assert.ok(before.includes("ENV LANG=C.UTF-8 LC_ALL=C.UTF-8"), before.join("\n"));
+  // Waiting for spa keeps the build's peak memory at native-image's own, the one measured on 2 CPUs and 8 GB.
+  assert.ok(before.some((line) => line.startsWith("COPY --from=spa ")), before.join("\n"));
+  assert.ok(native.lines[build].includes("! -name libawt_xawt.so"), "the X11 part of AWT, which distroless can't load, stays out");
+});
+
+test("web's build command writes the files the build directories name", async () => {
   const root = fileURLToPath(new URL("../..", import.meta.url));
-  const { scripts } = JSON.parse(await readFile(new URL("../../package.json", import.meta.url), "utf8"));
-  assert.equal(vercel.buildCommand, "npm run build");
+  const { scripts } = JSON.parse(await read("package.json"));
+  assert.equal(web.buildCommand, "npm run build");
+  assert.equal(web.installCommand, "npm ci --include=dev");
+  assert.equal(web.framework, "vite");
   const steps: string[] = scripts.build.split(" && ");
   assert.ok(steps.includes("npm run build:sandbox"), scripts.build);
   assert.equal(scripts["build:sandbox"], "vite build --config vite.sandbox.config.ts");
   assert.equal(steps.at(-1), "vite build");
   const outDir = async (configFile?: string) =>
     resolve(root, (await resolveConfig({ root, configFile, logLevel: "silent" }, "build")).build.outDir);
-  assert.equal(await outDir("vite.sandbox.config.ts"), resolve(root, BUILD_DIRS.sandboxDir));
-  assert.equal(await outDir(), resolve(root, BUILD_DIRS.appDir));
-  assert.equal(vercel.outputDirectory, BUILD_DIRS.appDir);
+  assert.equal(await outDir("vite.sandbox.config.ts"), resolve(root, app.buildDirs.sandboxDir));
+  assert.equal(await outDir(), resolve(root, app.buildDirs.appDir));
+  assert.equal(web.outputDirectory, app.buildDirs.appDir);
 });
 
-test("hashed files under /assets/ are kept a year on every host; every other path, and the gate's, keeps revalidating", () => {
+test("hashed files under /assets/ are kept a year on every host; every other path, and the api service's, keeps revalidating", () => {
   const cacheControl = (host: string, path: string) => serve(host, path).values["Cache-Control"];
   for (const host of [SITE, APP, PREVIEW]) {
     for (const path of BUILT_FILES) {
@@ -220,23 +315,21 @@ test("hashed files under /assets/ are kept a year on every host; every other pat
       assert.equal(cacheControl(host, path), "public, max-age=31536000, immutable", `${host}${path}`);
     }
     // Vercel's own default for these, public, max-age=0, must-revalidate, stays.
-    for (const path of ["/", "/index.html", "/sign-in", "/system", "/experience", "/favicon.svg", "/robots.txt", "/nope", "/assets", "/assets/", ...API_FUNCTIONS]) {
+    for (const path of ["/", "/index.html", "/sign-in", "/system", "/experience", "/favicon.svg", "/robots.txt", "/nope", "/assets", "/assets/", ...PUBLIC_API]) {
       assert.equal(cacheControl(host, path), undefined, `${host}${path}`);
     }
   }
-  // The gate answers these with no-store itself, and vercel.json adds nothing over it.
   for (const path of ["/", "/index.html", "/nope", "/sandbox-assets/index-a1.js", "/api/me", "/api/auth/get-session"]) {
     assert.equal(cacheControl(APP, path), undefined, path);
   }
 });
 
-test("a missing /assets/ file gets the year-long Cache-Control too: www and previews answer it with index.html, app with its gate", () => {
+test("a missing /assets/ file gets the year-long Cache-Control from web on every host: index.html on www and previews, a 404 on app", () => {
   // As for a page load that straddles a deploy.
   const missing = "/assets/index-z9.js";
   assert.deepEqual(serve(SITE, missing).outcome, RESUME);
   assert.deepEqual(serve(PREVIEW, missing).outcome, RESUME);
-  // Which Cache-Control the browser gets here, with the gate's no-store, is Vercel's merge: an after-deploy check.
-  assert.deepEqual(serve(APP, missing).outcome, GATE);
+  assert.deepEqual(serve(APP, missing).outcome, NOT_FOUND);
   for (const host of [SITE, APP, PREVIEW]) {
     assert.equal(serve(host, missing).values["Cache-Control"], "public, max-age=31536000, immutable", host);
   }
@@ -272,5 +365,47 @@ test("every page gets one CSP that keeps code same-origin; only www and app may 
   assert.equal(policies.size, 1, "the hosts' policies differ only in connect-src");
 
   // The gate sends the app host's CSP with the landing, which vercel.json's headers don't reach.
-  assert.equal(SITE_CSP, serve(APP, "/sign-in").values["Content-Security-Policy"]);
+  assert.equal(app.siteCsp, serve(APP, "/sign-in").values["Content-Security-Policy"]);
+});
+
+test("a Vercel build refuses each VITE_ variable the pages read, since the api image builds the landing without them, and takes Vercel's own", async () => {
+  const root = fileURLToPath(new URL("../..", import.meta.url));
+  const read = new Set<string>();
+  for (const dir of ["src", "sandbox"]) {
+    for (const entry of await readdir(new URL(`../../${dir}/`, import.meta.url), { recursive: true, withFileTypes: true })) {
+      if (entry.isFile()) {
+        for (const [name] of (await readFile(resolve(entry.parentPath, entry.name), "utf8")).matchAll(/\bVITE_[A-Z0-9_]+/g)) {
+          read.add(name);
+        }
+      }
+    }
+  }
+  assert.ok(read.has("VITE_API_BASE_URL") && read.has("VITE_PUBLIC_CONTACT_EMAIL"), [...read].join(", "));
+  // Vercel adds these to every Vite build (its framework environment variables).
+  const vercelOwn = { VITE_VERCEL_ENV: "production", VITE_VERCEL_URL: "theweb-abc.vercel.app", VITE_VERCEL_GIT_COMMIT_SHA: "0123abcd" };
+  const names = ["VERCEL", ...read, ...Object.keys(vercelOwn)];
+  const saved = Object.fromEntries(names.map((name) => [name, process.env[name]]));
+  const build = () => resolveConfig({ root, logLevel: "silent" }, "build");
+  try {
+    process.env.VERCEL = "1";
+    Object.assign(process.env, vercelOwn);
+    await build();
+    for (const name of read) {
+      // Set at all, even empty.
+      process.env[name] = "";
+      await assert.rejects(build(), new RegExp(`Unset ${name} in the Vercel project`), name);
+      delete process.env[name];
+    }
+    delete process.env.VERCEL;
+    process.env.VITE_API_BASE_URL = "https://www.gahyki.com";
+    await build();
+  } finally {
+    for (const [name, value] of Object.entries(saved)) {
+      if (value === undefined) {
+        delete process.env[name];
+      } else {
+        process.env[name] = value;
+      }
+    }
+  }
 });

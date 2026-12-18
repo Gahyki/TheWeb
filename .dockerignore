@@ -1,11 +1,14 @@
 .git
 .github
-.env
-.env.*
-!.env.example
+**/.env
+**/.env.*
+!**/.env.example
 node_modules
 build
 dist
 playwright-report
 test-results
 *.log
+backend/build
+backend/.kotlin
+**/.gradle

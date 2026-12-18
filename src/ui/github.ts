@@ -1,11 +1,11 @@
-// Wire types come from the server, the other end of this contract.
-import type { FeaturedRepo, GithubSnapshot } from "../../server/getGithubApi";
+// Wire types live in src/contract, which the backend answers to.
+import type { FeaturedRepo, GithubSnapshot } from "../contract/github";
 
 export type {
   ContributionCalendar,
   FeaturedRepo,
   GithubSnapshot,
-} from "../../server/getGithubApi";
+} from "../contract/github";
 
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || "").replace(/\/+$/, "");
 const CACHE_KEY = "gh-snapshot-v2";

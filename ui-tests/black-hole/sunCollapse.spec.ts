@@ -59,7 +59,7 @@ async function openOverview(page: Page, path = "/system?det=1") {
 
 async function expectBlackHole(page: Page) {
   await waitForSunPhase(page, "formed");
-  await expectPath(page, "/void");
+  await expectPath(page, "/sign-in");
   await expect(page).toHaveTitle("Sign in — Jason Kim");
   await expect(page.locator('[aria-current="page"]')).toHaveCount(0);
   const sun = await readSun(page);
@@ -242,7 +242,7 @@ test("the overview sun is armed, centered, and shows a pointer on hover", async 
   await expect.poll(cursor).toBe("auto");
 });
 
-test("clicking the sun collapses it into the black hole at /void", async ({ page }) => {
+test("clicking the sun collapses it into the black hole at /sign-in", async ({ page }) => {
   await openOverview(page);
   const sun = await waitForArmedSun(page);
   const entries = await page.evaluate(() => history.length);
@@ -335,9 +335,9 @@ test("Escape, the pill, the wordmark, and Back each re-form the sun; Forward reo
   await expectBlackHole(page);
 });
 
-test("/void loads straight into the black hole", async ({ page }) => {
+test("/sign-in loads straight into the black hole", async ({ page }) => {
   const frames = await recordSunFrames(page, { fromLoad: true });
-  await page.goto("/void?det=1");
+  await page.goto("/sign-in?det=1");
   await expectBlackHole(page);
   const loaded = await frames();
   expect(loaded.length, "frames from load").toBeGreaterThan(0);
@@ -455,7 +455,7 @@ test("from the overview the hole slides left without turning the view, and slide
 
 test("Back from Home lands on the side framing and holds still", async ({ page }) => {
   test.setTimeout(60_000);
-  await page.goto("/void?det=1");
+  await page.goto("/sign-in?det=1");
   await expectBlackHole(page);
   await tab(page, "Home").click();
   await expectContentShown(page, "earth");
@@ -561,7 +561,7 @@ test.describe("in full motion", () => {
 
   test("Back from Home or GitHub holds the frame until the camera pulls out", async ({ page }) => {
     test.setTimeout(300_000);
-    await page.goto("/void?det=1");
+    await page.goto("/sign-in?det=1");
     await waitForSunPhase(page, "formed", 90_000);
     for (const [label, id] of [
       ["Home", "earth"],
@@ -584,7 +584,7 @@ test.describe("in full motion", () => {
     page,
   }) => {
     test.setTimeout(240_000);
-    await page.goto("/void");
+    await page.goto("/sign-in");
     await waitForSunPhase(page, "formed", 90_000);
     await tab(page, "Home").click();
     await waitForArrival(page, "earth", 90_000);
@@ -708,15 +708,15 @@ test.describe("phone on its side", () => {
     });
   });
 
-  test("/void loads straight into the side framing", async ({ page }) => {
+  test("/sign-in loads straight into the side framing", async ({ page }) => {
     const landed = await recordSunPath(page, { fromLoad: true });
-    await page.goto("/void?det=1");
+    await page.goto("/sign-in?det=1");
     await expectBlackHole(page);
     await landed("load");
     await expectSideFraming(page);
   });
 
-  test("turning the phone on /void moves the hole beside the form", async ({ page }) => {
+  test("turning the phone on /sign-in moves the hole beside the form", async ({ page }) => {
     test.setTimeout(60_000);
     await page.setViewportSize({ width: 390, height: 844 });
     await openOverview(page);
@@ -771,7 +771,7 @@ test.describe("phone", () => {
 
     test("Back from Home holds Earth still until the camera pulls out", async ({ page }) => {
       test.setTimeout(240_000);
-      await page.goto("/void?det=1");
+      await page.goto("/sign-in?det=1");
       await waitForSunPhase(page, "formed", 90_000);
       await tab(page, "Home").tap();
       await waitForArrival(page, "earth", 90_000);

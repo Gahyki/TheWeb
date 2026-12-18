@@ -26,8 +26,8 @@ import {
   INFALL_SECONDS,
   RESTORE_DELAY,
   restoreSeconds,
-  voidFormSeconds,
-  voidIntroSeconds,
+  signInFormSeconds,
+  signInIntroSeconds,
 } from "./infall";
 import {
   cameraState,
@@ -298,14 +298,14 @@ export function CameraDirector() {
 
     if (firstLoad) {
       if (hole) {
-        const duration = voidIntroSeconds(reduced);
+        const duration = signInIntroSeconds(reduced);
         tl.to(proxy, { radius: holeDistance(!signInBeside(store)), duration, ease: "power2.out" }, 0);
         tl.to([singularity.horizon, singularity.disk], {
           value: 1,
           duration: duration * 0.8,
           ease: "power2.out",
         }, 0);
-        tl.call(formed, [], voidFormSeconds(reduced));
+        tl.call(formed, [], signInFormSeconds(reduced));
       } else if (!target) {
         // Gentle settle into the overview on first paint.
         tl.to(proxy, {

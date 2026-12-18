@@ -6,10 +6,10 @@ const PASSWORD = "correct horse battery 42";
 
 test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
 
-/** The sign-in at /void, with sign-in not set up. */
+/** /sign-in, with sign-in not set up. */
 async function openSignIn(page: Page) {
   await page.route("**/api/me", (route) => route.fulfill({ status: 503, json: { error: "Sign-in is not configured." } }));
-  await page.goto("/void");
+  await page.goto("/sign-in");
   await waitForSunPhase(page, "formed");
   return page.getByRole("dialog", { name: "Sign in" });
 }
@@ -18,7 +18,7 @@ async function openSignIn(page: Page) {
 async function openRegistration(page: Page) {
   await page.route("**/api/me", (route) => route.fulfill({ status: 401, json: { error: "Sign in to continue." } }));
   await page.route("**/api/auth/register/check", (route) => route.fulfill({ json: { email: "member@example.com" } }));
-  await page.goto("/void#invite=aB3dE5gH7jK9mN1pQ3sT5vW7yZ9bC1dE");
+  await page.goto("/sign-in#invite=aB3dE5gH7jK9mN1pQ3sT5vW7yZ9bC1dE");
   await waitForSunPhase(page, "formed");
   const dialog = page.getByRole("dialog", { name: "Create account" });
   await expect(dialog.getByLabel("Password", { exact: true })).toBeFocused();

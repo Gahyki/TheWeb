@@ -7,15 +7,15 @@ import { accountButton, card, expectLanding, expectSandbox, openAccount, registe
 test("a real invite registers, shows the backup codes until Sign in, then signs in to the landing", async ({ page }) => {
   const invite = await newInvite();
   const password = "a long passphrase for the app host";
-  await page.goto(`${SITE}/void#invite=${invite.token}`);
-  await expect(page).toHaveURL(`${APP}/void`);
+  await page.goto(`${SITE}/sign-in#invite=${invite.token}`);
+  await expect(page).toHaveURL(`${APP}/sign-in`);
   await waitForSunPhase(page, "formed");
   const key = await register(page, invite, password);
   const dialog = page.getByRole("dialog", { name: "Create account" });
   const codes = dialog.getByRole("list", { name: "Backup codes" });
   // Nothing moves on by itself: the codes stay until their Sign in.
   await page.waitForTimeout(1_500);
-  await expect(page).toHaveURL(`${APP}/void`);
+  await expect(page).toHaveURL(`${APP}/sign-in`);
   await expect(codes.getByRole("listitem")).toHaveCount(10);
 
   await dialog.getByRole("button", { name: "Sign in" }).click();
@@ -31,7 +31,7 @@ test("a real invite registers, shows the backup codes until Sign in, then signs 
 test("a premium invite registers a premium account, which lands with the Sandbox card and Premium in its Account panel, and opens the sandbox from it, which says Premium too", async ({ page }) => {
   const invite = await newPremiumInvite();
   const password = "a long passphrase for the app host";
-  await page.goto(`${APP}/void#invite=${invite.token}`);
+  await page.goto(`${APP}/sign-in#invite=${invite.token}`);
   await waitForSunPhase(page, "formed");
   const key = await register(page, invite, password);
   await page.getByRole("dialog", { name: "Create account" }).getByRole("button", { name: "Sign in" }).click();

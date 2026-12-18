@@ -7,7 +7,7 @@ import { card, expectLanding, expectSandbox, signIn } from "./appHost";
 test("after Sign out, the browser has kept neither the landing nor the sandbox's files, so they go through the gate", async ({ page }) => {
   await page.setExtraHTTPHeaders({ "x-forwarded-for": "192.0.2.10" });
   const member = await newMember();
-  await page.goto(`${APP}/void`);
+  await page.goto(`${APP}/sign-in`);
   await waitForSunPhase(page, "formed");
   const assets: string[] = [];
   page.on("response", (response) => {
@@ -24,7 +24,7 @@ test("after Sign out, the browser has kept neither the landing nor the sandbox's
   expect(assets.length).toBeGreaterThan(0);
 
   await page.getByRole("button", { name: "Sign out" }).click();
-  await expect(page).toHaveURL(`${APP}/void`);
+  await expect(page).toHaveURL(`${APP}/sign-in`);
   for (const asset of [`${APP}/`, `${APP}/sandbox`, ...new Set(assets)]) {
     // force-cache takes any copy the browser kept. Not followed: the CSP upgrades the redirect to https, which isn't served here.
     const kept = await page.evaluate(async (url) => (await fetch(url, { cache: "force-cache", redirect: "manual" })).type, asset);

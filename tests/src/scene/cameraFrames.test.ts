@@ -202,7 +202,7 @@ test("opening the black hole from the overview slides the view without rolling i
         const late = gap(landing.hole, settled.hole);
         assert.ok(late < 0.5, `${label}: slid ${late.toFixed(1)}px after the camera landed`);
         const landed = frames.at(-1);
-        assert.ok(landed && gap(landed.hole, settled.hole) < 0.5, `${label}: landed off the /void framing`);
+        assert.ok(landed && gap(landed.hole, settled.hole) < 0.5, `${label}: landed off the /sign-in framing`);
       }
     }
   }
@@ -236,7 +236,7 @@ test("Back from a section into the black hole holds the planet still until the c
           assert.ok(swing < 8, `${label}: the composed point swung ${swing.toFixed(1)}px`);
         }
         const landed = frames.at(-1);
-        assert.ok(landed && gap(landed.hole, settled.hole) < 0.5, `${label}: landed off the /void framing`);
+        assert.ok(landed && gap(landed.hole, settled.hole) < 0.5, `${label}: landed off the /sign-in framing`);
       }
     }
   }

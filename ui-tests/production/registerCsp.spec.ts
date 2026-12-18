@@ -29,11 +29,11 @@ test("the registration draws its QR under the deployed CSP, from the page alone,
   await page.route("**/api/auth/register/check", (route) => route.fulfill({ json: { email: EMAIL } }));
   await page.route("**/api/auth/register/start", (route) => route.fulfill({ json: { totpURI: TOTP_URI } }));
 
-  const response = await page.goto(`/void#invite=${TOKEN}`);
+  const response = await page.goto(`/sign-in#invite=${TOKEN}`);
   expect(DEPLOYED_CSP).toBeTruthy();
   expect(response?.headers()["content-security-policy"]).toBe(DEPLOYED_CSP);
   await waitForSunPhase(page, "formed");
-  await expect(page).toHaveURL("/void");
+  await expect(page).toHaveURL("/sign-in");
   const dialog = page.getByRole("dialog", { name: "Create account" });
   await dialog.getByLabel("Password", { exact: true }).fill(PASSWORD);
   await dialog.getByLabel("Repeat password").fill(PASSWORD);

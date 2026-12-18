@@ -79,7 +79,7 @@ test("a focused section matches its baseline", async ({ page }) => {
 });
 
 test("the black hole matches its baseline", async ({ page }) => {
-  await page.goto("/void?det=1");
+  await page.goto("/sign-in?det=1");
   await waitSettled(page);
   await page.waitForTimeout(500);
   await expectBaseline(page, "black-hole.png", { x: 0, y: 64, width: 700, height: 590 });

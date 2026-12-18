@@ -14,15 +14,15 @@ async function watch(page: Page) {
   return { violations: await watchCsp(page), origins };
 }
 
-async function openVoid(page: Page) {
-  const response = await page.goto(`${APP}/void`);
+async function openSignIn(page: Page) {
+  const response = await page.goto(`${APP}/sign-in`);
   await waitForSunPhase(page, "formed");
   return response;
 }
 
-test("signed out, the landing and every sandbox path end at /void, and none of their files is sent", async ({ page, request }) => {
+test("signed out, the landing and every sandbox path end at /sign-in, and none of their files is sent", async ({ page, request }) => {
   await page.goto(`${APP}/`);
-  await expect(page).toHaveURL(`${APP}/void`);
+  await expect(page).toHaveURL(`${APP}/sign-in`);
   await expect(page.getByRole("dialog", { name: "Sign in" }).getByLabel("Email")).toBeVisible();
 
   // Node may not resolve *.localhost, so these go to the preview's address with the app host named.
@@ -34,7 +34,7 @@ test("signed out, the landing and every sandbox path end at /void, and none of t
       maxRedirects: 0,
     });
     expect(response.status(), path).toBe(302);
-    expect(response.headers().location, path).toBe("/void");
+    expect(response.headers().location, path).toBe("/sign-in");
     expect(await response.text(), path).toBe("");
   }
 });
@@ -43,21 +43,21 @@ for (const [who, role] of [
   ["owner", "Owner"],
   ["member", "Member"],
 ] as const) {
-  test(`the ${who} signs in at /void, lands on the landing, opens the sandbox from its card, and Sign out ends it`, async ({
+  test(`the ${who} signs in at /sign-in, lands on the landing, opens the sandbox from its card, and Sign out ends it`, async ({
     page,
   }) => {
     const account = who === "owner" ? readOwner() : await newMember();
     const { violations, origins } = await watch(page);
-    const voidResponse = await openVoid(page);
-    expect(voidResponse?.headers()["content-security-policy"]).toBe(DEPLOYED_CSP);
-    const voidPage = await voidResponse?.text();
+    const signInResponse = await openSignIn(page);
+    expect(signInResponse?.headers()["content-security-policy"]).toBe(DEPLOYED_CSP);
+    const signInPage = await signInResponse?.text();
 
     await signIn(page, account);
     await expectLanding(page, account, role);
 
-    // Loaded through the gate, the landing is the same page as /void, under the same CSP.
+    // Loaded through the gate, the landing is the same page as /sign-in, under the same CSP.
     const landing = await page.reload();
-    expect(await landing?.text()).toBe(voidPage);
+    expect(await landing?.text()).toBe(signInPage);
     expect(landing?.headers()["content-security-policy"]).toBe(DEPLOYED_CSP);
     expect(landing?.headers()["cache-control"]).toBe("no-store");
     expect(landing?.headers()["x-robots-tag"]).toBe("noindex");
@@ -69,12 +69,12 @@ for (const [who, role] of [
     expect((await sandbox).headers()["content-security-policy"]).toBe(SANDBOX_CSP);
 
     await page.getByRole("button", { name: "Sign out" }).click();
-    await expect(page).toHaveURL(`${APP}/void`);
+    await expect(page).toHaveURL(`${APP}/sign-in`);
     await waitForSunPhase(page, "formed");
     await expect(page.getByRole("dialog", { name: "Sign in" }).getByLabel("Email")).toBeVisible();
     for (const path of ["/", "/sandbox"]) {
       await page.goto(`${APP}${path}`);
-      await expect(page, path).toHaveURL(`${APP}/void`);
+      await expect(page, path).toHaveURL(`${APP}/sign-in`);
     }
 
     expect(violations, "CSP violations").toEqual([]);
@@ -82,19 +82,19 @@ for (const [who, role] of [
   });
 }
 
-test("signed in, /void shows the landing in its place, in the same page, and the resume's pages go to the site", async ({ page }) => {
+test("signed in, /sign-in shows the landing in its place, in the same page, and the resume's pages go to the site", async ({ page }) => {
   const member = await newMember();
   await page.goto(`${SITE}/experience`);
-  await openVoid(page);
+  await openSignIn(page);
   await signIn(page, member);
   await expectLanding(page, member, "Member");
-  // The landing takes /void's history entry; left behind, a signed-in /void would send Back on to the landing.
+  // The landing takes /sign-in's history entry; left behind, a signed-in /sign-in would send Back on to the landing.
   await page.goBack();
   await expect(page).toHaveURL(`${SITE}/experience`);
   const loads = documentLoads(page);
-  await openVoid(page);
+  await openSignIn(page);
   await expectLanding(page, member, "Member");
-  expect(loads, "one page load").toEqual([`${APP}/void`]);
+  expect(loads, "one page load").toEqual([`${APP}/sign-in`]);
   await page.goto(`${APP}/system`);
   await expect(page).toHaveURL(`${SITE}/system`);
 });

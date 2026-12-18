@@ -36,8 +36,8 @@ function expectCspFor(response: Response | null, origin: string, partner: string
   expect(csp, `${origin}'s connect-src`).toContain(`connect-src 'self' ${partner};`);
 }
 
-/** What the site may fetch from the app host: its /void and built files. */
-const APP_FOR_SITE = `${APP}/void ${APP}/assets/`;
+/** What the site may fetch from the app host: its /sign-in and built files. */
+const APP_FOR_SITE = `${APP}/sign-in ${APP}/assets/`;
 
 type Shot = { at: number; png: Buffer };
 
@@ -199,7 +199,7 @@ async function expectThroughBlack(
   expect(final && (await lightOf(page, final.png)).lit, `${to}'s scene on screen`).toBeGreaterThan(0);
 }
 
-test("the sun's collapse on the site asks early for the app host's /void and files, waits for them when they come after it, and they open from the cache, through black", async ({
+test("the sun's collapse on the site asks early for the app host's /sign-in and files, waits for them when they come after it, and they open from the cache, through black", async ({
   page,
 }) => {
   const violations = await watchCsp(page);
@@ -217,20 +217,20 @@ test("the sun's collapse on the site asks early for the app host's /void and fil
     .poll(async () => endOf(await take(), SITE).end !== undefined, { message: "the site's end frame", intervals: [50], ...AFTER_TRANSITION })
     .toBe(true);
   await release();
-  await expect(page).toHaveURL(`${APP}/void`, AFTER_TRANSITION);
+  await expect(page).toHaveURL(`${APP}/sign-in`, AFTER_TRANSITION);
   await waitForSunPhase(page, "formed");
-  await expectThroughBlack(page, { frames: await shown(APP), shots, requests, arrivals }, { from: SITE, to: APP, path: "/void", late: true });
+  await expectThroughBlack(page, { frames: await shown(APP), shots, requests, arrivals }, { from: SITE, to: APP, path: "/sign-in", late: true });
   expect(violations, "CSP violations").toEqual([]);
 });
 
-test("the way out of the app host's /void asks early for the site's page and files, which then open from the cache, through black", async ({
+test("the way out of the app host's /sign-in asks early for the site's page and files, which then open from the cache, through black", async ({
   page,
 }) => {
   const violations = await watchCsp(page);
   const requests = watchRequests(page, SITE);
   const arrivals = await watchArrivals(page, SITE);
   const { shown } = await recordFrames(page);
-  expectCspFor(await page.goto(`${APP}/void`), APP, SITE);
+  expectCspFor(await page.goto(`${APP}/sign-in`), APP, SITE);
   await waitForSunPhase(page, "formed");
   const shots = await recordScreen(page);
   await tab(page, "Experience").click();
@@ -240,13 +240,13 @@ test("the way out of the app host's /void asks early for the site's page and fil
   expect(violations, "CSP violations").toEqual([]);
 });
 
-test("signed out on a landing loaded through the gate, the way out of /void asks early for the site's page and files under the landing's CSP", async ({
+test("signed out on a landing loaded through the gate, the way out of /sign-in asks early for the site's page and files under the landing's CSP", async ({
   page,
 }) => {
   const member = await newMember();
   const violations = await watchCsp(page);
   const arrivals = await watchArrivals(page, SITE);
-  await page.goto(`${APP}/void`);
+  await page.goto(`${APP}/sign-in`);
   await waitForSunPhase(page, "formed");
   await signIn(page, member);
   await expectLanding(page, member, "Member");
@@ -254,7 +254,7 @@ test("signed out on a landing loaded through the gate, the way out of /void asks
   expectCspFor(await page.reload(), APP, SITE);
   await expectLanding(page, member, "Member");
   await (await openAccount(page)).getByRole("button", { name: "Sign out" }).click();
-  await expect(page).toHaveURL(`${APP}/void`);
+  await expect(page).toHaveURL(`${APP}/sign-in`);
   const requests = watchRequests(page, SITE);
   const shots = await recordScreen(page);
   await tab(page, "Experience").click();
@@ -280,11 +280,11 @@ test("a page whose host serves a newer build than the one it loaded asks the oth
     await route.fulfill({ response, body: (await response.text()).replaceAll("/assets/", "/assets/next-") });
   });
   await clickSun(page);
-  await expect(page).toHaveURL(`${APP}/void`, AFTER_TRANSITION);
+  await expect(page).toHaveURL(`${APP}/sign-in`, AFTER_TRANSITION);
   await waitForSunPhase(page, "formed");
   const { opened, early } = beforePageChange(requests);
   expect(opened, "the page change to the app host").toBeGreaterThan(0);
-  expect(early.map((request) => new URL(request.url()).pathname), "what the site asked the app host for first").toEqual(["/void"]);
+  expect(early.map((request) => new URL(request.url()).pathname), "what the site asked the app host for first").toEqual(["/sign-in"]);
 });
 
 test("a page whose host's page has an address it can't read asks the other host for its page alone, and still goes there", async ({
@@ -299,9 +299,9 @@ test("a page whose host's page has an address it can't read asks the other host 
       : route.fulfill({ contentType: "text/html", body: '<link rel="stylesheet" href="http://[x">' }),
   );
   await clickSun(page);
-  await expect(page).toHaveURL(`${APP}/void`, AFTER_TRANSITION);
+  await expect(page).toHaveURL(`${APP}/sign-in`, AFTER_TRANSITION);
   await waitForSunPhase(page, "formed");
   const { opened, early } = beforePageChange(requests);
   expect(opened, "the page change to the app host").toBeGreaterThan(0);
-  expect(early.map((request) => new URL(request.url()).pathname), "what the site asked the app host for first").toEqual(["/void"]);
+  expect(early.map((request) => new URL(request.url()).pathname), "what the site asked the app host for first").toEqual(["/sign-in"]);
 });

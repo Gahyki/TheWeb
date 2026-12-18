@@ -29,7 +29,7 @@ const route = routeFromPath(path);
 gsap.ticker.lagSmoothing(100, 50);
 
 /**
- * Holds an invite link's token for /void, in memory only (null when damaged, which /void says),
+ * Holds an invite link's token for /sign-in, in memory only (null when damaged, which /sign-in says),
  * and takes the fragment out of the address bar and this history entry.
  */
 function takeInvite() {
@@ -51,7 +51,7 @@ function otherHostPage() {
     return null;
   }
   const { pathname, search, hash } = window.location;
-  // To /void, the fragment carries an invite link's token.
+  // To /sign-in, the fragment carries an invite link's token.
   return route === "blackHole" ? `${origin}${ROUTE_PATHS.blackHole}${hash}` : `${origin}${pathname}${search}`;
 }
 

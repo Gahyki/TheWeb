@@ -161,11 +161,11 @@ test("the app host's landing keeps the black hole open: closing it, or re-pickin
   assert.partialDeepStrictEqual(store(), { blackHole: "off", seq: 5 });
 });
 
-test("while /void's check holds the form, closing the black hole still plays the way out, and ends the hold", () => {
+test("while /sign-in's check holds the form, closing the black hole still plays the way out, and ends the hold", () => {
   resting();
   store().openBlackHole("sun");
   store().blackHoleFormed();
-  useSiteStore.setState({ landing: { at: "/void" } });
+  useSiteStore.setState({ landing: { at: "/sign-in" } });
   store().closeBlackHole();
   assert.partialDeepStrictEqual(store(), { blackHole: "off", moving: true, seq: 5, landing: null });
 });

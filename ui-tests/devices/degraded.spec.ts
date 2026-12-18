@@ -48,7 +48,7 @@ test.describe("degraded mode without WebGL", () => {
         }
       }).observe(document, { childList: true, subtree: true });
     });
-    await page.goto("/void");
+    await page.goto("/sign-in");
     await expect(page.locator("canvas")).toHaveCount(0);
     await expect(page).toHaveURL("/system");
     await expect(page).toHaveTitle("Solar System — Jason Kim");
@@ -62,7 +62,7 @@ test.describe("degraded mode without WebGL", () => {
     await page.goto("/system");
     await expect(page.locator("canvas")).toHaveCount(0);
     await page.evaluate(() => {
-      history.pushState({}, "", "/void");
+      history.pushState({}, "", "/sign-in");
       history.pushState({}, "", "/system");
     });
     await page.evaluate(

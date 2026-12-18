@@ -10,14 +10,14 @@ import type { AccountRole } from "./registrationContract.js";
 export const SANDBOX_CSP =
   "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
 
-/** vercel.json's CSP for the app host, which the site's page runs under at /void; vercel.json's headers don't reach the landing. */
+/** vercel.json's CSP for the app host, which the site's page runs under at /sign-in; vercel.json's headers don't reach the landing. */
 export const SITE_CSP =
   "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' https://www.gahyki.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests";
 
 /** Where vite.sandbox.config.ts puts the hashed files. */
 export const SANDBOX_ASSETS = "/sandbox-assets";
 
-/** The app host's landing: the site's page, which shows it in place of /void's sign-in. */
+/** The app host's landing: the site's page, which shows it in place of the sign-in. */
 export const LANDING_PATH = "/";
 /** Each page in appPages.ts also needs its route and build check here. */
 export const SANDBOX_PATH = "/sandbox";
@@ -46,7 +46,7 @@ export const BUILD_DIRS = { appDir: "dist", sandboxDir: "build/sandbox" } as con
 
 /**
  * The app host's private pages: every path outside /api, for an account /api/me lets in whose role
- * ranks at or above the page's in `pages`. Anyone signed out goes to /void, and any other path is a
+ * ranks at or above the page's in `pages`. Anyone signed out goes to /sign-in, and any other path is a
  * 404. The builds are read only once the check passes.
  */
 export function createAppGate(
@@ -67,8 +67,8 @@ export function createAppGate(
     response.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
     // send keeps a Cache-Control that is already set, so the browser keeps none of these files.
     response.setHeader("Cache-Control", "no-store");
-    // /void is the resume's page; one that reaches the gate is misrouted, and must not redirect to itself.
-    if ((request.method !== "GET" && request.method !== "HEAD") || request.path === "/void") {
+    // /sign-in is the resume's page; one that reaches the gate is misrouted, and must not redirect to itself.
+    if ((request.method !== "GET" && request.method !== "HEAD") || request.path === "/sign-in") {
       sendText(response, 404, "Not found.");
       return;
     }
@@ -77,7 +77,7 @@ export function createAppGate(
       if (checked.refused === "unavailable" || checked.refused === "not_configured") {
         sendText(response, 503, "Sign-in is unavailable.");
       } else {
-        response.status(302).setHeader("Location", "/void");
+        response.status(302).setHeader("Location", "/sign-in");
         response.end();
       }
       return;

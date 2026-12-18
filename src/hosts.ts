@@ -7,7 +7,7 @@ export const HOST_PAIRS = [
 ] as const;
 
 /**
- * On a site host, the app's origin; on an app host, the site's. Any other host is "single", with /void in place:
+ * On a site host, the app's origin; on an app host, the site's. Any other host is "single", with /sign-in in place:
  * 127.0.0.1, localhost, and Vercel's previews, which have no sign-in API, so their form says sign-in is unavailable.
  */
 export type HostRole = { role: "site"; app: string } | { role: "app"; site: string } | { role: "single" };

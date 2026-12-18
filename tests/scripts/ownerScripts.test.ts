@@ -563,7 +563,7 @@ function ownerScopingTests(open: () => Promise<BetterAuthOptions["database"]>) {
     test("typed settings are checked as exported ones are, and a wrong one stops before the next question", async () => {
       const wrong: [string[], string][] = [
         [["http://example.com"], "BETTER_AUTH_URL must use https (http is allowed only for localhost and *.localhost)."],
-        [["https://app.gahyki.com/void"], "BETTER_AUTH_URL must be a bare origin, e.g. https://example.com."],
+        [["https://app.gahyki.com/sign-in"], "BETTER_AUTH_URL must be a bare origin, e.g. https://example.com."],
         [["", "mysql://root@127.0.0.1/site"], "DATABASE_URL must be a postgres:// connection string."],
         [["", "postgres://owner:pw@ep-example.neon.tech/neondb"], "DATABASE_URL must set sslmode=verify-full (or require) for a remote database."],
         [["", PASTED_DATABASE, "too short"], "BETTER_AUTH_SECRET must be a random value of at least 32 characters."],

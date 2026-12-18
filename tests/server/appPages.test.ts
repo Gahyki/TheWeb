@@ -49,7 +49,7 @@ test("today the sandbox is the first page, and every page opens for members, so 
   assert.deepEqual(menuFor("premium"), menuFor("member"));
 });
 
-test("no page sits at the landing, /void, the resume's paths or the API", () => {
+test("no page sits at the landing, /sign-in, the resume's paths or the API", () => {
   const taken = new Set([...Object.values(ROUTE_PATHS), "/home"]);
   for (const { path } of APP_PAGES) {
     assert.match(path, /^\/[a-z][a-z0-9-]*$/, path);

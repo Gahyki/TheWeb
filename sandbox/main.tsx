@@ -11,7 +11,7 @@ type View =
 const isMe = (body: unknown): body is MeResponse =>
   typeof body === "object" && body !== null && typeof (body as MeResponse).email === "string" && isAccountRole((body as MeResponse).role);
 
-const toSignIn = () => window.location.replace("/void");
+const toSignIn = () => window.location.replace("/sign-in");
 
 function Sandbox() {
   const [view, setView] = useState<View>({ step: "loading" });

@@ -15,7 +15,7 @@ import {
 } from "../helpers";
 
 const TOKEN = "aB3dE5gH7jK9mN1pQ3sT5vW7yZ9bC1dE";
-const LINK = `/void#invite=${TOKEN}`;
+const LINK = `/sign-in#invite=${TOKEN}`;
 const EMAIL = "member@example.com";
 const PASSWORD = "correct horse battery 42";
 const SECRET = "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP";
@@ -135,7 +135,7 @@ test("an invite link leaves the address bar, and the token goes only in register
     { name: "password", type: "password", autocomplete: "new-password" },
     { name: "repeat", type: "password", autocomplete: "new-password" },
   ]);
-  await expect(page).toHaveURL("/void");
+  await expect(page).toHaveURL("/sign-in");
   await expect(page, "the tab names the registration").toHaveTitle(REGISTER_TITLE);
   await expect(dialog.getByText(LENGTH), "the length rule shows before any error").toBeVisible();
   await expect(dialog.getByLabel("Password", { exact: true })).toHaveAccessibleDescription(LENGTH);
@@ -477,7 +477,7 @@ test("success shows the 10 backup codes once; Sign in then opens the sign-in wit
   expect(paths(api.sent).slice(3)).toEqual(["POST /api/auth/sign-in/email", "POST /api/auth/two-factor/verify-totp"]);
 });
 
-test("closed at the code step, /void opens there again with the same key and password, without the last message", async ({
+test("closed at the code step, /sign-in opens there again with the same key and password, without the last message", async ({
   page,
 }) => {
   const api = await stubApi(page, { [FINISH]: refused(401, "INVALID_SETUP_CODE") });
@@ -505,7 +505,7 @@ test("closed at the code step, /void opens there again with the same key and pas
   );
 });
 
-test("closed at the backup codes, /void shows them again until their Sign in; then it is the sign-in", async ({ page }) => {
+test("closed at the backup codes, /sign-in shows them again until their Sign in; then it is the sign-in", async ({ page }) => {
   const api = await stubApi(page);
   const dialog = await openLink(page);
   await toCodeStep(dialog);
@@ -534,7 +534,7 @@ test("closed at the backup codes, /void shows them again until their Sign in; th
   expect(paths(api.sent), "reopening sends nothing").toEqual([`POST ${CHECK}`, `POST ${START}`, `POST ${FINISH}`]);
 });
 
-test("closed while Create account is still out, /void shows the codes once it answers", async ({ page }) => {
+test("closed while Create account is still out, /sign-in shows the codes once it answers", async ({ page }) => {
   const api = await stubApi(page);
   const dialog = await openLink(page);
   await toCodeStep(dialog);
@@ -795,7 +795,7 @@ test("a link opened over the sign-in, which only changes the fragment, starts th
   page,
 }) => {
   const api = await stubApi(page);
-  await page.goto("/void");
+  await page.goto("/sign-in");
   await waitForSunPhase(page, "formed");
   await expect(page.getByRole("dialog", { name: "Sign in" }).getByLabel("Email")).toBeFocused();
   await page.evaluate((token) => {
@@ -803,7 +803,7 @@ test("a link opened over the sign-in, which only changes the fragment, starts th
   }, TOKEN);
   const dialog = page.getByRole("dialog", { name: "Create account" });
   await expect(dialog.getByLabel("Email")).toHaveValue(EMAIL);
-  await expect(page).toHaveURL("/void");
+  await expect(page).toHaveURL("/sign-in");
   expect(await pageHolds(page, TOKEN)).toBe(false);
   expect(paths(api.sent)).toEqual([`POST ${CHECK}`]);
 });
@@ -823,7 +823,7 @@ test("a new link opened over an open or an ended registration starts again with 
   await openOver(OTHER);
   await expect(dialog.getByLabel("Email")).toHaveValue("second@example.com");
   await expect(dialog.getByLabel("Password", { exact: true })).toBeFocused();
-  await expect(page).toHaveURL("/void");
+  await expect(page).toHaveURL("/sign-in");
 
   api.replies[START] = refused(401, "INVALID_INVITE");
   await dialog.getByLabel("Password", { exact: true }).fill(PASSWORD);
@@ -848,11 +848,11 @@ test("a new link opened over an open or an ended registration starts again with 
   expect(await pageHolds(page, OTHER)).toBe(false);
 });
 
-test("a damaged invite link at /void says so, offers Sign in and sends nothing", async ({ page }) => {
+test("a damaged invite link at /sign-in says so, offers Sign in and sends nothing", async ({ page }) => {
   const api = await stubApi(page);
-  for (const link of [`/void#invite=${TOKEN.slice(1)}`, `/void/#invite=${TOKEN}!`, "/void#invite="]) {
+  for (const link of [`/sign-in#invite=${TOKEN.slice(1)}`, `/sign-in/#invite=${TOKEN}!`, "/sign-in#invite="]) {
     const dialog = await openLink(page, link);
-    await expect(page, link).toHaveURL("/void");
+    await expect(page, link).toHaveURL("/sign-in");
     await expect(dialog.getByRole("alert"), link).toHaveText(
       "This invite link is damaged. Open the whole link again, exactly as it was sent, or ask for a new invite.",
     );
@@ -865,7 +865,7 @@ test("a damaged invite link at /void says so, offers Sign in and sends nothing",
   expect(api.sent).toEqual([]);
 });
 
-test("an invite fragment anywhere but /void leaves the URL and starts nothing, even once the sun opens /void", async ({
+test("an invite fragment anywhere but /sign-in leaves the URL and starts nothing, even once the sun opens /sign-in", async ({
   page,
 }) => {
   const api = await stubApi(page);

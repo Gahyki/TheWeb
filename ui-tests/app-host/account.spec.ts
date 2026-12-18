@@ -21,10 +21,10 @@ import {
 const signInForm = (page: Page) => page.getByRole("dialog", { name: "Sign in" });
 const wordmark = (page: Page) => page.getByRole("button", { name: "gahyki" });
 
-/** A new member on the landing; `before` runs on /void first, with the form shown. */
+/** A new member on the landing; `before` runs on /sign-in first, with the form shown. */
 async function land(page: Page, before?: () => Promise<void>) {
   const member = await newMember();
-  await page.goto(`${APP}/void`);
+  await page.goto(`${APP}/sign-in`);
   await waitForSunPhase(page, "formed");
   await before?.();
   await signIn(page, member);
@@ -174,7 +174,7 @@ test("a click outside the panel closes it, on the black hole or the wordmark, wh
   await expectLanding(page, member, "Member");
 });
 
-test("Sign out in the panel says it is signing out; a failure says so there, opening the panel again if it was closed, and stays; then Sign out shows /void's form in place, its live line saying so", async ({
+test("Sign out in the panel says it is signing out; a failure says so there, opening the panel again if it was closed, and stays; then Sign out shows /sign-in's form in place, its live line saying so", async ({
   page,
 }) => {
   const member = await land(page);
@@ -203,7 +203,7 @@ test("Sign out in the panel says it is signing out; a failure says so there, ope
 
   await page.unroute(`${APP}/api/auth/sign-out`);
   await signOut.click();
-  await expect(page).toHaveURL(`${APP}/void`);
+  await expect(page).toHaveURL(`${APP}/sign-in`);
   await expect(signInForm(page).getByLabel("Password")).toBeFocused();
   await expect(signInForm(page).getByRole("status")).toHaveText("Signed out.");
   await expect(signInForm(page).getByRole("status"), "the same line").toHaveAttribute("data-test-line", "");
@@ -342,7 +342,7 @@ for (const [device, viewport, touch] of [
   test.describe(`on a ${device}`, () => {
     test.use({ viewport, isMobile: touch, hasTouch: touch });
 
-    test(`the Account button sits at the top right in the wordmark's row${phoneLayout ? ", where /void's back button was," : ""} and its panel under it, on screen with a long email and a failed Sign out; under forced colors both keep an outline on screen, on Canvas, the person in ButtonText`, async ({
+    test(`the Account button sits at the top right in the wordmark's row${phoneLayout ? ", where /sign-in's back button was," : ""} and its panel under it, on screen with a long email and a failed Sign out; under forced colors both keep an outline on screen, on Canvas, the person in ButtonText`, async ({
       page,
     }) => {
       let back = { x: 0, y: 0, width: 0, height: 0 };
@@ -412,7 +412,7 @@ for (const [side, viewport, insets] of [
   test.describe(`on a notched phone ${side}`, () => {
     test.use({ viewport, isMobile: true, hasTouch: true });
 
-    test("the Account button sits in /void's back button's row, under the top inset, and 16px inside the right one, as the cards' column, which the top bar's back button doesn't keep", async ({
+    test("the Account button sits in /sign-in's back button's row, under the top inset, and 16px inside the right one, as the cards' column, which the top bar's back button doesn't keep", async ({
       page,
     }) => {
       const cdp = await page.context().newCDPSession(page);

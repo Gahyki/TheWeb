@@ -417,7 +417,7 @@ export default function SignInDialog({
     const controller = new AbortController();
     checking.current = controller;
     let holding = landing?.awaitCheck === true;
-    // No account, or no answer in time: /void's form.
+    // No account, or no answer in time: /sign-in's form.
     const showForm = () => {
       if (holding) {
         holding = false;

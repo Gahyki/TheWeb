@@ -50,7 +50,7 @@ async function openSignIn(page: Page, { tap = false } = {}) {
   await waitForSunPhase(page, "formed");
   const dialog = page.getByRole("dialog", { name: "Sign in" });
   await expect(dialog.getByLabel("Email")).toBeFocused();
-  await expect(page).toHaveURL("/void");
+  await expect(page).toHaveURL("/sign-in");
   await expect(page).toHaveTitle(SIGN_IN_TITLE);
   await expectSeen(dialog.getByRole("button", { name: "Sign in" }));
   return dialog;
@@ -177,7 +177,7 @@ test("a failing reply says sign-in is unavailable, keeps what was typed, and lea
   await expect(dialog.locator("[role=alert]:not([data-old])"), "a new reply").toHaveText(UNAVAILABLE);
   await expect(password).toBeFocused();
   await expect(submit).toBeEnabled();
-  await expect(page).toHaveURL("/void");
+  await expect(page).toHaveURL("/sign-in");
   expect(requests).toEqual(["POST /api/auth/sign-in/email", "POST /api/auth/sign-in/email"]);
 });
 
@@ -186,13 +186,13 @@ test("while it is open, an IME Escape and the site's arrow and Enter keys do not
 }) => {
   const dialog = await openSignIn(page);
   await dialog.getByLabel("Email").dispatchEvent("keydown", { key: "Escape", isComposing: true });
-  await expect(page).toHaveURL("/void");
+  await expect(page).toHaveURL("/sign-in");
   // Off the field: the site already ignores keys from inside a form, so only
   // keys from outside it show that the open sign-in itself blocks them.
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
   await page.keyboard.press("ArrowRight");
   await page.keyboard.press("Enter");
-  await expect(page).toHaveURL("/void");
+  await expect(page).toHaveURL("/sign-in");
   await expect(dialog.getByLabel("Email")).toBeVisible();
   expect((await readSun(page)).phase, "the hole stays formed").toBe("formed");
 
@@ -213,7 +213,7 @@ test("Back reopens it and Forward closes it again, and the title follows", async
   await page.goBack();
   await waitForSunPhase(page, "formed");
   await expect(dialog.getByLabel("Email")).toBeFocused();
-  await expect(page).toHaveURL("/void");
+  await expect(page).toHaveURL("/sign-in");
   await expect(page).toHaveTitle(SIGN_IN_TITLE);
 
   await page.goForward();
@@ -222,7 +222,7 @@ test("Back reopens it and Forward closes it again, and the title follows", async
   await expect(page).toHaveTitle(SYSTEM_TITLE);
 });
 
-test("Back onto /void from a section goes to the overview and reopens it, and Forward still goes back to the section", async ({
+test("Back onto /sign-in from a section goes to the overview and reopens it, and Forward still goes back to the section", async ({
   page,
 }) => {
   const dialog = await openSignIn(page);
@@ -232,7 +232,7 @@ test("Back onto /void from a section goes to the overview and reopens it, and Fo
   await waitForArrival(page, "saturn");
 
   await page.goBack();
-  await expect(page).toHaveURL("/void");
+  await expect(page).toHaveURL("/sign-in");
   await waitForSunPhase(page, "formed");
   await expect(dialog.getByLabel("Email")).toBeFocused();
   await waitForArrival(page, "overview");
@@ -261,8 +261,8 @@ test("Escape inside a field closes it and gives focus back to the tab that had i
   await expect(experience).toBeFocused();
 });
 
-test("after a /void load, closing it from a field hands focus to the wordmark, not the page", async ({ page }) => {
-  await page.goto("/void");
+test("after a /sign-in load, closing it from a field hands focus to the wordmark, not the page", async ({ page }) => {
+  await page.goto("/sign-in");
   await waitForSunPhase(page, "formed");
   const dialog = page.getByRole("dialog", { name: "Sign in" });
   await expect(dialog.getByLabel("Email")).toBeFocused();
@@ -742,7 +742,7 @@ test.describe("phone", () => {
   test("going Back onto it from a section's open sheet focuses Email", async ({ page }) => {
     const dialog = await openSignInThenSheet(page);
     await page.goBack();
-    await expect(page).toHaveURL("/void");
+    await expect(page).toHaveURL("/sign-in");
     await waitForSunPhase(page, "formed");
     await expect(dialog.getByLabel("Email")).toBeFocused();
   });
@@ -756,7 +756,7 @@ test.describe("phone", () => {
     // pauseAt throws once the page clock passes its time; a minute ahead leaves room for a slow runner.
     await page.clock.pauseAt(await page.evaluate(() => Date.now() + 60_000));
     await page.goBack();
-    await expect(page).toHaveURL("/void");
+    await expect(page).toHaveURL("/sign-in");
     await expect(page.locator("[data-sheet]")).toHaveCount(1);
     // Nor can the hole form, so the form stays inert and focus stays on the sheet's opener in the section.
     const form = page.locator('[role="dialog"]:has([name="email"])');

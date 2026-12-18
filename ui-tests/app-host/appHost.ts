@@ -26,7 +26,7 @@ export const testWithoutStubs = baseWithoutStubs.extend<{ clientAddress: string 
 /** For a URL change that waits out a transition: CI's software WebGL plays it about 6x slow. */
 export const AFTER_TRANSITION = { timeout: 30_000 };
 
-/** Password, then a TOTP code, on the app host's /void. */
+/** Password, then a TOTP code, on the app host's /sign-in. */
 export async function signIn(page: Page, account: Account) {
   const form = page.getByRole("dialog", { name: "Sign in" });
   await form.getByLabel("Email").fill(account.email);

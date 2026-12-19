@@ -1,10 +1,13 @@
 package com.gahyki.theweb.fixture
 
+import com.gahyki.theweb.config.OidcSettings
 import com.gahyki.theweb.contract.Role
 import com.gahyki.theweb.crypto.Base32Text
 import com.gahyki.theweb.crypto.Hex
 import com.gahyki.theweb.crypto.SecretBox
+import com.gahyki.theweb.crypto.SigningKey
 import com.gahyki.theweb.crypto.Totp
+import com.gahyki.theweb.http.FormCodec
 import com.gahyki.theweb.json.JsonArray
 import com.gahyki.theweb.json.JsonBool
 import com.gahyki.theweb.json.JsonObject
@@ -12,8 +15,11 @@ import com.gahyki.theweb.json.JsonString
 import com.gahyki.theweb.json.JsonWriter
 import com.gahyki.theweb.json.StrictJson
 import com.gahyki.theweb.json.obj
+import com.gahyki.theweb.oidc.OidcHarness
+import com.gahyki.theweb.oidc.TokenRoutes
 import com.gahyki.theweb.site.SmtpStub
 import com.gahyki.theweb.site.TestTls
+import com.gahyki.theweb.support.Answer
 import jakarta.mail.Session
 import jakarta.mail.internet.InternetAddress
 import jakarta.mail.internet.MimeMessage
@@ -28,17 +34,21 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.security.SecureRandom
 import java.time.Clock
+import java.security.interfaces.RSAPublicKey
 import java.time.Duration
+import java.util.Base64
 import java.util.Properties
 import java.util.concurrent.TimeUnit
 
 /**
  * The native smoke run: a fresh database with the owner and an invite, an SMTP stub that wants STARTTLS,
  * then the given command serves the app on SMOKE_PORT (default 3002) with these settings in its
- * environment, and the run goes through register, sign-in, a code, /api/me, the gate, health and contact.
- * The stub's trust store is SMOKE_DIR/trust.p12 (password smoke-run-only); the command passes it to the app
- * with -Djavax.net.ssl.trustStore. Default budgets, as in production. No LANG is passed, so the image's
- * own decoding of the environment is the one tested.
+ * environment, and the run goes through register, sign-in, a code, /api/me, the gate, OpenID Connect
+ * (discovery, keys, authorize, token, the ID token's RS256 signature, userinfo, refresh and revoke),
+ * health and contact. The OpenID Connect key and client secret are made here and passed like every other
+ * setting, never printed. The stub's trust store is SMOKE_DIR/trust.p12 (password smoke-run-only); the
+ * command passes it to the app with -Djavax.net.ssl.trustStore. Default budgets, as in production. No LANG
+ * is passed, so the image's own decoding of the environment is the one tested.
  */
 object Smoke {
     private const val MEMBER = "smoke-member@example.com"
@@ -48,6 +58,10 @@ object Smoke {
 
     /** Non-ASCII, as a setting may be: a value that didn't decode as UTF-8 would stop the start (H28). */
     private const val FROM_NAME = "Smöke Rün"
+
+    /** The run's OpenID Connect client; its callback is only read from authorize's answer, never fetched. */
+    private const val CLIENT = "smoke"
+    private const val CALLBACK = "https://smoke.example/callback"
 
     fun run(args: List<String>): Int {
         if (args.size < 2 || args[0] != "--") {
@@ -71,6 +85,8 @@ object Smoke {
             accounts.createOwner(OWNER_EMAIL)
             val invite = inviteBook(database.db).create(OWNER_EMAIL, MEMBER, Role.MEMBER, Clock.systemUTC().instant())
             val smtpPassword = accounts.newPassword()
+            val signing = SigningKey.generate()
+            val clientSecret = SigningKey.base64Url(ByteArray(32).also(SecureRandom()::nextBytes))
             TestTls.loopback.exportTrust(dir.resolve("trust.p12"), TRUST_PASSWORD)
             SmtpStub(SmtpStub.Mode.STARTTLS, login = "smoke" to smtpPassword).use { stub ->
                 val env = mapOf(
@@ -90,10 +106,13 @@ object Smoke {
                     "SMTP_SECURE" to "false",
                     "CONTACT_FROM" to "$FROM_NAME <smoke@example.com>",
                     "CONTACT_TO" to "contact@example.com",
+                    "OIDC_SIGNING_KEY" to signing.pem(),
+                    "OIDC_CLIENTS" to JsonWriter.write(listOf(obj("id" to CLIENT, "redirectUris" to listOf(CALLBACK), "secretSha256" to listOf(OidcSettings.secretHash(clientSecret))))),
                 )
                 val process = ProcessBuilder(args.drop(1)).inheritIO().also { it.environment().putAll(env) }.start()
                 try {
-                    return Steps("http://127.0.0.1:$port", app, site, stub, process).run(invite.token, accounts.newPassword())
+                    val oidc = Oidc("$app/api/oauth2", signing.kid, clientSecret)
+                    return Steps("http://127.0.0.1:$port", app, site, stub, process, oidc).run(invite.token, accounts.newPassword())
                 } finally {
                     process.destroy()
                     if (!process.waitFor(30, TimeUnit.SECONDS)) process.destroyForcibly()
@@ -102,7 +121,10 @@ object Smoke {
         }
     }
 
-    private class Steps(val base: String, val app: String, val site: String, val stub: SmtpStub, val process: Process) {
+    /** What the app's OpenID Connect settings hold, for checking its answers. */
+    private class Oidc(val issuer: String, val kid: String, val clientSecret: String)
+
+    private class Steps(val base: String, val app: String, val site: String, val stub: SmtpStub, val process: Process, val oidc: Oidc) {
         val client: HttpClient = HttpClient.newBuilder()
             .cookieHandler(CookieManager(null, CookiePolicy.ACCEPT_ALL))
             .followRedirects(HttpClient.Redirect.NEVER)
@@ -154,6 +176,7 @@ object Smoke {
                     expect(page.headers().firstValue("content-type").orElse("").startsWith("text/html"), "$path type")
                 }
             }
+            openIdConnect()
             step("contact 415 and 403") {
                 expect(send("/api/contact", "text/plain", "not json", site).statusCode() == 415, "415")
                 expect(send("/api/contact", "application/json", contactBody(), "https://evil.example").statusCode() == 403, "403")
@@ -174,6 +197,106 @@ object Smoke {
             println(if (failed == 0) "smoke: passed" else "smoke: $failed step(s) failed")
             return if (failed == 0) 0 else 1
         }
+
+        /** The member's session, signed in above, through an app's whole sign-in; authorize's redirect is read, not followed. */
+        private fun openIdConnect() {
+            val random = SecureRandom()
+            fun fresh() = SigningKey.base64Url(ByteArray(32).also(random::nextBytes))
+            val (state, nonce, verifier) = Triple(fresh(), fresh(), fresh())
+            var key: RSAPublicKey? = null
+            var code = ""
+            var tokens = JsonObject(LinkedHashMap())
+            step("OpenID Connect discovery and keys") {
+                val discovery = get("/api/oauth2/.well-known/openid-configuration")
+                expect(discovery.statusCode() == 200, "discovery answered ${discovery.statusCode()}")
+                expect(discovery.json()["issuer"] == JsonString(oidc.issuer), "the issuer isn't BETTER_AUTH_URL's")
+                expect(discovery.json()["jwks_uri"] == JsonString("${oidc.issuer}/jwks"), "jwks_uri")
+                val jwks = get("/api/oauth2/jwks")
+                expect(jwks.statusCode() == 200, "the keys answered ${jwks.statusCode()}")
+                val jwk = (jwks.json()["keys"] as JsonArray).items.single() as JsonObject
+                expect(jwk["kid"] == JsonString(oidc.kid) && jwk["alg"] == JsonString("RS256"), "the key isn't OIDC_SIGNING_KEY's")
+                key = OidcHarness.publicKey(Answer(jwks.statusCode(), emptyMap(), jwks.body().toByteArray()))
+            }
+            step("OpenID Connect authorize, signed in") {
+                val query = listOf(
+                    "response_type" to "code",
+                    "client_id" to CLIENT,
+                    "redirect_uri" to CALLBACK,
+                    "scope" to "openid email",
+                    "state" to state,
+                    "nonce" to nonce,
+                    "code_challenge" to TokenRoutes.s256(verifier),
+                    "code_challenge_method" to "S256",
+                )
+                val reply = get("/api/oauth2/authorize?" + FormCodec.encode(query))
+                val location = reply.headers().firstValue("location").orElse("")
+                expect(reply.statusCode() == 302 && location.startsWith("$CALLBACK?"), "authorize answered ${reply.statusCode()}, not a redirect to the client")
+                val back = (FormCodec.decode(location.substringAfter('?')) as FormCodec.Result.Ok).fields
+                expect(back["error"] == null, "authorize answered ${back["error"]}")
+                expect(back["state"] == state && back["iss"] == oidc.issuer, "the state or iss")
+                code = back["code"] ?: throw IllegalStateException("no code")
+            }
+            step("OpenID Connect token, with client_secret_basic") {
+                val reply = oauth("/api/oauth2/token", listOf("grant_type" to "authorization_code", "code" to code, "redirect_uri" to CALLBACK, "code_verifier" to verifier))
+                expect(reply.statusCode() == 200, "token answered ${reply.statusCode()}${errorOf(reply)}")
+                expect(reply.headers().firstValue("cache-control").orElse("") == "no-store" && reply.headers().firstValue("pragma").orElse("") == "no-cache", "token's caching headers")
+                tokens = reply.json()
+            }
+            step("the ID token's RS256 signature and claims, checked in the JVM") {
+                val jwt = OidcHarness.readJwt((tokens["id_token"] as JsonString).value, key ?: throw IllegalStateException("no key"))
+                expect(jwt.header == """{"alg":"RS256","kid":"${oidc.kid}","typ":"JWT"}""", "the header")
+                expect(jwt.signatureValid, "the signature")
+                val claims = jwt.claims
+                expect(claims["iss"] == JsonString(oidc.issuer) && claims["aud"] == JsonString(CLIENT) && claims["nonce"] == JsonString(nonce), "iss, aud or nonce")
+                expect(claims["email"] == JsonString(MEMBER) && claims["email_verified"] == JsonBool(true) && claims["role"] == JsonString("member"), "the account's claims")
+            }
+            var access = (tokens["access_token"] as? JsonString)?.value.orEmpty()
+            var refresh = (tokens["refresh_token"] as? JsonString)?.value.orEmpty()
+            step("OpenID Connect userinfo") {
+                val reply = bearer("/api/oauth2/userinfo", access)
+                expect(reply.statusCode() == 200, "userinfo answered ${reply.statusCode()}")
+                expect(reply.json()["email"] == JsonString(MEMBER) && reply.json()["role"] == JsonString("member"), "userinfo's claims")
+            }
+            step("OpenID Connect refresh") {
+                val reply = oauth("/api/oauth2/token", listOf("grant_type" to "refresh_token", "refresh_token" to refresh))
+                expect(reply.statusCode() == 200, "refresh answered ${reply.statusCode()}${errorOf(reply)}")
+                val next = (reply.json()["refresh_token"] as JsonString).value
+                expect(next != refresh, "the refresh token didn't rotate")
+                access = (reply.json()["access_token"] as JsonString).value
+                refresh = next
+                expect(bearer("/api/oauth2/userinfo", access).statusCode() == 200, "the new access token")
+            }
+            step("OpenID Connect revoke") {
+                val reply = oauth("/api/oauth2/revoke", listOf("token" to refresh))
+                expect(reply.statusCode() == 200, "revoke answered ${reply.statusCode()}${errorOf(reply)}")
+                val again = oauth("/api/oauth2/token", listOf("grant_type" to "refresh_token", "refresh_token" to refresh))
+                expect(again.statusCode() == 400 && errorOf(again) == " invalid_grant", "a revoked refresh token answered ${again.statusCode()}${errorOf(again)}")
+                expect(bearer("/api/oauth2/userinfo", access).statusCode() == 401, "a revoked family's access token still works")
+            }
+        }
+
+        /** A form POST with client_secret_basic, as a client's server sends it. */
+        private fun oauth(path: String, form: List<Pair<String, String>>): HttpResponse<String> {
+            val credentials = "${FormCodec.encode(CLIENT)}:${FormCodec.encode(oidc.clientSecret)}"
+            return client.send(
+                HttpRequest.newBuilder(URI("$base$path"))
+                    .timeout(Duration.ofSeconds(30))
+                    .header("Content-Type", "application/x-www-form-urlencoded")
+                    .header("Authorization", "Basic " + Base64.getEncoder().encodeToString(credentials.toByteArray(Charsets.UTF_8)))
+                    .POST(HttpRequest.BodyPublishers.ofString(FormCodec.encode(form)))
+                    .build(),
+                HttpResponse.BodyHandlers.ofString(),
+            )
+        }
+
+        private fun bearer(path: String, token: String): HttpResponse<String> = client.send(
+            HttpRequest.newBuilder(URI("$base$path")).timeout(Duration.ofSeconds(30)).header("Authorization", "Bearer $token").GET().build(),
+            HttpResponse.BodyHandlers.ofString(),
+        )
+
+        /** An OAuth refusal's error code, after a space, or nothing; never a token. */
+        private fun errorOf(reply: HttpResponse<String>): String =
+            runCatching { (reply.json()["error"] as? JsonString)?.value }.getOrNull()?.let { " $it" } ?: ""
 
         private fun step(name: String, work: () -> Unit) {
             try {

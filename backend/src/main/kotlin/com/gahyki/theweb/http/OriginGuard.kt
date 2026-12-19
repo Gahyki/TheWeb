@@ -10,7 +10,8 @@ import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Host first, then Origin, on every POST: no Referer fallback, and no pass for a request that
- * carries neither cookies nor Origin.
+ * carries neither cookies nor Origin. HOST_ONLY checks the Host alone: its callers are servers,
+ * which send no Origin.
  */
 class OriginGuard(private val settings: Settings, private val clock: Clock) {
     data class Refused(val code: String?, val reply: Reply)
@@ -22,9 +23,11 @@ class OriginGuard(private val settings: Settings, private val clock: Clock) {
         if (!hostAllowed(request.getHeader("Host"))) {
             return when (guard) {
                 Guard.SIGN_IN -> invalidOrigin()
+                Guard.HOST_ONLY -> Refused(INVALID_REQUEST, Reply.oauthError(400, INVALID_REQUEST, "Request host is not allowed."))
                 else -> siteRefusal()
             }
         }
+        if (guard == Guard.HOST_ONLY) return null
         val origin = request.getHeader("Origin")
         return when (guard) {
             Guard.SIGN_IN -> {
@@ -47,7 +50,7 @@ class OriginGuard(private val settings: Settings, private val clock: Clock) {
                 }
             }
             Guard.SITE -> if (origin != null && origin in settings.appOrigins) null else siteRefusal()
-            Guard.NONE -> null
+            Guard.NONE, Guard.HOST_ONLY -> null
         }
     }
 
@@ -71,6 +74,8 @@ class OriginGuard(private val settings: Settings, private val clock: Clock) {
     }
 
     companion object {
+        const val INVALID_REQUEST = "invalid_request"
+
         /** At most 64 characters, anything outside printable ASCII as `?`. */
         fun shown(host: String): String = host.take(64).map { if (it in ' '..'~') it else '?' }.joinToString("")
 

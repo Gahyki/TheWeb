@@ -10,7 +10,8 @@ Here "today" and "as today" mean the TypeScript backend as it ran before the swi
 - Every account keeps working with its current password, TOTP app and backup codes. Kotlin reads and writes Better Auth 1.7.30's stored formats (section 6). Each format was checked against values Better Auth itself made.
 - Sessions carry over in both directions, because Kotlin uses the same session rows and the same signed cookie. A reset at cutover is allowed but not needed (section 11).
 - Sign-in keeps Better Auth's email rule, so no account that signs in today is refused. The stricter email rule applies only to new emails (section 7.3).
-- The database changes only by adding things. One migration, `0005_totp_last_step.sql`, adds a nullable column. The TypeScript backend keeps working on the migrated database, so the TypeScript deployment stays a working rollback (section 11 says for how long).
+- The database changes only by adding things. One migration, `0005_totp_last_step.sql`, adds a nullable column. The TypeScript backend keeps working on the migrated database, so the TypeScript deployment stays a working rollback (section 11 says for how long). A later one, `0006_oidc.sql`, adds three tables of its own and changes no other (section 10).
+- TheWeb is also an OpenID Connect provider for the owner's own server-side apps, such as the Archive. It stays off until its two settings are set (section 5.6).
 - Before the switch, `npm run settings:check` reads production's settings and stored data with Kotlin's rules, and a staged production deployment proves the container starts with production's settings (section 11).
 - On Vercel the project moves to Services: a static `web` service (today's Vite build) and an `api` service on the Container runtime. That service runs a GraalVM native image (section 12).
 - One validation layer sits at every entry point (section 7). Each hardening change has a test that fails without it (section 8). Every change to public behaviour is listed in section 9.
@@ -77,7 +78,7 @@ backend/                      the Gradle project; its build/ is backend/build, a
   src/testServer/kotlin/      the Playwright app-host fixture; never in the image
 contract/app.json             pages, the two gate CSPs, build directories
 contract/registration.json    registration codes, statuses, messages, patterns, lengths, roles
-db/migrations/                same names and ledger; 0005 added
+db/migrations/                same names and ledger; 0005 and 0006 added
 src/contract/                 the TS modules the SPA imports, moved out of server/
 ```
 
@@ -87,15 +88,15 @@ Packages under `com.gahyki.theweb`:
 | --- | --- |
 | root: `Main.kt` | entry point: `serve` (Spring), `health` |
 | `config` | `Settings`: every environment variable, read and checked once at start; `MailAddress` |
-| `http` | filter chain, firewall handler, route table, header policy, body reader, host and origin guard, client IP, cookie parse and write, error writers |
+| `http` | filter chain, firewall handler, route table, header policy, body reader (JSON and form bodies), host and origin guard, client IP, cookie parse and write, error writers |
 | `validation` | object schemas, text rules, email syntax, exact patterns, IP literals, constant-time compare |
 | `json` | strict reader, ordered writer, JavaScript date format |
 | `text` | JavaScript's `encodeURIComponent` and `decodeURIComponent`, strict UTF-8 |
 | `contract` | `Role`, and `contract/app.json` and `contract/registration.json` read into Kotlin |
 | `db` | data source from `DATABASE_URL`, transactions, ids, migrator and ledger, `AccountRows` (writes user, account and twoFactor rows in Better Auth's format) |
-| `crypto` | `SecretBox`, `PasswordHash`, `CookieSigner`, `Totp`, `RandomText`, Base32 |
+| `crypto` | `SecretBox`, `PasswordHash`, `CookieSigner`, `Totp`, `RandomText`, Base32, `SigningKey` (the ID token key) |
 | `limits` | per-IP limiter, fixed-window budgets, hourly slots, all in `rateLimit`; the 429 they answer |
-| `account` | `AccountResult`, `AccountCheck` (the session read path) |
+| `account` | `AccountResult`, `AccountCheck` (the session read path, by cookie or by session id) |
 | `events` | `AuthEvent`, `AuthEventSink` (the interface; `auth`'s `SignInLog` is the implementation) |
 | `mail` | `Mailer` (the interface; `site`'s `SiteMailer` sends SMTP), `Alerts` (alert recipient and the 3 s wait) |
 | `invites` | `InviteBook` and its data (the interface; `registration`'s `InviteStore` is the implementation) |
@@ -104,7 +105,8 @@ Packages under `com.gahyki.theweb`:
 | `registration` | invite store, the three register steps |
 | `site` | age, GitHub, contact, `SiteMailer` |
 | `gate` | the app host's gate, its files, `/api/me` |
-| `cli` | owner scripts, `db:migrate`, `settings:check`, live check, terminal QR |
+| `oidc` | the OpenID Connect provider: discovery, keys, authorize, token, userinfo, revoke, its rows and the ID token |
+| `cli` | owner scripts, `db:migrate`, `settings:check`, `oidc:key`, `oidc:client`, live check, terminal QR |
 | `fixture` (testServer source set) | the Playwright app-host fixture, the native smoke run |
 
 No two packages import each other. Each package that serves routes has its own Spring `@Configuration` and registers them as `RouteSpec` beans.
@@ -176,10 +178,11 @@ Spring Security's `FilterChainProxy` carries the chain. Its defaults are all off
 3. **Route table.**
    - An exact (method, path) match: case-sensitive, no trailing slash, and HEAD wherever GET is allowed.
    - Any other path whose first segment is `api` in any case (`/api`, `/api/…`, `/API/…`) gets 404 `{"error":"Not found."}` with no database call, no budget and no log row, as today.
+   - A route that is off counts as absent and gets the same 404, before its body or Host is read. Only OpenID Connect's routes can be off (5.6).
    - Every other path (`/apiary` included) goes to the gate.
 4. **Sign-in on or off.** When sign-in is off, the auth and register routes answer 503 `{"error":"Sign-in is not configured."}`.
-5. **Body shape** (section 7.1). GET routes and gate paths refuse any body.
-6. **Host and origin guard**, POST routes only (section 7.2).
+5. **Body shape** (section 7.1). GET routes and gate paths refuse any body. Form routes take a form body.
+6. **Host and origin guard**, POST routes only (section 7.2). HOST_ONLY routes have their Host checked and nothing else.
 7. **Cookies.**
    - Parsed with better-call's rules (section 6.6) and checked for their HMAC.
    - A bad signature counts as no cookie.
@@ -190,6 +193,8 @@ Two error families keep today's wire format:
 
 - **api** (Express today): `Content-Type: application/json; charset=utf-8`, body `{"error":…}` plus `code` or `field` where listed.
 - **auth** (Better Auth today, everything under `/api/auth/`): `Content-Type: application/json`, body `{"message":…,"code":…}` in that key order. `code` is left out where it is absent today.
+
+OpenID Connect's routes (5.6) answer in the api family's Content-Type, with RFC 6749's body `{"error":…,"error_description":…}`.
 
 An unexpected error in the api family answers 500 `{"error":"Internal server error."}` and logs `Unhandled API error.`. In the auth family it answers 500 with an empty body; owner:check relies on that empty body. Three exceptions keep today's answers: a failure in the sign-in or register budget, or in Better Auth's per-IP limiter on sign-in, the code checks, get-session or the register steps, ran before Better Auth's router today, so it answers the api family's 500 JSON; get-session's failed look-up answers 500 `{"message":"Failed to get session","code":"FAILED_TO_GET_SESSION"}`; and a failed sign-out answers 503 (H17). The gate answers `text/plain; charset=utf-8`.
 
@@ -476,6 +481,77 @@ The steps, in order:
 
 The Host and `X-Forwarded-Host` headers never change the gate's decision (a pinned test).
 
+### 5.6 `/api/oauth2/*`: OpenID Connect
+
+New. TheWeb signs people in to the owner's own apps: an app sends the browser to authorize, TheWeb's own sign-in runs if needed, the browser goes back to the app with a code, and the app's server trades the code for tokens. Clients are confidential server-side web apps only (client_secret_basic and PKCE S256), all first-party, so there is no consent screen, no CORS, no end-session route and no public client.
+
+- **Issuer:** `BETTER_AUTH_URL` plus `/api/oauth2` (production: `https://app.gahyki.com/api/oauth2`). Every URL the routes give is built from it, never from `Host`.
+- **On or off:** on only while both settings (7.6) are good and sign-in is on. While off, each route answers exactly as an unknown `/api` path, the JSON 404, before its body or Host is read. The route beans always exist (section 3.1); the check runs on each request.
+- **On Vercel** only the app host reaches them (section 12).
+
+| Method | Path | Guard | Body |
+| --- | --- | --- | --- |
+| GET | `/api/oauth2/.well-known/openid-configuration` | none | none |
+| GET | `/api/oauth2/jwks` | none | none |
+| GET | `/api/oauth2/authorize` | none | none (the query) |
+| POST | `/api/oauth2/token` | HOST_ONLY | form |
+| GET | `/api/oauth2/userinfo` | none | none (a Bearer header) |
+| POST | `/api/oauth2/revoke` | HOST_ONLY | form |
+
+HEAD works wherever GET does, except on authorize, where it is 404 and makes no code. Every answer carries the api defaults, `no-store` included.
+
+**Discovery and JWKS** read no database and use no limit.
+- Discovery: `issuer`, the five endpoints, `response_types_supported` `["code"]`, `response_modes_supported` `["query"]`, `grant_types_supported` `["authorization_code","refresh_token"]`, `subject_types_supported` `["public"]`, `id_token_signing_alg_values_supported` `["RS256"]`, `scopes_supported` `["openid","email"]`, client_secret_basic as the only auth method for token and revoke, `code_challenge_methods_supported` `["S256"]`, `claims_supported`, `authorization_response_iss_parameter_supported` true, and `request_parameter_supported` and `request_uri_parameter_supported` false.
+- JWKS: `{"keys":[{"kty":"RSA","use":"sig","alg":"RS256","kid":…,"n":…,"e":…}]}`. `n` and `e` are base64url with no padding and no leading zero byte; `kid` is the key's RFC 7638 thumbprint.
+
+**`GET /api/oauth2/authorize`**
+1. The raw query, read by the form rules (7.1): at most 4096 characters, a repeated parameter refused, unknown ones ignored.
+2. An unreadable query, an unknown `client_id`, or a `redirect_uri` that isn't exactly one of the client's gets 400 `text/plain` `This sign-in request isn't valid.`, and is never redirected to.
+3. Every other refusal is a 302 to the `redirect_uri` with `error`, the `state` when it is valid, and `iss` (RFC 9207). In this order:
+   - `response_type` missing: `invalid_request`; not `code`: `unsupported_response_type`;
+   - `request`: `request_not_supported`; `request_uri`: `request_uri_not_supported`; `registration`: `registration_not_supported`; a `response_mode` other than `query`: `invalid_request`;
+   - `state` missing, or not 1 to 512 characters from `!` to `~`: `invalid_request`;
+   - `scope` missing, malformed, or without `openid`: `invalid_scope`. Unknown scopes are dropped, so the grant is `openid` or `openid email`;
+   - `nonce` as `state`; `code_challenge_method` other than `S256`; `code_challenge` not 43 to 128 unreserved characters; any `max_age`: `invalid_request`;
+   - `prompt`: absent or `none` go on; `login` gives `login_required`, `consent` `consent_required`, `select_account` `account_selection_required`; an unknown value, or `none` with another, `invalid_request`.
+4. The account check of 5.4, by cookie:
+   - Signed out, or two-factor not done: with `prompt=none`, `login_required`. Otherwise a 302 to the relative `/sign-in#continue=<request>`, where `<request>` is rebuilt from the checked parameters alone, in a fixed order (`response_type`, `client_id`, `redirect_uri`, the granted `scope`, `state`, `nonce`, `code_challenge`, `code_challenge_method`; never `prompt`), each value percent-encoded with only RFC 3986's unreserved characters left as they are. It is never the raw query. Over 6144 characters: `invalid_request`.
+   - An account the role rule refuses: `access_denied`.
+   - Unavailable: `temporarily_unavailable`.
+5. Signed in and admitted: the per-IP limit (10 per 10 s), then a code (32 random bytes, base64url, valid 60 s) bound to the client, redirect URI, scope, nonce, challenge, user and session, and a new token family. 302 to the `redirect_uri` with `code`, `state` and `iss`; a redirect URI that holds a query gets them after `&`. The code's own sign-in log row is written here.
+6. A database failure, or the limit: `temporarily_unavailable`.
+
+**The sign-in page's detour.** On the app host, `/sign-in` takes a `#continue=` fragment as it loads, before an invite's: only the exact form authorize writes (the eight parameters in that order, each value unreserved characters or `%XX` in upper case, at most 6144 characters). It holds it in memory and takes it out of the address bar and the history entry. Once an account is signed in, after a sign-in or because the page found a session when it loaded, the page goes to `/api/oauth2/authorize?<request>` in place of the landing, and authorize checks it all again. A fragment that names `continue` but isn't authorize's form shows `This app's sign-in request isn't valid. Go back to the app and sign in from there again.` after the sign-in, in place of the landing. The path is fixed and on this host, so the fragment can't send the browser anywhere else.
+
+**Client authentication** comes first on token and revoke: `Authorization: Basic` only (client_secret_basic). The id and secret are form-url-decoded (RFC 6749 section 2.3.1), the secret's SHA-256 is compared in constant time with each of the client's hashes, and a `client_id` in the body must equal the Basic id.
+- A failure is 401 `invalid_client`, `Client authentication failed.`, with `WWW-Authenticate: Basic realm="oauth2"` only when the request sent Basic, so a cross-site form never makes a browser ask. Failures count against the caller's IP: 10 a minute for token and revoke together.
+- An authenticated client's calls count against that client alone, per route, never against an IP, so no one else can use up its allowance; there is no budget shared by clients.
+- `client_secret` in the body next to good Basic credentials: 400 `invalid_request`.
+
+**`POST /api/oauth2/token`** answers carry `Pragma: no-cache` too.
+- `grant_type` missing: `invalid_request`; neither `authorization_code` nor `refresh_token`: `unsupported_grant_type`.
+- **`authorization_code`:** `code`, `redirect_uri` and `code_verifier` (43 to 128 unreserved characters) are required. The code is used once: one `update … set "usedAt" … where "codeHash" = ? and "clientId" = <this client> and "usedAt" is null and "expiresAt" > now returning …`. A wrong `redirect_uri` or verifier (S256, compared in constant time) uses it up all the same. Another client's code is `invalid_grant` and changes nothing. A second use of this client's code revokes what the first one issued. Then the session is checked afresh (5.4's rule, by its id); an account no longer admitted is `invalid_grant`. The claims come from that check.
+- **`refresh_token`:** `scope`, if sent, must be the granted scope (compared as a set), else `invalid_scope` with nothing changed. In one transaction the token's family is locked and the token read by its hash and this client; another client's is `invalid_grant` and changes nothing. Revoked, expired, its session gone or no longer admitted: `invalid_grant`. Then the newest-used-token rule (H34): if a token of a later generation in the family has been used, this one is a copy, the whole family is revoked (refresh rows get `revokedAt`, access rows are deleted) and the answer is `invalid_grant`. Otherwise (it is the newest, or every newer one went unused, as when an answer was lost) it is marked used, and a new refresh token of the next generation and a new access token are issued.
+- The answer: `{"access_token","token_type":"Bearer","expires_in":600,"refresh_token","scope"}`, plus `id_token` for the code grant only.
+- Tokens are 32 random bytes, base64url, stored only as base64url(SHA-256(prefix + token)), with the prefixes `oidc-code:`, `oidc-refresh:` and `oidc-access:`. An access token lives 600 s; a refresh token until its TheWeb session's `expiresAt`. Each is tied to its session and user, and goes with them (section 10).
+- **The ID token:** compact JWS, header exactly `{"alg":"RS256","kid":<kid>,"typ":"JWT"}`, signed SHA256withRSA by the JDK. Claims, in order: `iss`, `sub` (the user id), `aud` (the client id, a string), `iat`, `exp` (`iat` + 300), `auth_time` (when the session was made), `nonce`, then `email` and `email_verified` with the `email` scope, then `role` (`owner`, `premium` or `member`). Times are epoch seconds. `email_verified` is true for every admitted account: the owner's email is `AUTH_OWNER_EMAIL`, and an invited account's is the one its invite named, which never changes. Apps must still key accounts on `sub`, never on the email.
+
+**`GET /api/oauth2/userinfo`** takes a Bearer access token in the header alone. A live one's session is read afresh: `{"sub","email","email_verified","role"}`, the email fields only with the `email` scope, so a role change shows at once. A missing, unknown or expired token, or one whose session ended or is no longer admitted, is 401 `invalid_token` with `WWW-Authenticate: Bearer error="invalid_token"`. Unknown tokens count against the caller's IP, live ones against their client.
+
+**`POST /api/oauth2/revoke`** (RFC 7009) needs `token`, a refresh or an access token; `token_type_hint` is ignored. One of this client's revokes its whole family, as above. An unknown or malformed token gets 200 too. Another client's is refused with 400 `invalid_request`, `The token was issued to another client.`, and changes nothing. A 200 has an empty body.
+
+**Limits** (keys in 6.9): authorize 10 codes per 10 s per IP; failed client authentication 10 a minute per IP; unknown access tokens at userinfo 10 a minute per IP; per client, a minute's window: token 120, userinfo 120, revoke 60. A refusal is 429 `{"error":"temporarily_unavailable","error_description":"Too many requests. Please try again later."}` with `Retry-After`; at authorize, the `temporarily_unavailable` redirect.
+
+**Failures:** a database failure answers 503 `{"error":"temporarily_unavailable","error_description":"Sign-in is temporarily unavailable."}` and logs `OpenID Connect token failed.` (or `revoke`, `userinfo`, `authorize`) with the error's first line. Codes, tokens, secrets, the key, `state`, `nonce` and the verifier are never logged.
+
+**The sign-in log:**
+- The path is `/oauth2/<endpoint>`, plus `?client_id=<id>` once the client is known (authenticated, or read from the access token).
+- Each code authorize issues gets its own row: 302, no code, the account's role.
+- Refusals at token, userinfo and revoke add to counted rows, with their OAuth error codes. HOST_ONLY's Host refusal is one too (`/oauth2/token` or `/oauth2/revoke`, 400 `invalid_request`). The body-shape refusals (415, 413, a malformed form) are not logged, as on the other routes.
+- Successful token, refresh, userinfo and revoke answers write no row, and no OAuth answer sends an owner alert.
+
+**Pruning:** on the code, refresh and revoke paths, at most once a minute per instance, rows past their `expiresAt` are deleted (codes an hour later, so a late second use still revokes). A failure logs `OpenID Connect prune failed.` and fails nothing else.
+
 ## 6. Compatibility with Better Auth's stored data
 
 Each format below was read in Better Auth 1.7.30's source and checked against values it made (section 2).
@@ -564,6 +640,9 @@ Kotlin keeps the same table, cookie name, signature and 24-hour fixed lifetime, 
   - `lastRequest` = the time of the last allowed request.
 - Budgets: `global|<name>|minute|<minuteEndMs>` and `global|<name>|hour|<hourEndMs>`, with `lastRequest` = the window's end. Names: `/sign-in/email`, `/register`, and the new `/two-factor`.
 - Hourly slots: `sign-in-log|counted-rows|<hourEnd>` and `sign-in-log|wrong-code|<hourEnd>`.
+- OpenID Connect (5.6), each window at most 60 s, so the same pruning applies:
+  - per IP: `<ip>|/oauth2/authorize` (10 per 10 s, taken only for a signed-in browser, just before a code is made), `<ip>|/oauth2/client-auth` (failed client authentication on token and revoke together, 10 per 60 s), `<ip>|/oauth2/unknown-token` (userinfo with no live token, 10 per 60 s);
+  - per client: `oidc-client|<id>|/oauth2/token` (120 per 60 s), `oidc-client|<id>|/oauth2/userinfo` (120 per 60 s), `oidc-client|<id>|/oauth2/revoke` (60 per 60 s).
 - A slot is taken with `UPDATE … SET count = count + 1 WHERE key = ? AND count < max`. If no row changed: read the row, then insert, retrying once on a race; two failed creates in a row are an error.
 
 ## 7. Validation layer
@@ -582,6 +661,13 @@ It all lives in the `http` and `validation` packages. Routes declare a schema; t
 - **Empty body:** treated as `{}`. With no body, Content-Type isn't required, as today.
 - **GET routes:** a body (a Content-Length over 0, or any Transfer-Encoding, an empty chunked body included) gives 400 `{"error":"The request could not be read."}` before anything else (listed).
 - **Gate paths:** any body at all gives 400 `Bad request.`.
+- **Form bodies** (OpenID Connect's token and revoke, `http.FormCodec`):
+  - `application/x-www-form-urlencoded`, any case, with no parameter but `charset=utf-8`. Content-Type is always required, even with no body.
+  - The same identity-only encoding and 10240-byte cap.
+  - Only visible ASCII, `+` for a space, every `%` followed by two hex digits, and the decoded bytes strict UTF-8.
+  - A parameter sent twice is refused, however it is spelled (`a=1&%61=2`). Empty parts are skipped. Unknown parameters reach the handler, which ignores them.
+  - Refusals are OAuth's `invalid_request`: 415 `Content-Type must be application/x-www-form-urlencoded.` or `The request could not be read.`, 413 `Request body is too large.`, 400 `The parameters are not a valid form.` or `A parameter is repeated.`.
+  - Authorize reads its raw query with the same rules, at most 4096 characters. Nothing uses the servlet's `getParameter`.
 
 ### 7.2 Host and Origin (`http.OriginGuard`, POST routes only)
 
@@ -592,6 +678,7 @@ It all lives in the `http` and `validation` packages. Routes declare a schema; t
   - An Origin other than `BETTER_AUTH_URL`'s origin, or a Host that isn't on the allowlist, gives 403 `INVALID_ORIGIN` ("Invalid origin").
   - `Referer` is not used as a fallback (listed).
 - **Contact:** Origin must be exactly in the `APP_ORIGIN` set, and the Host on the allowlist. Otherwise 403 `{"error":"Request origin is not allowed."}`.
+- **HOST_ONLY** (OpenID Connect's token and revoke): their callers are apps' servers, which send no Origin, so only the Host is checked, after the body. A Host outside the allowlist gets 400 `{"error":"invalid_request","error_description":"Request host is not allowed."}` and adds to a counted sign-in log row.
 - **A refused Host is logged:** `Host not allowed: <host>`, cut to 64 characters with anything outside printable ASCII replaced by `?`, at most one line a minute per instance. On a staged deployment this shows which Host the container is sent (section 11).
 - **Test fixtures and local runs:** set `ALLOWED_HOSTS=127.0.0.1`, because the tests' clients and Vite's proxy (`changeOrigin`) send `Host: 127.0.0.1:<port>`.
 
@@ -658,7 +745,10 @@ It all lives in the `http` and `validation` packages. Routes declare a schema; t
 - **Integers** (`PORT`, `API_PORT`, `TRUST_PROXY_HOPS`, `CONTACT_RATE_LIMIT`, `CONTACT_RATE_LIMIT_WINDOW_MS`, `SMTP_PORT`): decimal digits only, so no sign, whitespace, hex or exponent; then a range check (listed). Unset or empty uses the default, as today, except `PORT` and `API_PORT`, where empty is refused (today an empty `PORT` fails too).
 - **`HOST`:** default `127.0.0.1`; empty is refused (today an empty `HOST` binds every interface).
 - **`.env`:** `serve` reads `.env` from the working directory only when `HOST` is unset or loopback, as today's `dotenv` did for local runs. Its values never override the environment, a non-loopback `HOST` in it is refused, and lines are read as plain `NAME=value` with no shell expansion. The image sets `HOST=0.0.0.0` and has no `.env`, so a container never reads one.
-- **At start** the server logs one summary line with names and states only, for example `Started: sign-in on, contact mail on, age on, GitHub token set.`, plus one line per refused setting.
+- **At start** the server logs one summary line with names and states only, for example `Started: sign-in on, contact mail on, age on, GitHub token set, OpenID Connect on.`, plus one line per refused setting.
+- **OpenID Connect** (5.6): `OIDC_SIGNING_KEY` and `OIDC_CLIENTS` are set together or not at all, and need sign-in on. A missing one, or a bad value, turns OpenID Connect off, never the start, and logs `OpenID Connect is not configured.` at ERROR with the variable's name and why, never its value. Both unset is off with no error; the summary line says `OpenID Connect off`. `settings:check` shows such a refusal as `turns OpenID Connect off`.
+  - `OIDC_SIGNING_KEY`: an RSA private key in PKCS#8 PEM (`-----BEGIN PRIVATE KEY-----`), whose line breaks may be written as a literal `\n`. It must hold the CRT values, be at least 2048 bits with exponent 65537, and verify its own signature. A PKCS#1 key is refused with how to convert it. The `kid` is its RFC 7638 thumbprint. `npm run oidc:key` makes one (section 13).
+  - `OIDC_CLIENTS`: strict JSON, an array of 1 to 10 objects with exactly `id`, `redirectUris` and `secretSha256`. `id` matches `^[a-z][a-z0-9-]{0,31}$`, each its own. `redirectUris` holds 1 to 5 different absolute URLs of at most 512 characters, compared exactly, so scheme and host must be lowercase, with no fragment and no user info; https, or http to a loopback or `*.localhost` host, and then only while `BETTER_AUTH_URL` is itself http. `secretSha256` holds 1 or 2 different base64url SHA-256 hashes (43 characters) of client secrets; two let a secret be rotated with no gap. `npm run oidc:client` makes a secret and its entry (section 13).
 - **`PROFILE_BIRTH_YEAR` and `PROFILE_BIRTH_MONTH`:**
   - both or neither;
   - `^[0-9]{4}$` and `^[0-9]{1,2}$`;
@@ -706,6 +796,13 @@ It all lives in the `http` and `validation` packages. Routes declare a schema; t
 | H27 | Database errors never put row values in logs: pgjdbc's `logServerErrorDetail=false` (its default is true, which adds `Detail: Failing row contains (…)` to exception messages) | forced `check (false) not valid` failures on the user, account, twoFactor and session inserts leave no password hash, ciphertext, session token or email in the captured logs |
 | H28 | Input must decode as UTF-8: a setting holding U+FFFD is refused; the CLI won't prompt unless both `Console.charset()` (stdout.encoding) and stdin.encoding are UTF-8 | a setting holding U+FFFD fails at start (sign-in off for sign-in's); a PTY run under `LC_ALL=C` typing a non-ASCII password stops with the locale message and writes nothing |
 | H29 | Constant-time password-key, cookie-signature and TOTP compares; a TOTP match records the latest of the three steps | a counting compare sees one full-length compare per password check and per signed cookie, right or wrong, and three per TOTP check, right or wrong; when two steps share a code, the later one is recorded |
+| H30 | OpenID Connect form bodies and the authorize query read strictly (7.1): the form type, utf-8 only, identity encoding, 10240 bytes, good escapes, strict UTF-8, no parameter twice in any spelling; the query at most 4096 characters | `FormCodecTest`; in `PipelineTest`, a repeated parameter, a bad escape, a gzip or 10241-byte body each give 400, 415 or 413 `invalid_request` before the handler; an over-long or repeated authorize query gets the fixed 400 page (`AuthorizeTest`) |
+| H31 | HOST_ONLY: token and revoke need an allowed Host and no Origin, refused in OAuth's shape | `PipelineTest`: a wrong Host gets 400 `invalid_request` and no handler, with no Origin needed; `TokenTest`: the refusal is a counted row |
+| H32 | A code works once, for its own client: one conditional `update … returning`; a second use revokes what the first issued; a wrong `redirect_uri` or verifier uses it up | `OidcRowsTest`: of parallel exchanges of one code exactly one issues and the others revoke it; `TokenTest`: a replay revokes the first exchange's tokens, and another client's code changes nothing |
+| H33 | PKCE S256 only: `code_challenge_method=S256` required, the verifier's SHA-256 compared in constant time | `AuthorizeTest`: `plain` or no method goes back with `invalid_request` and makes no code; `TokenTest`: a wrong verifier is `invalid_grant`; `OidcPartsTest`: RFC 7636's own example |
+| H34 | Refresh tokens rotate by the newest-used-token rule (D4), with the family locked: a token whose later generation was used revokes the family; one whose later ones went unused (a lost answer) still rotates | `OidcRowsTest` and `TokenTest`: true reuse revokes every refresh and access token of the family; a lost answer gets a new token and the next refresh works; parallel refreshes of one token each get their own generation |
+| H35 | Client authentication first, Basic only; failures count per IP, a client's calls per client, with no shared budget | `TokenTest`: a flood of bad secrets from one address gets 429 after 10 and leaves a good client's refresh from that address working; one client at its limit leaves the other's calls working; a Basic challenge only to a Basic caller |
+| H36 | OpenID Connect off is absent: its routes answer the unknown-path 404 before any body, Host or database | `OidcContextTest`: with no settings, one setting, a bad one, or sign-in off, every route is the JSON 404 with zero database calls |
 
 Check each test by turning its rule off, seeing the test fail, then turning the rule back on.
 
@@ -794,6 +891,14 @@ Owner scripts (section 13 has the whole list):
 40. They ask only on a terminal, with stdin and stdout both a terminal and both UTF-8; otherwise settings come from the shell alone, and `owner:create`, `owner:reset` and `owner:check`, which always ask, stop at once with `Error: Run this on a terminal, with neither its input nor its output piped or redirected: it needs to ask questions.`. TypeScript read their answers from piped stdin.
 41. The live check refuses the JDK setting `jdk.internal.httpclient.disableHostnameVerification` as it refuses `NODE_TLS_REJECT_UNAUTHORIZED=0`, waits for a code from a later step than the last accepted one (refusing waits over 180 s), loads the landing and its first script, and stops before any code when production reports no TOTP for the account.
 
+OpenID Connect (new; section 5.6):
+
+42. **Six routes under `/api/oauth2`**, on the app host only. Until `OIDC_SIGNING_KEY` and `OIDC_CLIENTS` are set they answer the JSON 404, as every unknown `/api` path did before.
+43. **`/sign-in#continue=<request>`:** with a request authorize wrote, a sign-in on the app host, or a session found when the page loads, goes back to authorize, and so to the app, in place of the landing. Any other `#continue=` value shows a fixed text in place of the landing.
+44. **Ending a session ends the app grants made from it.** Sign-out, `owner:sign-out`, `owner:reset`, removing a member and a session's own end delete or end its codes and tokens with it. An app that reads the account again within 5 minutes, as the Archive does, signs the person out by then.
+45. **The start line** ends with `OpenID Connect on` or `off`, and `settings:check` lists `OIDC_SIGNING_KEY` and `OIDC_CLIENTS`.
+46. **Two CLI commands:** `oidc:key` and `oidc:client` (section 13).
+
 ## 10. Database
 
 - **Access:**
@@ -813,6 +918,7 @@ Owner scripts (section 13 has the whole list):
   -- The last TOTP time step accepted for this account, so a code works once. Nullable: older code ignores it.
   alter table "twoFactor" add column "lastAcceptedStep" bigint;
   ```
+- **0006**: `db/migrations/0006_oidc.sql` adds `"oidcCode"`, `"oidcRefreshToken"` and `"oidcAccessToken"` (5.6) and changes no other table, so the TypeScript backend and the release before never read them, and an Instant Rollback past it is safe. Each row holds a hash of its code or token, never the value, and references `"user"` and `"session"` with `on delete cascade`, so a grant goes with its session or its user. A refresh token's `expiresAt` is its session's. Each table has indexes on `userId`, `sessionId` and `expiresAt`, and the two token tables on `familyId` too. `MigrationCheck` doesn't list their columns, which only Better Auth's tables need; the ledger covers 0006 as it covers 0005.
 - **Rule for later migrations:** new tables are free. A new column on `user`, `session`, `account`, `verification`, `twoFactor`, `rateLimit` or `authEvent` must be nullable or have a default, because Better Auth's runtime schema check refuses required columns it doesn't write. Never drop, rename or retype a column.
   - A test compares the migrated schema with a committed snapshot of Better Auth 1.7.30's schema (tables, columns, types, nullability, defaults). It also asserts that every column outside the snapshot is nullable or has a default.
   - The snapshot was written once from Better Auth's `getSchema`, before the TypeScript tree was removed.
@@ -925,6 +1031,7 @@ So the project becomes two services. vercel.json's host rules and CSPs stay, mov
     { "source": "/", "has": [APP], "destination": { "service": "api" } },
     { "source": "/(index\\.html)", "has": [APP], "destination": { "service": "api" } },
     { "source": "/api/auth/(.*)", "has": [APP], "destination": { "service": "api" } },
+    { "source": "/api/oauth2/(.*)", "has": [APP], "destination": { "service": "api" } },
     { "source": "/api/me", "has": [APP], "destination": { "service": "api" } },
     { "source": "/api/(health|age|github|contact)", "destination": { "service": "api" } },
     { "source": "/api", "destination": { "service": "api" } },
@@ -939,7 +1046,7 @@ So the project becomes two services. vercel.json's host rules and CSPs stay, mov
 
 Here `APP` stands for `{"type":"host","value":{"eq":"app.gahyki.com"}}`.
 - The legacy `routes` entry goes away. It only beat the filesystem for the app's `/`, and in services mode the rewrites decide first.
-- On www, `/api/auth/*`, `/api/me` and other unknown `/api/*` paths reach `web`, whose fallback skips `/api`, so they get the static 404, as today.
+- On www, `/api/auth/*`, `/api/oauth2/*`, `/api/me` and other unknown `/api/*` paths reach `web`, whose fallback skips `/api`, so they get the static 404, as today. OpenID Connect's issuer is the app host's, so its routes are needed there alone (`tests/config/vercelConfig.test.ts` pins both hosts).
 - `/(index\\.html)` and `/(favicon\\.svg|robots\\.txt)` keep their dots inside a group, the only form `src/hosts.ts`'s `vercelSource` reads (it refuses `/index.html`, and a test pins that).
 - Three readers of vercel.json change with it: `vite.config.ts` (its header rules now come from `services.web.headers`, and the top-level rewrites now have `{service}` destinations), `ui-tests/helpers.ts` (`deployedCsp` reads `services.web.headers`), and `tests/config/vercelConfig.test.ts` (section 14). `src/hosts.ts` gets `{service}` destinations, with its own test.
 
@@ -966,7 +1073,7 @@ The landing page at `/` must be the same bytes as the `web` service's `/sign-in`
 
 ## 13. Owner scripts (CLI)
 
-- The npm script names stay: `db:migrate`, `owner:create`, `owner:reset`, `owner:check`, `owner:sign-out`, `owner:invite`, `owner:role`. One is added: `settings:check` (section 11). Each runs `sh backend/bin/theweb <command>` on the JVM. The owner needs Java 25 (mise) and `npm run build:api` once.
+- The npm script names stay: `db:migrate`, `owner:create`, `owner:reset`, `owner:check`, `owner:sign-out`, `owner:invite`, `owner:role`. Added: `settings:check` (section 11), and `oidc:key` and `oidc:client` (below). Each runs `sh backend/bin/theweb <command>` on the JVM, which a test pins for every command. The owner needs Java 25 (mise) and `npm run build:api` once.
 - `db:generate` is dropped: migrations are written by hand now, as 0004 already was.
 - Prompts, messages, usage texts and exit codes are the TypeScript scripts', except for the changes below. They include:
   - hidden input (`Console.readPassword`), with no trimming of passwords;
@@ -987,6 +1094,7 @@ The landing page at `/` must be the same bytes as the `web` service's `/sign-in`
   - `settings:check`: section 11, step 4. It reads only, prints names and verdicts and never values, and exits 1 with `Not ready: ...` when a setting is refused, a `$ba$` value exists, the stored data wasn't read (the sign-in settings aren't all set), the database has no migration ledger or lacks Better Auth's columns, or any migration is unapplied. Database errors print a fixed reason and the SQLState, never pgjdbc's text.
   - owner:create needs the new email rule for the owner's email, because it makes the account. owner:reset, owner:check and the other scripts name an existing account, so they use the account rule. An email argument is checked before it is lowercased, so the Kelvin sign is refused.
   - Commands that take no arguments refuse extra ones with `Usage: npm run <command>`.
+  - `oidc:key` prints a new RSA-2048 key in PKCS#8 PEM for `OIDC_SIGNING_KEY`, with its key id. `oidc:client <id> <redirect-uri>...` checks the id and 1 to 5 redirect URIs by `OIDC_CLIENTS`'s rules (http only with a note that it is for local runs), then prints a new client secret (32 random bytes, base64url) once and the client's `OIDC_CLIENTS` entry, which holds only the secret's SHA-256. Both read no setting and no database, say to store the values in Vercel as Production-only, sensitive variables and to clear the scrollback, and refuse to run off a terminal (input or output piped or redirected), so a secret never lands in a file or a log: `Error: Run this on a terminal, with neither its input nor its output piped or redirected: it prints a secret, which belongs in Vercel, not in a file or a log.`
   - A setting holding U+FFFD is refused (H28), and `DATABASE_URL` query parameters other than `sslmode` and `channel_binding` are refused.
 
 ## 14. Tests
@@ -999,6 +1107,7 @@ The landing page at `/` must be the same bytes as the `web` service's `/sign-in`
 - **App under test.** The real app on a random 127.0.0.1 port, with test beans for the clock (a settable clock), budgets, the GitHub upstream, the mailer (recording), the event sink (recording), and a data source switch that can fail or count calls. Test beans come in through `@TestConfiguration` and `@Primary`, never by bean overriding (section 3.1).
 - **Clients.** A JDK HTTP client with a cookie jar that drops cleared cookies, plus a raw socket client for exact Host headers and odd paths.
 - **Other helpers:** a log capture appender, row readers, fixtures that write accounts and sessions in Better Auth's format, a TOTP code helper with an explicit step, and a scan of all rows and log lines for secrets. The scan looks for the plain secrets and also for their stored forms in log lines: password hashes, ciphertexts, session tokens and emails (H27).
+- **OpenID Connect** (5.6): `TestKeys` makes one RSA key per run and client secrets of `oidc:client`'s shape; `oidc.OidcHarness` starts a signed-in app with two clients (one with two secrets, as in a rotation, one whose redirect URI holds a query), a new forwarded address per request, and readers for the JWKS key and an ID token, checked with the JDK. `integration.OidcEndToEndTest` takes a relying party through registration, the detour through `/sign-in`, the code, the tokens, userinfo, a refresh and TheWeb's sign-out, then scans rows and logs for every code, token, secret and the key.
 
 **Ports of the TypeScript `tests/`**, by package:
 - **http, config, db, limits, account, health:** `health.test.ts`; `signInBudget.test.ts`; `authSchema.test.ts` (as the snapshot test); `migrationsPostgres.test.ts` (ledger, lock timeout, 0003 with two accounts, 0004 roles, the additive rule, the docs' SQL by regex); the settings part of `auth.test.ts`; the route-table parts of `auth.test.ts` and `registration.test.ts`; the account-check part of `accountGate.test.ts`.
@@ -1026,11 +1135,12 @@ Tests change wherever section 9 changes behaviour. Each one notes the hardening 
   - starts the real app in its JVM on 127.0.0.1:3002, with test beans for budgets (10000) and a GitHub upstream that always fails;
   - creates the owner and enrolls TOTP with the code for step T−1;
   - writes `test-results/app-host-owner.json` (0600, create-new);
-  - serves `POST /test-only/member`, `/test-only/invite` and `/test-only/premium-invite` on 127.0.0.1:3003. Members register through the real HTTP steps with the step T−1 code, `x-forwarded-for: 10.255.x.y` and `origin: APP`.
+  - serves `POST /test-only/member`, `/test-only/invite` and `/test-only/premium-invite` on 127.0.0.1:3003. Members register through the real HTTP steps with the step T−1 code, `x-forwarded-for: 10.255.x.y` and `origin: APP`. `POST /test-only/role` with `{"email","role"}` moves a member or premium account to the other role, as `owner:role` does.
+  - turns OpenID Connect on: with `OIDC_SIGNING_KEY` and `OIDC_CLIENTS` from its environment when either is set (as a run of the Archive through TheWeb sets them), else with a new key and one client, `test-app`, whose secret and redirect URI it writes to `test-results/app-host-test-app.json` (0600). That redirect URI is its own `GET /test-only/callback`, which answers 200, so the browser stays on the URL that holds the code, `state` and `iss`. `ui-tests/app-host/oidc.spec.ts` takes a member through the detour and back to it, signed out and signed in, and a refused `#continue=` value.
 - **Spec changes** replay refusal needs: one shared `nextCode(key, send)` in `ui-tests/app-host/appHost.ts` keeps the last step used per key in a file under `test-results/`, which every worker, repeat and retry shares (the owner is one account for all of them), and hands `send` a code for the earliest step the server will still accept, waiting for the next step when needed and adding that wait to the test's timeout. It holds a lock on the key (a directory only one process can make) until `send` returns, since the server refuses a step at or before the last one it took, so codes must reach it in order. The `signIn` and `register` helpers use it, and so does `register.spec.ts`'s first test through `verifyCode`, which types its own code a few seconds after registering; with codes single-use, that sign-in would get 401 INVALID_CODE on most runs. A ledger per worker isn't enough, since the owner is one account for every worker: with one, `--repeat-each 3 --workers 3` on the owner's test failed 2 of 3.
 - **Other spec changes:** `ui-tests/helpers.ts` reads the CSPs from `services.web.headers`; `signIn.spec.ts` imports the sandbox CSP from `contract/app.json`; `accounts.ts` adds the fixture's port for the invite makers.
 - **Startup order:** Playwright starts its web servers one after another, and the fixture starts before the app-host preview builds `build/ui-app-host`. The gate loads a build on first use and again when it changes (5.5), so the order doesn't matter.
-- **Native run:** in CI, the fixture's `smoke` mode prepares a database and runs against the native binary (or the image) with default budgets and with sign-in configured: register, sign-in, code, `/api/me`, the gate's `/` and `/sandbox`, health, contact 415 and 403, and a contact send to a 127.0.0.1 SMTP stub that offers STARTTLS with a throwaway certificate, which must answer 202 and arrive with `CONTACT_FROM`'s non-ASCII name intact. No `LANG` is passed, so the image's own decoding is what runs (7.6); the docker job also checks the image's `User` and `Env` with `docker image inspect`. The binary trusts that certificate through `-Djavax.net.ssl.trustStore`. This catches a bean the AOT build left out (section 3.1) and missing native metadata for Angus Mail and pgjdbc. It runs as `AppHostFixtureKt smoke -- <command that serves the app>`: the fixture makes the database, the owner, an invite and the stub, starts the command with the app's settings in its environment (`SMOKE_PORT`, default 3002; the stub's trust store in `SMOKE_DIR`), runs the steps, and stops it. CI's command is `docker run --network host` on the image with each setting passed by name.
+- **Native run:** in CI, the fixture's `smoke` mode prepares a database and runs against the native binary (or the image) with default budgets and with sign-in configured: register, sign-in, code, `/api/me`, the gate's `/` and `/sandbox`, OpenID Connect (discovery, the keys, authorize while signed in, its 302 read and not followed, the code at the token endpoint with client_secret_basic, the ID token's RS256 signature checked in the fixture's JVM, userinfo, a refresh and revoke, after which the refresh token and the access token are refused), health, contact 415 and 403, and a contact send to a 127.0.0.1 SMTP stub that offers STARTTLS with a throwaway certificate, which must answer 202 and arrive with `CONTACT_FROM`'s non-ASCII name intact. No `LANG` is passed, so the image's own decoding is what runs (7.6); the docker job also checks the image's `User` and `Env` with `docker image inspect`. The binary trusts that certificate through `-Djavax.net.ssl.trustStore`. This catches a bean the AOT build left out (section 3.1) and missing native metadata for Angus Mail and pgjdbc. It runs as `AppHostFixtureKt smoke -- <command that serves the app>`: the fixture makes the database, the owner, an invite, the stub, an OpenID Connect key and a client secret (never printed), starts the command with the app's settings in its environment (`SMOKE_PORT`, default 3002; the stub's trust store in `SMOKE_DIR`), runs the steps, and stops it. CI's command is `docker run --network host` on the image with each setting passed by name.
 
 ## 15. CI
 
@@ -1039,7 +1149,7 @@ Tests change wherever section 9 changes behaviour. Each one notes the hardening 
   - `backend-build` runs `npm run build:api`'s Gradle command once (it has no Node), with `actions/setup-java`'s Gradle cache, and uploads the jar, the install directory and the test-server lib as an artifact;
   - the UI matrix stays on one line; each UI job adds Java 25 (runtime only) and downloads that artifact instead of building;
   - the app-host job adds the Postgres step;
-  - the `docker` job is `docker build -f backend/Dockerfile .` plus the SPA byte comparison; the native smoke run has its own job, using the image the docker job saves as an artifact;
+  - the `docker` job is `docker build -f backend/Dockerfile .` plus the SPA byte comparison; the native smoke run has its own job, using the image the docker job saves as an artifact, and its `docker run` takes every setting the fixture makes by name, `OIDC_SIGNING_KEY` and `OIDC_CLIENTS` included;
   - each timeout is about twice the job's measured time, noted in the workflow;
   - `npm test` runs `tests/src` and `tests/config`.
   - Which checks a human PR needs is a branch-protection setting. If only `ui-tests` is required, add `backend-tests` there at the cutover.
@@ -1069,3 +1179,7 @@ Each is checked at the cutover step named; until then nothing relies on it.
 - How Vercel's CDN treats `s-maxage` on container answers. (Preview: `/api/github`'s `x-vercel-cache`.)
 - Fast Origin Transfer and invocations after the move. (A week after the switch, section 11.)
 - CI job times with Java, Gradle and the native build added: measured locally only; the numbers and timeouts are in `ci.yml`. (The first CI runs.)
+- UNVERIFIED: OpenID Connect's RSA in the native image: parsing `OIDC_SIGNING_KEY` (`KeyFactory`), signing ID tokens (`SHA256withRSA`) and the JDK provider behind both. The smoke run's OpenID Connect steps check it, but they have run only against the JVM so far. (The native smoke run in CI.)
+- UNVERIFIED: the cold start with OpenID Connect on. Reading the key at start makes and checks one RSA signature; its time on the native image and on Vercel isn't measured. (The runtime log's `Started:` line after the first deploy with the settings.)
+- UNVERIFIED: whether Vercel keeps the line breaks of a multi-line `OIDC_SIGNING_KEY`. One written with a literal `\n` for each is read the same, and a test pins that. (`settings:check` with production's value, then discovery and JWKS on production.)
+- UNVERIFIED: that `/api/oauth2/*` on the app host reaches the api service on Vercel; only production has the app host, as for the other `has` rules. (Right after the deploy that sets the settings: discovery and JWKS answer on `app.gahyki.com` and 404 on `www.gahyki.com`.)

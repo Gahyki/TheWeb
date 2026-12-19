@@ -1,6 +1,9 @@
 package com.gahyki.theweb.auth
 
+import com.gahyki.theweb.account.AccountCheck
+import com.gahyki.theweb.account.OwnAccountRows
 import com.gahyki.theweb.config.Settings
+import com.gahyki.theweb.contract.RegistrationContract
 import com.gahyki.theweb.crypto.CookieSigner
 import com.gahyki.theweb.crypto.PasswordHash
 import com.gahyki.theweb.crypto.RandomText
@@ -18,7 +21,7 @@ import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import java.time.Clock
 
-/** The sign-in routes and the sign-in log. Every bean is always defined; with sign-in off the routes answer 503 before they run. */
+/** The sign-in routes, the account's own routes and the sign-in log. Every bean is always defined; with sign-in off the routes answer 503 before they run. */
 @Configuration(proxyBeanMethods = false)
 class SignInConfig {
     @Bean
@@ -65,4 +68,14 @@ class SignInConfig {
 
     @Bean
     fun verifyBackupCodeRoute(routes: CodeCheckRoutes) = routes.verifyBackupCode()
+
+    @Bean
+    fun accountRoutes(kit: SignInKit, accounts: AccountCheck, own: OwnAccountRows, contract: RegistrationContract): AccountRoutes =
+        AccountRoutes(kit, accounts, own, contract)
+
+    @Bean
+    fun accountNameRoute(routes: AccountRoutes) = routes.name()
+
+    @Bean
+    fun accountDeleteRoute(routes: AccountRoutes) = routes.delete()
 }

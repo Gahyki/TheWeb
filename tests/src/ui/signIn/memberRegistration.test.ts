@@ -7,12 +7,16 @@ import {
   REGISTER_MESSAGES,
   type RegistrationState,
 } from "../../../../src/ui/signIn/memberRegistration.js";
+import { NAME_MESSAGES } from "../../../../src/ui/signIn/names.js";
 import type { Send } from "../../../../src/ui/signIn/requests.js";
 
 const TOKEN = "aB3dE5gH7jK9mN1pQ3sT5vW7yZ9bC1dE";
 const EMAIL = "member@example.com";
 // Spaces at both ends: the password is sent as typed.
 const PASSWORD = " correct horse battery 42 ";
+const FIRST = "Ada";
+const LAST = "Lovelace";
+const NAMES = { firstName: FIRST, lastName: LAST };
 const SECRET = "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP";
 const TOTP_URI = `otpauth://totp/Gahyki:member%40example.com?secret=${SECRET}&issuer=Gahyki&digits=6&period=30`;
 const BACKUP_CODES = Array.from({ length: 10 }, (_, i) => `abcd${i}-efgh${i}`);
@@ -73,7 +77,7 @@ async function atPasswordStep(answers: Record<string, Answer> = {}) {
 
 async function atCodeStep(answers: Record<string, Answer> = {}) {
   const api = await atPasswordStep({ [`POST ${START}`]: STARTED, ...answers });
-  assert.deepEqual(await api.flow.setPassword(PASSWORD, PASSWORD), CODE_STEP);
+  assert.deepEqual(await api.flow.setPassword(PASSWORD, PASSWORD, FIRST, LAST), CODE_STEP);
   api.calls.length = 0;
   return api;
 }
@@ -126,7 +130,7 @@ describe("the check", () => {
       assert.deepEqual(await flow.check(), { step: "ended", error }, code);
       assert.deepEqual(flow.state, { step: "ended", error }, code);
       await flow.check();
-      await flow.setPassword(PASSWORD, PASSWORD);
+      await flow.setPassword(PASSWORD, PASSWORD, FIRST, LAST);
       await flow.confirm("123456");
       assert.deepEqual(paths(api.calls), [`POST ${CHECK}`], code);
     }
@@ -192,7 +196,7 @@ describe("the password step", () => {
       ["an empty repeat", PASSWORD, "", { error: REGISTER_MESSAGES.PASSWORDS_DIFFER, invalid: "repeat" }],
     ] as const) {
       const { flow, calls } = await atPasswordStep();
-      assert.deepEqual(await flow.setPassword(typed, repeat), { ...PASSWORD_STEP, ...expected }, label);
+      assert.deepEqual(await flow.setPassword(typed, repeat, FIRST, LAST), { ...PASSWORD_STEP, ...expected }, label);
       assert.deepEqual(calls, [], label);
     }
   });
@@ -210,7 +214,7 @@ describe("the password step", () => {
     ]) {
       const { flow, calls } = await atPasswordStep();
       assert.deepEqual(
-        await flow.setPassword(typed, typed),
+        await flow.setPassword(typed, typed, FIRST, LAST),
         { ...PASSWORD_STEP, error: REGISTER_MESSAGES.PASSWORD_CHARACTERS, invalid: "password" },
         JSON.stringify(typed),
       );
@@ -222,19 +226,79 @@ describe("the password step", () => {
     }
   });
 
-  test("12 and 128 characters are allowed; start gets only the token, and its key starts the code step", async () => {
+  test("12 and 128 characters are allowed; start gets the token and the names, not the password, and its key starts the code step", async () => {
     for (const typed of ["x".repeat(12), "x".repeat(128), PASSWORD]) {
       const { flow, calls } = await atPasswordStep({ [`POST ${START}`]: STARTED });
-      assert.deepEqual(await flow.setPassword(typed, typed), CODE_STEP, `${typed.length}`);
+      assert.deepEqual(await flow.setPassword(typed, typed, FIRST, LAST), CODE_STEP, `${typed.length}`);
       assert.deepEqual(flow.state, CODE_STEP);
-      assert.deepEqual(calls, [{ url: START, method: "POST", type: "application/json", body: { token: TOKEN } }]);
+      assert.deepEqual(calls, [{ url: START, method: "POST", type: "application/json", body: { token: TOKEN, ...NAMES } }]);
     }
+  });
+
+  test("an empty or over-long name, once trimmed, is refused before sending, in the form's order and ahead of the password", async () => {
+    const long = "x".repeat(101);
+    for (const [label, first, last, typed, expected] of [
+      ["no first name", "", LAST, PASSWORD, { error: NAME_MESSAGES.ENTER_FIRST, invalid: "firstName" }],
+      ["a first name of spaces", " \t ", LAST, PASSWORD, { error: NAME_MESSAGES.ENTER_FIRST, invalid: "firstName" }],
+      ["no last name", FIRST, "", PASSWORD, { error: NAME_MESSAGES.ENTER_LAST, invalid: "lastName" }],
+      ["a last name of spaces", FIRST, "\u00a0 ", PASSWORD, { error: NAME_MESSAGES.ENTER_LAST, invalid: "lastName" }],
+      ["a first name of 101", long, LAST, PASSWORD, { error: NAME_MESSAGES.TOO_LONG, invalid: "firstName" }],
+      ["a last name of 101", FIRST, long, PASSWORD, { error: NAME_MESSAGES.TOO_LONG, invalid: "lastName" }],
+      ["both names empty", "", "", PASSWORD, { error: NAME_MESSAGES.ENTER_FIRST, invalid: "firstName" }],
+      ["a long first name and an empty last one", long, "", PASSWORD, { error: NAME_MESSAGES.TOO_LONG, invalid: "firstName" }],
+      ["no name and a short password", FIRST, "", "short", { error: NAME_MESSAGES.ENTER_LAST, invalid: "lastName" }],
+    ] as const) {
+      const { flow, calls } = await atPasswordStep({ [`POST ${START}`]: STARTED });
+      assert.deepEqual(await flow.setPassword(typed, typed, first, last), { ...PASSWORD_STEP, ...expected }, label);
+      assert.deepEqual(calls, [], label);
+    }
+    assert.equal(NAME_MESSAGES.TOO_LONG, "Names can be at most 100 characters.");
+  });
+
+  test("names are sent trimmed, up to 100 characters once trimmed, and the same ones go to finish", async () => {
+    const hundred = "é".repeat(100);
+    const { flow, calls } = await atPasswordStep({ [`POST ${START}`]: STARTED, [`POST ${FINISH}`]: FINISHED });
+    assert.deepEqual(await flow.setPassword(PASSWORD, PASSWORD, `  ${hundred} `, "\tO'Brien-Núñez\n"), CODE_STEP);
+    await flow.confirm("123456");
+    const names = { firstName: hundred, lastName: "O'Brien-Núñez" };
+    assert.deepEqual(
+      calls.map((call) => call.body),
+      [
+        { token: TOKEN, ...names },
+        { token: TOKEN, password: PASSWORD, code: "123456", ...names },
+      ],
+    );
+  });
+
+  test("a name start refuses marks that field and says what names may hold; the next try sends the new names", async () => {
+    for (const [field, message] of [
+      ["firstName", "[body.firstName] Invalid name"],
+      ["lastName", "[body.lastName] Invalid name"],
+      ["firstName", "[body.firstName] Invalid name; [body.lastName] Invalid name"],
+    ] as const) {
+      const { flow, calls, answers } = await atPasswordStep({
+        [`POST ${START}`]: reply(400, { message, code: "VALIDATION_ERROR" }),
+      });
+      assert.deepEqual(
+        await flow.setPassword(PASSWORD, PASSWORD, "A\u{1F600}", "B"),
+        { ...PASSWORD_STEP, error: NAME_MESSAGES.CHARACTERS, invalid: field },
+        message,
+      );
+      answers[`POST ${START}`] = STARTED;
+      assert.deepEqual(await flow.setPassword(PASSWORD, PASSWORD, FIRST, LAST), CODE_STEP, message);
+      assert.deepEqual(calls.at(-1)?.body, { token: TOKEN, ...NAMES }, message);
+    }
+    // Any other field's refusal is the server's fault, as before.
+    const { flow } = await atPasswordStep({
+      [`POST ${START}`]: reply(400, { message: "[body.token] Invalid string", code: "VALIDATION_ERROR" }),
+    });
+    assert.deepEqual(await flow.setPassword(PASSWORD, PASSWORD, FIRST, LAST), { ...PASSWORD_STEP, error: REGISTER_MESSAGES.UNAVAILABLE });
   });
 
   test("an ending answer to start ends the flow", async () => {
     for (const [code, error] of ENDINGS) {
       const { flow } = await atPasswordStep({ [`POST ${START}`]: registerRefusal(code) });
-      assert.deepEqual(await flow.setPassword(PASSWORD, PASSWORD), { step: "ended", error }, code);
+      assert.deepEqual(await flow.setPassword(PASSWORD, PASSWORD, FIRST, LAST), { step: "ended", error }, code);
     }
   });
 
@@ -250,15 +314,15 @@ describe("the password step", () => {
       ["200 with an empty secret", reply(200, { totpURI: "otpauth://totp/x?secret=" }), REGISTER_MESSAGES.UNAVAILABLE] as const,
     ]) {
       const { flow, answers } = await atPasswordStep(answer ? { [`POST ${START}`]: answer } : {});
-      assert.deepEqual(await flow.setPassword(PASSWORD, PASSWORD), { ...PASSWORD_STEP, error }, label);
+      assert.deepEqual(await flow.setPassword(PASSWORD, PASSWORD, FIRST, LAST), { ...PASSWORD_STEP, error }, label);
       answers[`POST ${START}`] = STARTED;
-      assert.deepEqual(await flow.setPassword(PASSWORD, PASSWORD), CODE_STEP, label);
+      assert.deepEqual(await flow.setPassword(PASSWORD, PASSWORD, FIRST, LAST), CODE_STEP, label);
     }
   });
 });
 
 describe("the code step", () => {
-  test("six digits, spaces dropped, go to finish with the token and the password as typed", async () => {
+  test("six digits, spaces dropped, go to finish with the token, the password as typed and the names", async () => {
     for (const [typed, code] of [
       ["123456", "123456"],
       [" 654321 ", "654321"],
@@ -269,7 +333,7 @@ describe("the code step", () => {
       assert.deepEqual(await flow.confirm(typed), { step: "done", email: EMAIL, backupCodes: BACKUP_CODES }, typed);
       assert.deepEqual(
         calls,
-        [{ url: FINISH, method: "POST", type: "application/json", body: { token: TOKEN, password: PASSWORD, code } }],
+        [{ url: FINISH, method: "POST", type: "application/json", body: { token: TOKEN, password: PASSWORD, code, ...NAMES } }],
         typed,
       );
     }
@@ -344,7 +408,7 @@ describe("the code step", () => {
       const { flow, calls } = await atCodeStep({ [`POST ${FINISH}`]: registerRefusal(code) });
       assert.deepEqual(await flow.confirm("123456"), { step: "ended", error }, code);
       await flow.confirm("123456");
-      await flow.setPassword(PASSWORD, PASSWORD);
+      await flow.setPassword(PASSWORD, PASSWORD, FIRST, LAST);
       await flow.check();
       assert.deepEqual(paths(calls), [`POST ${FINISH}`], code);
     }
@@ -359,18 +423,32 @@ describe("the code step", () => {
       const { flow, calls, answers } = await atCodeStep({ [`POST ${FINISH}`]: refused(400, code) });
       assert.deepEqual(await flow.confirm("123456"), { ...PASSWORD_STEP, ...expected }, code);
       const next = "another password 77";
-      assert.deepEqual(await flow.setPassword(next, next), CODE_STEP, code);
+      assert.deepEqual(await flow.setPassword(next, next, "Grace", "Hopper"), CODE_STEP, code);
       answers[`POST ${FINISH}`] = FINISHED;
       await flow.confirm("123456");
+      const others = { firstName: "Grace", lastName: "Hopper" };
       assert.deepEqual(
         calls.map((call) => call.body),
         [
-          { token: TOKEN, password: PASSWORD, code: "123456" },
-          { token: TOKEN },
-          { token: TOKEN, password: next, code: "123456" },
+          { token: TOKEN, password: PASSWORD, code: "123456", ...NAMES },
+          { token: TOKEN, ...others },
+          { token: TOKEN, password: next, code: "123456", ...others },
         ],
         code,
       );
+    }
+  });
+
+  test("a name finish refuses, as after a rule changed since start, goes back to the password step on that field, and the next names are the ones sent", async () => {
+    for (const field of ["firstName", "lastName"] as const) {
+      const { flow, calls, answers } = await atCodeStep({
+        [`POST ${FINISH}`]: reply(400, { message: `[body.${field}] Invalid name`, code: "VALIDATION_ERROR" }),
+      });
+      assert.deepEqual(await flow.confirm("123456"), { ...PASSWORD_STEP, error: NAME_MESSAGES.CHARACTERS, invalid: field }, field);
+      assert.deepEqual(await flow.setPassword(PASSWORD, PASSWORD, "Grace", "Hopper"), CODE_STEP, field);
+      answers[`POST ${FINISH}`] = FINISHED;
+      assert.equal((await flow.confirm("123456")).step, "done", field);
+      assert.deepEqual(calls.at(-1)?.body, { token: TOKEN, password: PASSWORD, code: "123456", firstName: "Grace", lastName: "Hopper" }, field);
     }
   });
 
@@ -392,7 +470,7 @@ describe("the code step", () => {
     const { flow, calls } = await atCodeStep({ [`POST ${FINISH}`]: FINISHED });
     await flow.confirm("123456");
     await flow.confirm("123456");
-    await flow.setPassword(PASSWORD, PASSWORD);
+    await flow.setPassword(PASSWORD, PASSWORD, FIRST, LAST);
     await flow.check();
     assert.deepEqual(paths(calls), [`POST ${FINISH}`]);
   });
@@ -401,7 +479,7 @@ describe("the code step", () => {
 test("a call from the wrong step returns the current state and sends nothing", async () => {
   const checking = fakeApi({});
   const flow = createMemberRegistration(TOKEN, checking.send);
-  assert.deepEqual(await flow.setPassword(PASSWORD, PASSWORD), { step: "checking" });
+  assert.deepEqual(await flow.setPassword(PASSWORD, PASSWORD, FIRST, LAST), { step: "checking" });
   assert.deepEqual(await flow.confirm("123456"), { step: "checking" });
   assert.deepEqual(checking.calls, []);
 
@@ -412,7 +490,7 @@ test("a call from the wrong step returns the current state and sends nothing", a
 
   const code = await atCodeStep();
   assert.deepEqual(await code.flow.check(), CODE_STEP);
-  assert.deepEqual(await code.flow.setPassword(PASSWORD, PASSWORD), CODE_STEP);
+  assert.deepEqual(await code.flow.setPassword(PASSWORD, PASSWORD, FIRST, LAST), CODE_STEP);
   assert.deepEqual(code.calls, []);
 });
 
@@ -437,9 +515,9 @@ test("a call while another is out returns the current state and sends nothing, a
   assert.deepEqual(await checked, PASSWORD_STEP);
   assert.equal(flow.pending, null);
 
-  const started = flow.setPassword(PASSWORD, PASSWORD);
-  const other = flow.setPassword("x".repeat(12), "x".repeat(12));
-  const short = flow.setPassword("short", "short");
+  const started = flow.setPassword(PASSWORD, PASSWORD, FIRST, LAST);
+  const other = flow.setPassword("x".repeat(12), "x".repeat(12), FIRST, LAST);
+  const short = flow.setPassword("short", "short", FIRST, LAST);
   assert.equal(flow.pending, started);
   answer(STARTED);
   assert.deepEqual(await other, PASSWORD_STEP);
@@ -458,6 +536,55 @@ test("a call while another is out returns the current state and sends nothing, a
   assert.equal(flow.pending, null);
 
   assert.deepEqual(paths(api.calls), [`POST ${CHECK}`, `POST ${START}`, `POST ${FINISH}`]);
+});
+
+test("names are the ones a start out sent, trimmed, and stay with its setup; a refused start, a finish that sends back to the password step, or an end drops them", async () => {
+  // Answers the request out with `answer`, or with none fails it like a network error.
+  let release: (answer?: Answer) => void = () => {};
+  const held: Answer = () =>
+    new Promise<Response>((resolve, reject) => {
+      release = (answer) => (answer ? resolve(answer()) : reject(new TypeError("fetch failed")));
+    });
+  const { flow, answers } = await atPasswordStep({ [`POST ${START}`]: held, [`POST ${FINISH}`]: held });
+  assert.equal(flow.names, null);
+  await flow.setPassword(PASSWORD, PASSWORD, FIRST, "");
+  assert.equal(flow.names, null, "refused before sending");
+
+  // While start is out, so a dialog opened then shows what a refusal of them marks.
+  const refusedStart = flow.setPassword(PASSWORD, PASSWORD, ` ${FIRST}\t`, `${LAST} `);
+  await flow.setPassword(PASSWORD, PASSWORD, "Grace", "Hopper");
+  assert.deepEqual(flow.names, NAMES, "not the ones a call while it is out brings");
+  release(reply(400, { message: "[body.lastName] Invalid name", code: "VALIDATION_ERROR" }));
+  assert.deepEqual(await refusedStart, { ...PASSWORD_STEP, error: NAME_MESSAGES.CHARACTERS, invalid: "lastName" });
+  assert.equal(flow.names, null);
+
+  for (const [label, answer] of [["a fault", undefined] as const, ["busy", registerRefusal("INVITE_BUSY")] as const]) {
+    const faulted = flow.setPassword(PASSWORD, PASSWORD, FIRST, LAST);
+    assert.deepEqual(flow.names, NAMES, label);
+    release(answer);
+    assert.equal((await faulted).step, "password", label);
+    assert.equal(flow.names, null, label);
+  }
+
+  const started = flow.setPassword(PASSWORD, PASSWORD, FIRST, LAST);
+  release(STARTED);
+  assert.deepEqual(await started, CODE_STEP);
+  assert.deepEqual(flow.names, NAMES, "the code step's");
+  const finished = flow.confirm("123456");
+  assert.deepEqual(flow.names, NAMES, "while finish is out, the ones it sent");
+  release(reply(400, { message: "[body.firstName] Invalid name", code: "VALIDATION_ERROR" }));
+  assert.deepEqual(await finished, { ...PASSWORD_STEP, error: NAME_MESSAGES.CHARACTERS, invalid: "firstName" });
+  assert.equal(flow.names, null, "back at the password step");
+
+  answers[`POST ${START}`] = STARTED;
+  answers[`POST ${FINISH}`] = FINISHED;
+  await flow.setPassword(PASSWORD, PASSWORD, FIRST, LAST);
+  assert.equal((await flow.confirm("123456")).step, "done");
+  assert.equal(flow.names, null, "done");
+
+  const ending = await atPasswordStep({ [`POST ${START}`]: registerRefusal("INVALID_INVITE") });
+  assert.equal((await ending.flow.setPassword(PASSWORD, PASSWORD, FIRST, LAST)).step, "ended");
+  assert.equal(ending.flow.names, null, "ended");
 });
 
 test("no state ever holds the token or the password", async () => {
@@ -481,15 +608,15 @@ test("no state ever holds the token or the password", async () => {
   keep(await flow.check());
   api.answers[`POST ${CHECK}`] = CHECKED;
   keep(await flow.check());
-  keep(await flow.setPassword(PASSWORD, "different"));
+  keep(await flow.setPassword(PASSWORD, "different", FIRST, LAST));
   for (const [path, answer] of answers) {
     api.answers[`POST ${path}`] = answer;
-    keep(path === START ? await flow.setPassword(PASSWORD, PASSWORD) : await flow.confirm("123456"));
+    keep(path === START ? await flow.setPassword(PASSWORD, PASSWORD, FIRST, LAST) : await flow.confirm("123456"));
   }
   const ended = fakeApi({ [`POST ${CHECK}`]: CHECKED, [`POST ${START}`]: registerRefusal("INVALID_INVITE") });
   const endedFlow = createMemberRegistration(TOKEN, ended.send);
   await endedFlow.check();
-  keep(await endedFlow.setPassword(PASSWORD, PASSWORD));
+  keep(await endedFlow.setPassword(PASSWORD, PASSWORD, FIRST, LAST));
 
   assert.deepEqual(
     [...new Set(seen.map((state) => state.step))].sort(),

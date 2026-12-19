@@ -38,6 +38,11 @@ class EndToEndTest {
     private lateinit var fixtures: Fixtures
     private lateinit var owner: Fixtures.Person
     private val secrets = ArrayList<String>()
+    private var memberPassword = ""
+    private var memberTotp = ""
+
+    /** Not secrets, but never in a log line either. */
+    private val personal = arrayListOf("member@example.com", "Augusta", "Byron-King")
 
     @BeforeAll
     fun start() {
@@ -74,9 +79,10 @@ class EndToEndTest {
         secrets += listOf(invite.token, password)
         val visitor = Visitor(app.client())
         assertThat(visitor.post("/api/auth/register/check", mapOf("token" to invite.token)).text("email")).isEqualTo("member@example.com")
-        val totpURI = visitor.post("/api/auth/register/start", mapOf("token" to invite.token)).text("totpURI")
+        val names = mapOf("firstName" to "Augusta", "lastName" to "Byron-King")
+        val totpURI = visitor.post("/api/auth/register/start", mapOf("token" to invite.token) + names).text("totpURI")
         val registrationCode = codeAt(totpURI, step)
-        val finished = visitor.post("/api/auth/register/finish", mapOf("token" to invite.token, "password" to password, "code" to registrationCode))
+        val finished = visitor.post("/api/auth/register/finish", mapOf("token" to invite.token, "password" to password, "code" to registrationCode) + names)
         assertThat(finished.status).`as`(finished.text).isEqualTo(200)
         val backupCodes = finished.texts("backupCodes")
         assertThat(backupCodes).hasSize(10)
@@ -90,6 +96,7 @@ class EndToEndTest {
         val next = visitor.post("/api/auth/two-factor/verify-totp", mapOf("code" to codeAt(totpURI, step + 1)))
         assertThat(next.status).`as`(next.text).isEqualTo(200)
         assertThat(visitor.get("/api/me").text("role")).isEqualTo("member")
+        assertThat(visitor.get("/api/me").text("firstName") to visitor.get("/api/me").text("lastName")).isEqualTo("Augusta" to "Byron-King")
         assertThat(visitor.post("/api/auth/sign-out", emptyMap<String, Any?>()).status).isEqualTo(200)
         assertThat(visitor.get("/api/me").status).isEqualTo(401)
 
@@ -105,6 +112,8 @@ class EndToEndTest {
         assertThat(again.text("code")).isEqualTo("INVALID_BACKUP_CODE")
         assertThat(visitor.post("/api/auth/two-factor/verify-backup-code", mapOf("code" to backupCodes[1])).status).isEqualTo(200)
         assertThat(visitor.get("/api/me").text("email")).isEqualTo("member@example.com")
+        memberPassword = password
+        memberTotp = totpURI
     }
 
     @Test
@@ -134,11 +143,44 @@ class EndToEndTest {
 
     @Test
     @Order(3)
+    fun `the member renames itself, then deletes itself - the gate closes, the password no longer signs in, and the log keeps its own row`() {
+        val visitor = Visitor(app.client())
+        signIn(visitor, "member@example.com", memberPassword)
+        // Past the step the member's last code used.
+        clock.advance(Duration.ofSeconds(60))
+        assertThat(visitor.post("/api/auth/two-factor/verify-totp", mapOf("code" to codeAt(memberTotp, step))).status).isEqualTo(200)
+        val renamed = visitor.post("/api/auth/account/name", mapOf("firstName" to " Ada\u00a0Augusta ", "lastName" to "Byron-King"))
+        assertThat(renamed.text).isEqualTo("""{"firstName":"Ada Augusta","lastName":"Byron-King"}""")
+        personal += "Ada Augusta"
+        assertThat(visitor.get("/api/me").text("firstName")).isEqualTo("Ada Augusta")
+        assertThat(visitor.get("/sandbox").status).isEqualTo(200)
+
+        val deleted = visitor.post("/api/auth/account/delete", mapOf("confirm" to "delete"), userAgent = "a phone")
+        assertThat(deleted.status).`as`(deleted.text).isEqualTo(200)
+        assertThat(visitor.get("/api/me").status).isEqualTo(401)
+        assertThat(visitor.get("/sandbox").status).isEqualTo(302)
+        assertThat(visitor.post("/api/auth/sign-in/email", mapOf("email" to "member@example.com", "password" to memberPassword)).text("code"))
+            .isEqualTo("INVALID_EMAIL_OR_PASSWORD")
+        assertThat(database.jdbc.sql("""select count(*) from "user" where "email" = 'member@example.com'""").query(Int::class.java).single()).isZero()
+        val row = database.jdbc.sql("""select "status", "code", "account", "bucket", "userAgent" from "authEvent" where "path" = '/account/delete'""")
+            .query { r, _ -> listOf(r.getInt(1), r.getString(2), r.getString(3), r.getString(4), r.getString(5)) }.single()
+        assertThat(row).containsExactly(200, null, "member", null, "a phone")
+        // The owner is still in.
+        val ownerVisitor = Visitor(app.client())
+        signIn(ownerVisitor, owner.email, owner.password)
+        clock.advance(Duration.ofSeconds(30))
+        assertThat(ownerVisitor.post("/api/auth/two-factor/verify-totp", mapOf("code" to TotpHelper.code(owner.totpSecret, step))).status).isEqualTo(200)
+        assertThat(ownerVisitor.get("/api/me").text("role")).isEqualTo("owner")
+    }
+
+    @Test
+    @Order(4)
     fun `no secret, and no stored form of one, reaches a row it shouldn't or any log line`() {
         clock.advance(Duration.ofMinutes(1))
         val rowsHolding = SecretScan.inRows(database.jdbc, secrets)
         assertThat(rowsHolding).isEmpty()
         assertThat(SecretScan.inLogs(logs.lines, secrets, SecretScan.storedForms(database.jdbc))).isEmpty()
+        assertThat(SecretScan.inLogs(logs.lines, personal)).isEmpty()
         val tokens = database.jdbc.sql("""select "token" from "session"""").query(String::class.java).list().filterNotNull()
         assertThat(tokens).isNotEmpty()
         assertThat(logs.lines.filter { line -> tokens.any { it in line } }).isEmpty()

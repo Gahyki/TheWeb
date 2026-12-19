@@ -23,6 +23,10 @@ export const NEW_INVITE_PATH = "/test-only/invite";
 export const NEW_PREMIUM_INVITE_PATH = "/test-only/premium-invite";
 
 export type Account = { email: string; password: string; totpURI: string };
+/** An account's first and last name, which the landing's Account tab shows as "First Last". */
+export type Names = { firstName: string; lastName: string };
+/** A member the fixture made, with the names it registered with. The owner has none. */
+export type Member = Account & Names;
 export type Invite = { email: string; token: string };
 
 export const readOwner = (): Account => JSON.parse(readFileSync(OWNER_FILE, "utf8"));
@@ -36,7 +40,7 @@ async function make<Made>(path: string): Promise<Made> {
 }
 
 /** A member of its own for one test, registered with a real invite and the code for the step before the current one. */
-export const newMember = () => make<Account>(NEW_MEMBER_PATH);
+export const newMember = () => make<Member>(NEW_MEMBER_PATH);
 /** An open invite of its own for one test. */
 export const newInvite = () => make<Invite>(NEW_INVITE_PATH);
 /** The same, for a premium account. */

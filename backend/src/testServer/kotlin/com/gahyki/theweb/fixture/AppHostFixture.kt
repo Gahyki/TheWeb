@@ -68,6 +68,11 @@ const val APP_BUILD_DIR = "build/ui-app-host"
 const val OWNER_FILE = "test-results/app-host-owner.json"
 const val OWNER_EMAIL = "owner@example.com"
 
+// The names a member the fixture makes registers with; the landing shows them as "Test Member", which no
+// spec's exact text (an email, Member, Premium, Owner) matches.
+const val MEMBER_FIRST_NAME = "Test"
+const val MEMBER_LAST_NAME = "Member"
+
 data class Account(val email: String, val password: String, val totpURI: String)
 
 fun main(args: Array<String>) {
@@ -182,9 +187,10 @@ class Accounts(private val db: Db, private val box: SecretBox, private val rando
 class Registration(private val baseUrl: String, private val origin: String) {
     private val client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).followRedirects(HttpClient.Redirect.NEVER).build()
 
-    fun register(token: String, password: String, ip: String): String {
-        val totpURI = post("/api/auth/register/start", obj("token" to token), ip).text("totpURI")
-        post("/api/auth/register/finish", obj("token" to token, "password" to password, "code" to Accounts.previousCode(totpURI)), ip)
+    fun register(token: String, password: String, ip: String, firstName: String = MEMBER_FIRST_NAME, lastName: String = MEMBER_LAST_NAME): String {
+        val names = obj("firstName" to firstName, "lastName" to lastName)
+        val totpURI = post("/api/auth/register/start", obj("token" to token) + names, ip).text("totpURI")
+        post("/api/auth/register/finish", obj("token" to token, "password" to password, "code" to Accounts.previousCode(totpURI)) + names, ip)
         return totpURI
     }
 
@@ -263,7 +269,7 @@ private fun appHost() {
         val created = book.create(OWNER_EMAIL, email, Role.MEMBER, Clock.systemUTC().instant())
         val password = accounts.newPassword()
         val totpURI = registration.register(created.token, password, "10.255.${(n shr 8) and 255}.${n and 255}")
-        return obj("email" to email, "password" to password, "totpURI" to totpURI)
+        return obj("email" to email, "password" to password, "totpURI" to totpURI, "firstName" to MEMBER_FIRST_NAME, "lastName" to MEMBER_LAST_NAME)
     }
 
     val makers = mapOf<String, () -> Map<String, Any?>>(

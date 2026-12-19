@@ -116,6 +116,18 @@ class OwnerScriptsTest {
     }
 
     @Test
+    fun `owner reset keeps the owner's first and last name on the new account, and no member's changes`() {
+        site.database.jdbc.sql("""update "user" set "firstName" = 'Grace', "lastName" = 'Hopper' where "id" = ?""").param(ownerId).update()
+        site.database.jdbc.sql("""update "user" set "firstName" = 'Not', "lastName" = 'Moved' where "id" = ?""").param(memberIds[0]).update()
+        site.setup(ResetPrompts({ NEW_PASSWORD })).resetOwner(site.config())
+        val names = { id: String -> site.database.jdbc.sql("""select "firstName", "lastName" from "user" where "id" = ?""").param(id).query { rs, _ -> rs.getString(1) to rs.getString(2) }.single() }
+        val owner = site.setup().requireOwner(OWNER_EMAIL)
+        assertThat(owner.id).isNotEqualTo(ownerId)
+        assertThat(names(owner.id)).isEqualTo("Grace" to "Hopper")
+        assertThat(names(memberIds[0])).isEqualTo("Not" to "Moved")
+    }
+
+    @Test
     fun `owner reset with a new secret names the members it locks out, shows the secret before the delete and at the end, and sets up TOTP with it`() {
         val members = site.rowsOf(memberIds)
         val secret = newSecret()

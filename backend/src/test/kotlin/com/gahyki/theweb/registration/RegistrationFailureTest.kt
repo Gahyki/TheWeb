@@ -115,7 +115,11 @@ class RegistrationFailureTest {
         for (check in listOf("false", """"key" like 'global|%'""")) {
             LogCapture().use { logs ->
                 for (path in STEPS) {
-                    val body = if (path == "/register/finish") mapOf("token" to token, "password" to MEMBER_PASSWORD, "code" to harness.code(uri)) else mapOf("token" to token)
+                    val body = when (path) {
+                        "/register/finish" -> mapOf("token" to token, "password" to MEMBER_PASSWORD, "code" to harness.code(uri)) + NAMES
+                        "/register/start" -> mapOf("token" to token) + NAMES
+                        else -> mapOf("token" to token)
+                    }
                     val ip = harness.nextIp()
                     val failed = refusingInserts("rateLimit", check) { harness.post(path, body, ip = ip) }
                     assertThat(failed.status to failed.text).`as`("$check $path").isEqualTo(500 to """{"error":"Internal server error."}""")
@@ -219,7 +223,7 @@ class RegistrationFailureTest {
             harness.finish(token, password, wrong)
             harness.finish("${token}x", password, wrong)
             harness.finish(token, password, "12345x")
-            harness.post("/register/finish", mapOf("token" to token, "password" to password, "code" to harness.code(uri)), origin = "https://evil.example")
+            harness.post("/register/finish", mapOf("token" to token, "password" to password, "code" to harness.code(uri)) + NAMES, origin = "https://evil.example")
             harness.finish(token, "short", harness.code(uri))
             val code = harness.code(uri)
             assertThat(refusingInserts("twoFactor") { harness.finish(token, password, code) }.status).isEqualTo(500)

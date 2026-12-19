@@ -84,15 +84,29 @@ open class OwnerStore(private val db: Db, random: RandomText = RandomText()) {
     /** The owner with a password: name Owner, email verified, no TOTP yet, as owner:create made it. */
     fun createOwner(email: String, passwordHash: String, now: Instant): String = db.inTransaction { insertOwner(email, passwordHash, now) }
 
-    /** owner:reset's delete and create, together, so a failed create leaves the old account. */
+    /** owner:reset's delete and create, together, so a failed create leaves the old account. The new row keeps the old one's names. */
     fun replaceOwner(oldId: String, email: String, passwordHash: String, now: Instant): String = db.inTransaction {
+        val names = db.jdbc.sql("""select "firstName", "lastName" from "user" where "id" = ?""")
+            .param(oldId)
+            .query { rs, _ -> rs.getString(1) to rs.getString(2) }
+            .list()
+            .firstOrNull()
         deleteUser(oldId)
-        insertOwner(email, passwordHash, now)
+        insertOwner(email, passwordHash, now, names?.first, names?.second)
     }
 
-    private fun insertOwner(email: String, passwordHash: String, now: Instant): String {
+    private fun insertOwner(email: String, passwordHash: String, now: Instant, firstName: String? = null, lastName: String? = null): String {
         val user = try {
-            rows.insertUser(email, Role.OWNER.label, emailVerified = true, twoFactorEnabled = false, role = Role.OWNER, now = now)
+            rows.insertUser(
+                email,
+                Role.OWNER.label,
+                emailVerified = true,
+                twoFactorEnabled = false,
+                role = Role.OWNER,
+                now = now,
+                firstName = firstName,
+                lastName = lastName,
+            )
         } catch (error: DuplicateKeyException) {
             val message = error.mostSpecificCause.message.orEmpty()
             throw OwnerError(if ("user_one_owner_idx" in message) "An account already exists for the owner." else "An account already exists for $email.")

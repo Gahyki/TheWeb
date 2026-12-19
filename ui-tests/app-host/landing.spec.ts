@@ -17,6 +17,7 @@ import {
   markDocument,
   openAccount,
   readableText,
+  REGISTERED_NAMES,
   register,
   SANDBOX_LINE,
   sameDocument,
@@ -307,7 +308,7 @@ test("an invite link opened while /sign-in's check runs shows its registration w
   await expect(signInForm(page).getByLabel("Email")).toHaveValue(invite.email);
   // signIn takes the setup key the page showed, as nextCode reads either form.
   await signIn(page, { email: invite.email, password, totpURI: key });
-  await expectLanding(page, invite, "Member");
+  await expectLanding(page, { ...invite, ...REGISTERED_NAMES }, "Member");
 });
 
 test("Back and Forward keep the landing at /, past the pages a held registration opened in place, and signed out, / is /sign-in", async ({
@@ -325,15 +326,15 @@ test("Back and Forward keep the landing at /, past the pages a held registration
   const key = await register(page, invite, password);
   await page.getByRole("dialog", { name: "Create account" }).getByRole("button", { name: "Sign in" }).click();
   await signIn(page, { email: invite.email, password, totpURI: key });
-  await expectLanding(page, invite, "Member");
+  await expectLanding(page, { ...invite, ...REGISTERED_NAMES }, "Member");
   await markDocument(page);
 
   await page.goBack();
-  await expectLanding(page, invite, "Member");
+  await expectLanding(page, { ...invite, ...REGISTERED_NAMES }, "Member");
   await page.goForward();
-  await expectLanding(page, invite, "Member");
+  await expectLanding(page, { ...invite, ...REGISTERED_NAMES }, "Member");
   await page.goBack();
-  await expectLanding(page, invite, "Member");
+  await expectLanding(page, { ...invite, ...REGISTERED_NAMES }, "Member");
 
   await (await openAccount(page)).getByRole("button", { name: "Sign out" }).click();
   await expect(page).toHaveURL(`${APP}/sign-in`);

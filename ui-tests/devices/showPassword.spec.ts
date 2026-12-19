@@ -21,7 +21,8 @@ async function openRegistration(page: Page) {
   await page.goto("/sign-in#invite=aB3dE5gH7jK9mN1pQ3sT5vW7yZ9bC1dE");
   await waitForSunPhase(page, "formed");
   const dialog = page.getByRole("dialog", { name: "Create account" });
-  await expect(dialog.getByLabel("Password", { exact: true })).toBeFocused();
+  // The step starts on its first field, the first name.
+  await expect(dialog.getByLabel("First name", { exact: true })).toBeFocused();
   return dialog;
 }
 

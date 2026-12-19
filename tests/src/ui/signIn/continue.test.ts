@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import {
   AUTHORIZE_PATH,
   afterSignIn,
+  CONTINUE_FRAGMENT,
   CONTINUE_MESSAGES,
+  CONTINUE_PARAMETERS,
   dropContinue,
   holdContinue,
   isContinueFragment,
@@ -11,15 +14,25 @@ import {
   readContinue,
 } from "../../../../src/ui/signIn/continue.js";
 
-/** What authorize writes for a checked request; backend/src/test/.../oidc/OidcPartsTest.kt pins the same text. */
-const WRITTEN =
-  "response_type=code&client_id=archive&redirect_uri=https%3A%2F%2Frp.example%2Fcb%3Fx%3D1&scope=openid%20email" +
-  "&state=s%2Ft%26a%3Dte~d&nonce=n%2Bo%20n&code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&code_challenge_method=S256";
+type Contract = { authorizePath: string; continueFragment: string; continueParameters: string[]; maxContinue: number; continueExample: string };
+
+/** What the backend's authorize holds to as well. */
+const contract: Contract = JSON.parse(await readFile(new URL("../../../../contract/oidc.json", import.meta.url), "utf8"));
+
+/** What authorize writes for a checked request. */
+const WRITTEN = contract.continueExample;
 
 /** The parameters of WRITTEN, each as authorize encodes it. */
 const PARTS = WRITTEN.split("&");
 
 const withPart = (index: number, part: string) => PARTS.map((each, at) => (at === index ? part : each)).join("&");
+
+test("the page holds authorize's path, fragment, parameters and cap", () => {
+  assert.equal(AUTHORIZE_PATH, contract.authorizePath);
+  assert.equal(CONTINUE_FRAGMENT, contract.continueFragment);
+  assert.deepEqual(CONTINUE_PARAMETERS.map(([name]) => name), contract.continueParameters);
+  assert.equal(MAX_CONTINUE, contract.maxContinue);
+});
 
 test("authorize's own request is taken as it is", () => {
   assert.equal(readContinue(WRITTEN), WRITTEN);
@@ -46,6 +59,7 @@ test("anything authorize doesn't write is refused", () => {
     "a fragment's own hash": `#${WRITTEN}`,
     "an extra ampersand": `${WRITTEN}&`,
     "a non-ASCII character": withPart(5, "nonce=é"),
+    "state and nonce named the other way": [...PARTS.slice(0, 4), PARTS[4].replace("state", "nonce"), PARTS[5].replace("nonce", "state"), ...PARTS.slice(6)].join("&"),
   };
   for (const [what, value] of Object.entries(refused)) {
     assert.equal(readContinue(value), null, what);
@@ -74,7 +88,6 @@ test("a sign-in goes back to authorize with a held request, says why with a refu
   assert.equal(afterSignIn(), null);
   holdContinue(`#continue=${WRITTEN}`);
   assert.deepEqual(afterSignIn(), { assign: `${AUTHORIZE_PATH}?${WRITTEN}` });
-  assert.equal(AUTHORIZE_PATH, "/api/oauth2/authorize");
   for (const hash of ["#continue", "#continue=", `#continue=${WRITTEN}&invite=aB3dE5gH7jK9mN1pQ3sT5vW7yZ9bC1dE`]) {
     holdContinue(hash);
     assert.deepEqual(afterSignIn(), { refused: CONTINUE_MESSAGES.REFUSED }, hash);

@@ -16,7 +16,7 @@ export const CONTINUE_MESSAGES = {
 } as const;
 
 /** authorize's parameters, in its order; null values may be anything it encodes. */
-const PARAMETERS: readonly (readonly [string, string | null])[] = [
+export const CONTINUE_PARAMETERS: readonly (readonly [string, string | null])[] = [
   ["response_type", "code"],
   ["client_id", null],
   ["redirect_uri", null],
@@ -37,11 +37,11 @@ export function readContinue(value: string): string | null {
     return null;
   }
   const parts = value.split("&");
-  if (parts.length !== PARAMETERS.length) {
+  if (parts.length !== CONTINUE_PARAMETERS.length) {
     return null;
   }
   const exact = parts.every((part, index) => {
-    const [name, fixed] = PARAMETERS[index];
+    const [name, fixed] = CONTINUE_PARAMETERS[index];
     const prefix = `${name}=`;
     const encoded = part.slice(prefix.length);
     return part.startsWith(prefix) && VALUE.test(encoded) && (fixed === null || encoded === fixed);
@@ -67,7 +67,7 @@ export function afterSignIn(): { assign: string } | { refused: string } | null {
   return held.request === null ? { refused: CONTINUE_MESSAGES.REFUSED } : { assign: `${AUTHORIZE_PATH}?${held.request}` };
 }
 
-/** Lets go of a held request; for tests. */
+/** Lets go of the held request, once it is used. */
 export function dropContinue() {
   held = null;
 }

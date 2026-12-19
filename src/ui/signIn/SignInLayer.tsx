@@ -2,7 +2,7 @@ import { useState, useSyncExternalStore } from "react";
 import { hostRole } from "../../hosts";
 import { useSiteStore } from "../../state/store";
 import { leaveLanding, showLanding } from "../landing/landing";
-import { afterSignIn, CONTINUE_MESSAGES } from "./continue";
+import { afterSignIn, CONTINUE_MESSAGES, dropContinue } from "./continue";
 import { dropRegistration, shownRegistration, subscribeRegistration } from "./inviteToken";
 import RegisterDialog from "./RegisterDialog";
 import SignInDialog, { type LandingHooks } from "./SignInDialog";
@@ -21,8 +21,15 @@ function landingHooks(): LandingHooks | undefined {
     return hooks;
   }
   return "assign" in next
-    ? { ...hooks, onSignedIn: () => window.location.assign(next.assign), instead: { status: CONTINUE_MESSAGES.GOING_BACK } }
+    ? { ...hooks, onSignedIn: () => goBack(next.assign), instead: { status: CONTINUE_MESSAGES.GOING_BACK } }
     : { ...hooks, onSignedIn: () => {}, instead: { error: next.refused } };
+}
+
+/** The request is used once: this history entry becomes the landing, so a page the browser kept shows the landing when it comes back. */
+function goBack(authorize: string) {
+  dropContinue();
+  showLanding();
+  window.location.assign(authorize);
 }
 
 function SignInScreen({ shown }: { shown: boolean }) {

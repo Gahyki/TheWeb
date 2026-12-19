@@ -44,9 +44,6 @@ class OidcSettings(
         val NAMES = listOf("OIDC_SIGNING_KEY", "OIDC_CLIENTS")
         const val ISSUER_PATH = "/api/oauth2"
         val CLIENT_ID = Regex("[a-z][a-z0-9-]{0,31}")
-
-        /** What oidc:client makes: base64url, which form-encoding leaves unchanged. */
-        val CLIENT_SECRET = Regex("[A-Za-z0-9_-]{43,}")
         private val HASH = Regex("[A-Za-z0-9_-]{43}")
         private const val MAX_CLIENTS = 10
         const val MAX_REDIRECTS = 5

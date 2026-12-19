@@ -98,7 +98,7 @@ class AuthorizeRoute(private val kit: OidcKit) {
     private fun toSignIn(request: AuthorizeRequest, back: Back): Reply {
         val canonical = request.canonical()
         if (canonical.length > MAX_CONTINUE) return back.error("invalid_request")
-        return found("$SIGN_IN#continue=$canonical")
+        return found("$SIGN_IN#$CONTINUE_FRAGMENT=$canonical")
     }
 
     private sealed interface Checked {
@@ -154,6 +154,7 @@ class AuthorizeRoute(private val kit: OidcKit) {
 
     companion object {
         const val SIGN_IN = "/sign-in"
+        const val CONTINUE_FRAGMENT = "continue"
 
         /** The longest continue value the sign-in page takes. */
         const val MAX_CONTINUE = 6144

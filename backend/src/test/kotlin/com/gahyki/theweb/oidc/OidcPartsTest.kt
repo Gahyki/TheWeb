@@ -2,22 +2,36 @@ package com.gahyki.theweb.oidc
 
 import com.gahyki.theweb.config.OidcClient
 import com.gahyki.theweb.http.FormCodec
+import com.gahyki.theweb.json.JsonArray
+import com.gahyki.theweb.json.JsonNumber
+import com.gahyki.theweb.json.JsonObject
+import com.gahyki.theweb.json.JsonString
+import com.gahyki.theweb.json.StrictJson
+import com.gahyki.theweb.support.Repo
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
+import java.nio.file.Files
 import java.util.Base64
 
 class OidcPartsTest {
     private fun basic(text: String) = "Basic " + Base64.getEncoder().encodeToString(text.toByteArray(Charsets.UTF_8))
+
+    /** contract/oidc.json, which the sign-in page's test reads too. */
+    private val contract = StrictJson.parse(Files.readString(Repo.root.resolve("contract/oidc.json"))) as JsonObject
+
+    private fun text(name: String) = (contract[name] as JsonString).value
 
     @Test
     fun `the continue value is the checked request alone, in a fixed order, with only unreserved characters left as they are`() {
         val client = OidcClient("archive", listOf("https://rp.example/cb?x=1"), emptyList())
         val request = AuthorizeRequest(client, "https://rp.example/cb?x=1", "openid email", "s/t&a=te~d", "n+o n", "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM")
         val canonical = request.canonical()
-        assertThat(canonical).isEqualTo(
-            "response_type=code&client_id=archive&redirect_uri=https%3A%2F%2Frp.example%2Fcb%3Fx%3D1&scope=openid%20email" +
-                "&state=s%2Ft%26a%3Dte~d&nonce=n%2Bo%20n&code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&code_challenge_method=S256",
-        )
+        assertThat(canonical).isEqualTo(text("continueExample"))
+        assertThat(canonical.split('&').map { it.substringBefore('=') })
+            .isEqualTo((contract["continueParameters"] as JsonArray).items.map { (it as JsonString).value })
+        assertThat(AuthorizeRoute.CONTINUE_FRAGMENT).isEqualTo(text("continueFragment"))
+        assertThat(OidcPaths.BASE + OidcPaths.AUTHORIZE).isEqualTo(text("authorizePath"))
+        assertThat(AuthorizeRoute.MAX_CONTINUE).isEqualTo((contract["maxContinue"] as JsonNumber).text.toInt())
         // The sign-in page takes nothing else.
         assertThat(canonical).matches("[A-Za-z0-9._~%&=-]{1,6144}")
         val decoded = (FormCodec.decode(canonical) as FormCodec.Result.Ok).fields

@@ -6,6 +6,7 @@ import com.gahyki.theweb.db.Db
 import com.gahyki.theweb.db.Ids
 import com.gahyki.theweb.events.AuthEventSink
 import com.gahyki.theweb.limits.PerIpLimiter
+import com.gahyki.theweb.limits.SlotTable
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import java.security.SecureRandom
@@ -18,8 +19,8 @@ class OidcConfig {
     fun oidcRows(db: Db, ids: Ids, random: SecureRandom, clock: Clock): OidcRows = OidcRows(db, ids, random, clock)
 
     @Bean
-    fun oidcKit(settings: Settings, accounts: AccountCheck, rows: OidcRows, sink: AuthEventSink, limiter: PerIpLimiter): OidcKit =
-        OidcKit(settings, accounts, rows, sink, limiter)
+    fun oidcKit(settings: Settings, accounts: AccountCheck, rows: OidcRows, sink: AuthEventSink, limiter: PerIpLimiter, slots: SlotTable, clock: Clock): OidcKit =
+        OidcKit(settings, accounts, rows, sink, limiter, slots, clock)
 
     @Bean
     fun authorizeRoute(kit: OidcKit) = AuthorizeRoute(kit)

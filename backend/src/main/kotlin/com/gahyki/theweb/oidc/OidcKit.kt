@@ -15,7 +15,11 @@ import com.gahyki.theweb.http.FormCodec
 import com.gahyki.theweb.http.Refusal
 import com.gahyki.theweb.http.Reply
 import com.gahyki.theweb.limits.PerIpLimiter
+import com.gahyki.theweb.limits.SlotTable
+import com.gahyki.theweb.limits.Slots
+import com.gahyki.theweb.limits.WindowBudget
 import com.gahyki.theweb.text.JsUri
+import java.time.Clock
 import java.time.Duration
 import java.util.Base64
 
@@ -43,6 +47,8 @@ class OidcKit(
     val rows: OidcRows,
     private val sink: AuthEventSink,
     private val limiter: PerIpLimiter,
+    private val slots: SlotTable,
+    private val clock: Clock,
 ) {
     /** Whether the routes exist: both settings good and sign-in on. */
     val on: Boolean get() = settings.oidc != null
@@ -116,8 +122,13 @@ class OidcKit(
         return Authenticated.Client(client)
     }
 
-    /** An authenticated client's calls to one endpoint, counted against that client alone. */
-    fun clientLimited(clientId: String, endpoint: String, max: Int): Long? = limiter.consume("$CLIENT_KEY|$clientId|${logPath(endpoint, null)}", WINDOW, max)
+    /** An authenticated client's calls to one endpoint, counted against that client alone, per clock minute. */
+    fun clientLimited(clientId: String, endpoint: String, max: Int): Long? {
+        val now = clock.millis()
+        val minuteEnd = (Math.floorDiv(now, WindowBudget.MINUTE) + 1) * WindowBudget.MINUTE
+        val key = "$CLIENT_KEY|$clientId|${logPath(endpoint, null)}|minute|$minuteEnd"
+        return if (Slots.take(slots, key, max, minuteEnd)) null else Math.ceilDiv(minuteEnd - now, 1000L)
+    }
 
     /** A Bearer token that is no live access token, counted against the caller's IP. */
     fun unknownTokenLimited(call: Call): Long? = limiter.consume(PerIpLimiter.key(call.ip, UNKNOWN_TOKEN_BUCKET), WINDOW, UNKNOWN_TOKENS)

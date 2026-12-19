@@ -40,7 +40,7 @@ class OidcCommandsTest {
         assertThat(run.code).isZero()
         assertThat(run.stderr).isEmpty()
         val secret = run.said[1].removePrefix("  ")
-        assertThat(secret).matches(OidcSettings.CLIENT_SECRET.pattern).hasSize(43)
+        assertThat(secret).matches("[A-Za-z0-9_-]{43}")
         val entry = run.said[3].removePrefix("  ")
         assertThat(entry).isEqualTo(
             """{"id":"archive","redirectUris":["$redirect","$redirect?next=1"],"secretSha256":["${OidcSettings.secretHash(secret)}"]}""",
@@ -51,7 +51,8 @@ class OidcCommandsTest {
             "Its OIDC_CLIENTS entry:",
             "  $entry",
             "OIDC_CLIENTS is a JSON array of entries, one per app: [$entry] for this app alone.",
-            "Store it in Vercel as a Production-only, sensitive environment variable: the secret in the app's project, and OIDC_CLIENTS in TheWeb's; then redeploy each. Then clear the terminal's scrollback.",
+            "Store it in Vercel as a Production-only, sensitive environment variable: the secret in the app's project, and OIDC_CLIENTS in TheWeb's; then redeploy each. " +
+                "Keep the OIDC_CLIENTS array in your password manager too: Vercel won't show it again, and a new secret or another app needs it. Then clear the terminal's scrollback.",
         )
         assertThat(run.said.joinToString("\n").split(secret)).hasSize(2)
         val client = OidcSettings.parseClients("[$entry]", localHttp = false).single()

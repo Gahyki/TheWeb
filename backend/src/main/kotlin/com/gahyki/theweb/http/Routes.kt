@@ -50,7 +50,7 @@ sealed interface BodyKind {
     data object Form : BodyKind
 }
 
-/** A refusal made before the handler ran: a guard's 403 or a schema's 400. */
+/** A refusal made before the handler ran: a guard's (403, or HOST_ONLY's 400) or a schema's 400. */
 data class Refusal(
     val status: Int,
     val code: String?,

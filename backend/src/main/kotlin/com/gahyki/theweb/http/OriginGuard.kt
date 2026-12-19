@@ -27,7 +27,6 @@ class OriginGuard(private val settings: Settings, private val clock: Clock) {
                 else -> siteRefusal()
             }
         }
-        if (guard == Guard.HOST_ONLY) return null
         val origin = request.getHeader("Origin")
         return when (guard) {
             Guard.SIGN_IN -> {

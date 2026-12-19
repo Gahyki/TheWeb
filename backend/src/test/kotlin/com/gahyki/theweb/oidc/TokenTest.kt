@@ -3,6 +3,7 @@ package com.gahyki.theweb.oidc
 import com.gahyki.theweb.events.EventKind
 import com.gahyki.theweb.json.JsonObject
 import com.gahyki.theweb.json.JsonString
+import com.gahyki.theweb.limits.WindowBudget
 import com.gahyki.theweb.oidc.OidcHarness.Companion.ARCHIVE
 import com.gahyki.theweb.oidc.OidcHarness.Companion.ARCHIVE_NEXT_SECRET
 import com.gahyki.theweb.oidc.OidcHarness.Companion.OTHER
@@ -56,6 +57,9 @@ class TokenTest {
     @Test
     fun `the code grant answers Bearer tokens and an ID token signed with the JWKS key, with no-store and Pragma`() {
         val who = harness.signedIn("premium")
+        val authTime = harness.now.epochSecond
+        // auth_time is the sign-in's, not the code's.
+        harness.later(Duration.ofMinutes(3))
         val started = harness.code(who)
         val answer = harness.exchange(started)
         assertThat(answer.status).`as`(answer.text).isEqualTo(200)
@@ -69,7 +73,6 @@ class TokenTest {
         assertThat(jwt.signatureValid).isTrue()
         assertThat(jwt.header).isEqualTo("""{"alg":"RS256","kid":"${TestKeys.signing.kid}","typ":"JWT"}""")
         val iat = harness.now.epochSecond
-        val authTime = harness.now.epochSecond
         assertThat(jwt.payload).isEqualTo(
             """{"iss":"${harness.issuer}","sub":"${who.id}","aud":"archive","iat":$iat,"exp":${iat + 300},"auth_time":$authTime,""" +
                 """"nonce":"nonce-1","email":"${who.email}","email_verified":true,"role":"premium"}""",
@@ -364,17 +367,29 @@ class TokenTest {
     }
 
     @Test
-    fun `each client's allowance is its own - one at its limit leaves the other's calls working`() {
+    fun `each client's allowance on each route is its own, and the next clock minute starts it over`() {
         val who = harness.signedIn()
+        val mine = harness.issue(who)
         val theirs = harness.issue(who, OTHER)
+        // One second into a clock minute.
+        harness.later(Duration.ofMillis(WindowBudget.MINUTE - Math.floorMod(harness.now.toEpochMilli(), WindowBudget.MINUTE) + 1000))
+        val unknown = "A".repeat(43)
         repeat(OidcKit.TOKEN_PER_CLIENT) { assertThat(harness.token(listOf("grant_type" to "none"), ARCHIVE).status).isEqualTo(400) }
         val over = harness.token(listOf("grant_type" to "none"), ARCHIVE)
         assertThat(over.status).isEqualTo(429)
-        assertThat(over.header("retry-after")).isEqualTo("60")
-        assertThat(harness.refresh(theirs.refresh, OTHER).status).isEqualTo(200)
+        assertThat(over.header("retry-after")).isEqualTo("59")
         assertThat(sink.events.last().path).isEqualTo("/oauth2/token?client_id=archive")
-        harness.later(Duration.ofSeconds(60))
+        assertThat(harness.refresh(theirs.refresh, OTHER).status).isEqualTo(200)
+        repeat(OidcKit.USERINFO_PER_CLIENT) { assertThat(harness.userinfo(mine.access).status).isEqualTo(200) }
+        assertThat(harness.userinfo(mine.access).status).isEqualTo(429)
+        assertThat(harness.userinfo(theirs.access).status).isEqualTo(200)
+        repeat(OidcKit.REVOKE_PER_CLIENT) { assertThat(harness.revoke(unknown).status).isEqualTo(200) }
+        assertThat(harness.revoke(unknown).status).isEqualTo(429)
+        // A minute's count ends with the minute, however recent the last call.
+        harness.later(Duration.ofSeconds(59))
         assertThat(harness.token(listOf("grant_type" to "none"), ARCHIVE).status).isEqualTo(400)
+        assertThat(harness.userinfo(mine.access).status).isEqualTo(200)
+        assertThat(harness.revoke(unknown).status).isEqualTo(200)
     }
 
     @Test
@@ -426,5 +441,24 @@ class TokenTest {
             harness.app.database.reset()
         }
         assertThat(harness.exchange(started).status).isEqualTo(200)
+    }
+
+    @Test
+    fun `a session check that fails mid-grant answers 503 and changes nothing, so the code, the refresh token and userinfo work afterwards`() {
+        val who = harness.signedIn()
+        val started = harness.code(who)
+        val tokens = harness.issue(who)
+        // The session check alone fails: the code, the token and the family are read and locked as usual.
+        database.jdbc.sql("""alter table "session" rename column "createdAt" to "createdAtGone"""").update()
+        try {
+            assertRefused(harness.exchange(started), 503, OidcKit.UNAVAILABLE)
+            assertRefused(harness.refresh(tokens.refresh), 503, OidcKit.UNAVAILABLE)
+            assertRefused(harness.userinfo(tokens.access), 503, OidcKit.UNAVAILABLE)
+        } finally {
+            database.jdbc.sql("""alter table "session" rename column "createdAtGone" to "createdAt"""").update()
+        }
+        assertThat(harness.exchange(started).status).isEqualTo(200)
+        assertThat(harness.refresh(tokens.refresh).status).isEqualTo(200)
+        assertThat(harness.userinfo(tokens.access).status).isEqualTo(200)
     }
 }

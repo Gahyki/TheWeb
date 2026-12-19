@@ -87,7 +87,9 @@ enum class Revoked { FAMILY, UNKNOWN, OTHER_CLIENT }
  * client it was issued to. A family is what one code grew: its refresh tokens in generations, and
  * their access tokens. Revoking a family marks its refresh tokens revoked and deletes its access
  * tokens. Changes to a family lock its refresh rows first, then read them afresh, so two
- * requests for one family go one after the other.
+ * requests for one family go one after the other. A grant locks its user and session rows before
+ * anything else, in the order a delete takes them, so a sign-out or a removal waits for it, then
+ * deletes what it issued, rather than deadlocking with it.
  */
 class OidcRows(private val db: Db, private val ids: Ids, private val random: SecureRandom, private val clock: Clock) {
     private val nextPrune = AtomicLong(Long.MIN_VALUE)
@@ -114,6 +116,8 @@ class OidcRows(private val db: Db, private val ids: Ids, private val random: Sec
         prune(now)
         val codeHash = hash(CODE, code)
         return db.inTransaction {
+            db.jdbc.sql("""select 1 from "oidcCode" t $ACCOUNT_LOCK where t."codeHash" = ? and t."clientId" = ? for key share of u, s""")
+                .params(codeHash, clientId).query(Int::class.java).list()
             val row = db.jdbc.sql(
                 """update "oidcCode" set "usedAt" = ? where "codeHash" = ? and "clientId" = ? and "usedAt" is null and "expiresAt" > ?
                    returning "familyId", "clientId", "redirectUri", "scope", "nonce", "codeChallenge", "userId", "sessionId"""",
@@ -143,7 +147,7 @@ class OidcRows(private val db: Db, private val ids: Ids, private val random: Sec
         prune(now)
         val tokenHash = hash(REFRESH, token)
         return db.inTransaction {
-            val familyId = db.jdbc.sql("""select "familyId" from "oidcRefreshToken" where "tokenHash" = ? and "clientId" = ?""")
+            val familyId = db.jdbc.sql("""select t."familyId" from "oidcRefreshToken" t $ACCOUNT_LOCK where t."tokenHash" = ? and t."clientId" = ? for key share of u, s""")
                 .params(tokenHash, clientId).query(String::class.java).optional().orElse(null)
                 ?: return@inTransaction Refreshed.Refused
             lockFamily(familyId, clientId)
@@ -264,6 +268,9 @@ class OidcRows(private val db: Db, private val ids: Ids, private val random: Sec
         const val CODE_KEPT_SECONDS = 3600L
         const val PRUNE_INTERVAL_MS = 60_000L
         private const val TOKEN_BYTES = 32
+
+        /** A grant's user and session rows, which `for key share of u, s` locks in the order a delete of the user takes them. */
+        private const val ACCOUNT_LOCK = """join "user" u on u."id" = t."userId" join "session" s on s."id" = t."sessionId""""
 
         /** What newToken makes, so a route can refuse anything else before the database. */
         val TOKEN = Regex("[A-Za-z0-9_-]{43}")

@@ -3,6 +3,7 @@ package com.gahyki.theweb.oidc
 import com.gahyki.theweb.crypto.RandomText
 import com.gahyki.theweb.db.Db
 import com.gahyki.theweb.db.Ids
+import com.gahyki.theweb.db.Pools
 import com.gahyki.theweb.db.RefusingDataSource
 import com.gahyki.theweb.support.Fixtures
 import com.gahyki.theweb.support.LogCapture
@@ -25,6 +26,7 @@ import java.time.temporal.ChronoUnit
 import java.util.concurrent.Callable
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import javax.sql.DataSource
 
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
@@ -88,6 +90,26 @@ class OidcRowsTest {
     /** Every value in the three tables, as text. */
     private fun everyValue(): String = listOf("oidcCode", "oidcRefreshToken", "oidcAccessToken").joinToString("\n") { table ->
         database.jdbc.sql("""select t::text from "$table" t""").query(String::class.java).list().joinToString("\n")
+    }
+
+    /** A yes that waits, inside the grant's transaction, until `release` opens. */
+    private fun <R> heldAdmit(who: SignedIn, arrived: CountDownLatch, release: CountDownLatch): (R) -> Admission<Unit> = {
+        arrived.countDown()
+        check(release.await(10, TimeUnit.SECONDS)) { "Never released." }
+        Admission(Unit, who.expiresAt)
+    }
+
+    /** Until another connection to this database waits on a lock, or `enough` holds; read on a connection of its own. */
+    private fun untilOneWaits(enough: () -> Boolean = { false }) {
+        Pools.connect(database.parsed).use { connection ->
+            connection.prepareStatement("""select count(*) from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'""").use { statement ->
+                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+                while (!enough() && statement.executeQuery().use { it.next(); it.getInt(1) } == 0) {
+                    check(System.nanoTime() < deadline) { "Nothing waited on a lock." }
+                    Thread.sleep(5)
+                }
+            }
+        }
     }
 
     @Test
@@ -207,11 +229,14 @@ class OidcRowsTest {
         val who = signedIn()
         val t0 = issued(who)
         val familyId = familyOf(t0.refreshToken)
-        val start = CountDownLatch(1)
+        val arrived = CountDownLatch(4)
+        val release = CountDownLatch(1)
         val pool = Executors.newFixedThreadPool(4)
         try {
-            val results = (1..4).map { pool.submit(Callable { start.await(); refresh(t0.refreshToken, who) }) }
-            start.countDown()
+            val results = (1..4).map { pool.submit(Callable { rows.refresh(t0.refreshToken, "archive", now, heldAdmit<RefreshRow>(who, arrived, release)) }) }
+            // The first holds the family while the others wait for it; without the lock all four would read it at once.
+            untilOneWaits { arrived.count == 0L }
+            release.countDown()
             assertThat(results.map { it.get() }).allMatch { it is Refreshed.Rotated<*> }
         } finally {
             pool.shutdownNow()
@@ -287,6 +312,92 @@ class OidcRowsTest {
     }
 
     @Test
+    fun `a revoke that lands during a refresh also revokes the token that refresh issues`() {
+        val who = signedIn()
+        val t0 = issued(who)
+        val arrived = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val pool = Executors.newFixedThreadPool(2)
+        try {
+            val refreshing = pool.submit(Callable { rows.refresh(t0.refreshToken, "archive", now, heldAdmit<RefreshRow>(who, arrived, release)) })
+            check(arrived.await(10, TimeUnit.SECONDS))
+            val revoking = pool.submit(Callable { rows.revoke(t0.refreshToken, "archive", now) })
+            untilOneWaits()
+            release.countDown()
+            val issued = (refreshing.get() as Refreshed.Rotated).tokens
+            assertThat(revoking.get()).isEqualTo(Revoked.FAMILY)
+            assertThat(refresh(issued.refreshToken, who)).isEqualTo(Refreshed.Refused)
+            assertThat(rows.accessToken(issued.accessToken, now)).isNull()
+            assertThat(family(familyOf(t0.refreshToken)).map { it.revoked }).containsOnly(true).hasSize(2)
+        } finally {
+            pool.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `D5 a sign-out or the docs' removals during a refresh or a code exchange wait for it, then delete what it issued`() {
+        val tables = listOf("oidcCode", "oidcRefreshToken", "oidcAccessToken")
+        val docs = Files.readString(Repo.root.resolve("docs/owner-sign-in.md"))
+        val deletes = mapOf<String, (SignedIn) -> String>(
+            "sign-out" to { who -> """delete from "session" where "id" = '${who.sessionId}'""" },
+            "member sign-out" to { _ -> Regex("delete from \"session\" where [^`]*").find(docs)!!.value },
+            "member removal" to { _ -> Regex("delete from \"user\" where [^`]*").find(docs)!!.value },
+        )
+        for ((name, delete) in deletes) {
+            for (kind in listOf("refresh", "code exchange")) {
+                val case = "$name during a $kind"
+                val who = signedIn("someone@example.com")
+                val arrived = CountDownLatch(1)
+                val release = CountDownLatch(1)
+                val work: () -> Any = when (kind) {
+                    "refresh" -> issued(who).refreshToken.let { token -> { rows.refresh(token, "archive", now, heldAdmit<RefreshRow>(who, arrived, release)) } }
+                    else -> rows.createCode(grant(who), now).let { code -> { rows.redeemCode(code, "archive", now, heldAdmit<CodeRow>(who, arrived, release)) } }
+                }
+                val pool = Executors.newFixedThreadPool(2)
+                try {
+                    val granting = pool.submit(Callable { work() })
+                    check(arrived.await(10, TimeUnit.SECONDS))
+                    val deleting = pool.submit(Callable { database.jdbc.sql(delete(who)).update() })
+                    untilOneWaits()
+                    release.countDown()
+                    assertThat(granting.get()).`as`(case).isInstanceOfAny(Refreshed.Rotated::class.java, Redeemed.Issued::class.java)
+                    assertThat(deleting.get()).`as`(case).isEqualTo(1)
+                } finally {
+                    pool.shutdownNow()
+                }
+                assertThat(tables.map { count(it, who.sessionId) }).`as`(case).containsOnly(0)
+                database.jdbc.sql("""delete from "user" where "email" = 'someone@example.com'""").update()
+            }
+        }
+    }
+
+    @Test
+    fun `D5 a grant takes the user's row before the session's, as a removal does, so one that starts mid-removal waits and finds nothing`() {
+        for (kind in listOf("refresh", "code exchange")) {
+            val who = signedIn()
+            val work: () -> Any = when (kind) {
+                "refresh" -> issued(who).refreshToken.let { token -> { refresh(token, who) } }
+                else -> rows.createCode(grant(who), now).let { code -> { redeem(code, who) } }
+            }
+            Pools.connect(database.parsed).use { removal ->
+                removal.autoCommit = false
+                removal.prepareStatement("""select 1 from "user" where "id" = ? for update""").use { it.setString(1, who.userId); it.executeQuery().close() }
+                val pool = Executors.newFixedThreadPool(1)
+                try {
+                    val granting = pool.submit(Callable { work() })
+                    untilOneWaits()
+                    // Its cascade reaches the session's row, which a grant holding it would never let go of.
+                    removal.prepareStatement("""delete from "user" where "id" = ?""").use { it.setString(1, who.userId); assertThat(it.executeUpdate()).`as`(kind).isEqualTo(1) }
+                    removal.commit()
+                    assertThat(granting.get()).`as`(kind).isIn(Refreshed.Refused, Redeemed.Unknown)
+                } finally {
+                    pool.shutdownNow()
+                }
+            }
+        }
+    }
+
+    @Test
     fun `D5 deleting the session or the user deletes its codes and tokens, and the docs' member removal still works`() {
         val tables = listOf("oidcCode", "oidcRefreshToken", "oidcAccessToken")
         val bySession = signedIn()
@@ -309,6 +420,24 @@ class OidcRowsTest {
             assertThat(tables.map { count(it, member.sessionId) }).`as`(sql).containsOnly(0)
             database.jdbc.sql("""delete from "user" where "email" = 'someone@example.com'""").update()
         }
+    }
+
+    @Test
+    fun `a used code outlives its 60 s by an hour, so a second use after a prune still revokes what the first issued`() {
+        val ownClock = MutableClock()
+        val pruning = rowsOn(database.dataSource, ownClock)
+        val who = signedIn()
+        val at = ownClock.instant()
+        val code = pruning.createCode(grant(who), at)
+        val tokens = (pruning.redeemCode(code, "archive", at) { Admission(it, who.expiresAt) } as Redeemed.Issued).tokens
+        pruning.createCode(grant(who), at.minus(Duration.ofHours(2)))
+        ownClock.advance(Duration.ofMinutes(5))
+        pruning.prune(ownClock.instant())
+        // The prune ran: the long-gone code went, the used one stayed.
+        assertThat(count("oidcCode", who.sessionId)).isEqualTo(1)
+        assertThat(pruning.redeemCode(code, "archive", ownClock.instant()) { Admission(it, who.expiresAt) }).isEqualTo(Redeemed.Replayed)
+        assertThat(pruning.refresh(tokens.refreshToken, "archive", ownClock.instant()) { Admission(it, who.expiresAt) }).isEqualTo(Refreshed.Refused)
+        assertThat(pruning.accessToken(tokens.accessToken, ownClock.instant())).isNull()
     }
 
     @Test

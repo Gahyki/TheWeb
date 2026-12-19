@@ -3,7 +3,7 @@ import { type APIRequestContext, expect, type Page } from "@playwright/test";
 import { CONTINUE_MESSAGES } from "../../src/ui/signIn/continue";
 import { waitForSunPhase } from "../helpers";
 import { API_PORT, APP, type Account, newMember, readTestApp, type TestApp } from "./accounts";
-import { AFTER_TRANSITION, cards, expectLanding, signIn, test } from "./appHost";
+import { AFTER_TRANSITION, card, cards, expectLanding, keep, signIn, test } from "./appHost";
 
 const ISSUER = `${APP}/api/oauth2`;
 
@@ -37,6 +37,15 @@ async function expectCallback(page: Page, testApp: TestApp, started: Started) {
   const code = back.get("code") ?? "";
   expect(code).toMatch(/^[A-Za-z0-9_-]{43}$/);
   return code;
+}
+
+/** Where authorize sends a signed-out browser for `started`: `/sign-in#continue=<request>`. Node may not resolve *.localhost, so straight to the API. */
+async function detour(request: APIRequestContext, started: Started) {
+  const answer = await request.get(`http://127.0.0.1:${API_PORT}/api/oauth2/authorize${new URL(started.url).search}`, { maxRedirects: 0 });
+  expect(answer.status()).toBe(302);
+  const location = answer.headers().location ?? "";
+  expect(location).toMatch(/^\/sign-in#continue=response_type=code&/);
+  return location;
 }
 
 /** The code at the token endpoint, as the test app's server sends it; Node may not resolve *.localhost, so straight to the API. */
@@ -99,6 +108,55 @@ test("signed in already, an app's sign-in goes straight back to the app, never t
   const tokens = await exchange(request, testApp, started, code);
   expect(tokens.status()).toBe(200);
   expectIdToken((await tokens.json()).id_token, member, testApp, started);
+});
+
+test("while the browser leaves for the app the page says so and draws no landing, and a page the browser kept comes back as the landing", async ({
+  page,
+}) => {
+  const testApp = readTestApp();
+  const member = await newMember();
+  await page.goto(start(testApp).url);
+  await expect(page).toHaveURL(`${APP}/sign-in`);
+  await waitForSunPhase(page, "formed");
+  // The page goes back to authorize but stays, as when the browser keeps it.
+  const asked = await keep(page, (url) => url.pathname === "/api/oauth2/authorize");
+  await signIn(page, member);
+  await expect.poll(asked, { message: "the page never went back to authorize", ...AFTER_TRANSITION }).toBe(true);
+  await expect(page.getByRole("dialog", { name: "Sign in" }).getByText(CONTINUE_MESSAGES.GOING_BACK, { exact: true })).toBeVisible();
+  await expect(cards(page)).toHaveCount(0);
+  // Back from the app: the request was used, so the page is the landing.
+  await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })));
+  await expectLanding(page, member, "Member");
+});
+
+test("a page that loads signed in takes an app's request on /sign-in only, and goes straight back to the app", async ({ page, request }) => {
+  const testApp = readTestApp();
+  const member = await newMember();
+  await page.goto(`${APP}/sign-in`);
+  await waitForSunPhase(page, "formed");
+  await signIn(page, member);
+  await expectLanding(page, member, "Member");
+  const started = start(testApp);
+  const location = await detour(request, started);
+
+  const visited: string[] = [];
+  page.on("framenavigated", (frame) => {
+    if (frame === page.mainFrame()) {
+      visited.push(frame.url());
+    }
+  });
+  // On "/", loaded afresh, the landing, with the fragment left unread in the address.
+  const elsewhere = `${APP}${location.replace("/sign-in", "/")}`;
+  await page.goto("about:blank");
+  await page.goto(elsewhere);
+  await expect(card(page, "Sandbox")).toBeVisible();
+  await expect(page).toHaveURL(elsewhere);
+  expect(visited.some((url) => url.startsWith(testApp.redirectUri)), visited.join(", ")).toBe(false);
+
+  await page.goto("about:blank");
+  await page.goto(`${APP}${location}`);
+  const code = await expectCallback(page, testApp, started);
+  expect((await exchange(request, testApp, started, code)).status()).toBe(200);
 });
 
 test("a continue value authorize didn't write is refused: after signing in, its fixed text, not the landing", async ({ page }) => {

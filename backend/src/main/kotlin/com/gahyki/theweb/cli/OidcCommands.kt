@@ -10,6 +10,7 @@ import java.security.SecureRandom
 /** Where each value these commands print belongs, and nowhere else. */
 private const val STORE = "Store it in Vercel as a Production-only, sensitive environment variable"
 private const val SCROLLBACK = "Then clear the terminal's scrollback."
+private const val KEEP_CLIENTS = "Keep the OIDC_CLIENTS array in your password manager too: Vercel won't show it again, and a new secret or another app needs it."
 
 /** oidc:key: a new OIDC_SIGNING_KEY, printed once. Needs no settings or database. */
 object OidcKeyCommand {
@@ -57,10 +58,10 @@ object OidcClientCommand {
         if (command.redirectUris.any { it.startsWith("http://") }) {
             say("An http redirect URI works only while BETTER_AUTH_URL is http on a loopback or *.localhost host too.")
         }
-        say("$STORE: the secret in the app's project, and OIDC_CLIENTS in TheWeb's; then redeploy each. $SCROLLBACK")
+        say("$STORE: the secret in the app's project, and OIDC_CLIENTS in TheWeb's; then redeploy each. $KEEP_CLIENTS $SCROLLBACK")
         return 0
     }
 
-    /** 43 characters of base64url, as OidcSettings.CLIENT_SECRET describes. */
+    /** 43 characters of base64url, which form-encoding leaves unchanged. */
     private const val SECRET_BYTES = 32
 }

@@ -355,7 +355,7 @@ class PipelineTest {
     }
 
     @Test
-    fun `HOST_ONLY needs an allowed Host and no Origin, and refuses in OAuth's shape after the body`() {
+    fun `HOST_ONLY needs an allowed Host, whatever the Origin, and refuses in OAuth's shape after the body`() {
         val body = "a=1".toByteArray()
         fun raw(headers: List<String>) = app.raw().request("POST", "/api/stub/form", listOf("Content-Type: application/x-www-form-urlencoded") + headers, body)
         assertThat(raw(listOf("Host: 127.0.0.1")).status).isEqualTo(200)

@@ -3,6 +3,7 @@ package com.gahyki.theweb.cli
 import com.gahyki.theweb.config.SettingsReader
 import com.gahyki.theweb.crypto.SecretBox
 import com.gahyki.theweb.db.toTimestamp
+import com.gahyki.theweb.support.TestKeys
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
@@ -52,7 +53,7 @@ class SettingsCheckTest {
         "BETTER_AUTH_SECRET" to site.secret,
         "DATABASE_URL" to site.database.url,
         "AUTH_OWNER_EMAIL" to OWNER_EMAIL,
-    )
+    ) + TestKeys.env("https://archive.example", "archive")
 
     private fun run(env: Map<String, String>, prompts: Typed = Typed(interactive = false)) = runCli(site, listOf("settings:check"), env, prompts)
 
@@ -112,6 +113,25 @@ class SettingsCheckTest {
             "\nStored data: not checked, since the sign-in settings aren't all set and ok.",
         )
         assertThat(badUrl.said.joinToString("\n")).doesNotContain("database-password-77")
+    }
+
+    @Test
+    fun `a bad OpenID Connect setting says it turns OpenID Connect off, and exits 1 with no value`() {
+        val env = production() + ("OIDC_CLIENTS" to "[]")
+        val run = run(env)
+        assertThat(run.code).isEqualTo(1)
+        assertThat(run.said).contains(
+            "  OIDC_SIGNING_KEY: ok",
+            "  OIDC_CLIENTS: refused (turns OpenID Connect off): OIDC_CLIENTS must be a JSON array of 1 to 10 objects, each with exactly id, redirectUris and secretSha256.",
+        )
+        assertThat(run.said.last()).isEqualTo("\nNot ready: 1 setting is refused.")
+        shownNoValue(run, env)
+        val missing = run(production() - "OIDC_SIGNING_KEY")
+        assertThat(missing.said).contains("  OIDC_SIGNING_KEY: refused (turns OpenID Connect off): Missing OIDC_SIGNING_KEY.", "  OIDC_CLIENTS: ok")
+        assertThat(missing.code).isEqualTo(1)
+        val unset = run(production() - "OIDC_SIGNING_KEY" - "OIDC_CLIENTS")
+        assertThat(unset.said).contains("  OIDC_SIGNING_KEY: unset", "  OIDC_CLIENTS: unset")
+        assertThat(unset.code).isZero()
     }
 
     @Test

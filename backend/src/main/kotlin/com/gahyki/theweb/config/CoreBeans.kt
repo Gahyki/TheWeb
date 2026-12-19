@@ -42,11 +42,12 @@ class CoreBeans {
     private fun throwaway(random: SecureRandom) = Hex.encode(ByteArray(32).also(random::nextBytes))
 }
 
-/** One line once the server is up, plus why sign-in is off when it was set up wrong. */
+/** One line once the server is up, plus why sign-in or OpenID Connect is off when it was set up wrong. */
 class StartupLog(private val settings: Settings) {
     @EventListener(ApplicationReadyEvent::class)
     fun started() {
         settings.signInRefusal?.let { Logs.error("Sign-in is not configured. $it") }
+        settings.oidcRefusal?.let { Logs.error("OpenID Connect is not configured. $it") }
         Logs.info(settings.summary())
     }
 }

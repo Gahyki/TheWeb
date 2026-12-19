@@ -109,7 +109,13 @@ class SettingsCheck(
     private fun line(verdict: Verdict): String = when (verdict.state) {
         Verdict.State.OK -> "${verdict.name}: ok"
         Verdict.State.UNSET -> "${verdict.name}: unset"
-        Verdict.State.REFUSED -> "${verdict.name}: refused (${if (verdict.effect == Verdict.Effect.SIGN_IN_OFF) "turns sign-in off" else "stops the start"}): ${verdict.reason}"
+        Verdict.State.REFUSED -> "${verdict.name}: refused (${effect(verdict.effect)}): ${verdict.reason}"
+    }
+
+    private fun effect(effect: Verdict.Effect?): String = when (effect) {
+        Verdict.Effect.SIGN_IN_OFF -> "turns sign-in off"
+        Verdict.Effect.OIDC_OFF -> "turns OpenID Connect off"
+        Verdict.Effect.STOPS_START, null -> "stops the start"
     }
 
     /** One read-only transaction; it writes nothing and ends with a rollback. */

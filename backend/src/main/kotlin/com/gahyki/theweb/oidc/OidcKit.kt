@@ -125,9 +125,9 @@ class OidcKit(
     /** An authenticated client's calls to one endpoint, counted against that client alone, per clock minute. */
     fun clientLimited(clientId: String, endpoint: String, max: Int): Long? {
         val now = clock.millis()
-        val minuteEnd = (Math.floorDiv(now, WindowBudget.MINUTE) + 1) * WindowBudget.MINUTE
+        val minuteEnd = WindowBudget.windowEnd(now, WindowBudget.MINUTE)
         val key = "$CLIENT_KEY|$clientId|${logPath(endpoint, null)}|minute|$minuteEnd"
-        return if (Slots.take(slots, key, max, minuteEnd)) null else Math.ceilDiv(minuteEnd - now, 1000L)
+        return if (Slots.take(slots, key, max, minuteEnd)) null else WindowBudget.secondsUntil(minuteEnd, now)
     }
 
     /** A Bearer token that is no live access token, counted against the caller's IP. */

@@ -372,26 +372,31 @@ class OidcRowsTest {
     }
 
     @Test
-    fun `D5 a grant takes the user's row before the session's, as a removal does, so one that starts mid-removal waits and finds nothing`() {
-        for (kind in listOf("refresh", "code exchange")) {
-            val who = signedIn()
-            val work: () -> Any = when (kind) {
-                "refresh" -> issued(who).refreshToken.let { token -> { refresh(token, who) } }
-                else -> rows.createCode(grant(who), now).let { code -> { redeem(code, who) } }
-            }
-            Pools.connect(database.parsed).use { removal ->
-                removal.autoCommit = false
-                removal.prepareStatement("""select 1 from "user" where "id" = ? for update""").use { it.setString(1, who.userId); it.executeQuery().close() }
-                val pool = Executors.newFixedThreadPool(1)
-                try {
-                    val granting = pool.submit(Callable { work() })
-                    untilOneWaits()
-                    // Its cascade reaches the session's row, which a grant holding it would never let go of.
-                    removal.prepareStatement("""delete from "user" where "id" = ?""").use { it.setString(1, who.userId); assertThat(it.executeUpdate()).`as`(kind).isEqualTo(1) }
-                    removal.commit()
-                    assertThat(granting.get()).`as`(kind).isIn(Refreshed.Refused, Redeemed.Unknown)
-                } finally {
-                    pool.shutdownNow()
+    fun `D5 a grant or a revoke takes the user's row, then the session's, as a delete does, so one that starts mid-delete waits and finds nothing`() {
+        for (table in listOf("user", "session")) {
+            for (kind in listOf("refresh", "code exchange", "revoke")) {
+                val case = "$kind during a delete of the $table"
+                val who = signedIn()
+                val work: () -> Any = when (kind) {
+                    "refresh" -> issued(who).refreshToken.let { token -> { refresh(token, who) } }
+                    "revoke" -> issued(who).refreshToken.let { token -> { rows.revoke(token, "archive", now) } }
+                    else -> rows.createCode(grant(who), now).let { code -> { redeem(code, who) } }
+                }
+                val id = if (table == "user") who.userId else who.sessionId
+                Pools.connect(database.parsed).use { deleting ->
+                    deleting.autoCommit = false
+                    deleting.prepareStatement("""select 1 from "$table" where "id" = ? for update""").use { it.setString(1, id); it.executeQuery().close() }
+                    val pool = Executors.newFixedThreadPool(1)
+                    try {
+                        val working = pool.submit(Callable { work() })
+                        untilOneWaits()
+                        // Its cascade reaches rows that one already holding them would never let go of.
+                        deleting.prepareStatement("""delete from "$table" where "id" = ?""").use { it.setString(1, id); assertThat(it.executeUpdate()).`as`(case).isEqualTo(1) }
+                        deleting.commit()
+                        assertThat(working.get()).`as`(case).isIn(Refreshed.Refused, Redeemed.Unknown, Revoked.UNKNOWN)
+                    } finally {
+                        pool.shutdownNow()
+                    }
                 }
             }
         }

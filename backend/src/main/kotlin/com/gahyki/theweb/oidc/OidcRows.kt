@@ -87,9 +87,10 @@ enum class Revoked { FAMILY, UNKNOWN, OTHER_CLIENT }
  * client it was issued to. A family is what one code grew: its refresh tokens in generations, and
  * their access tokens. Revoking a family marks its refresh tokens revoked and deletes its access
  * tokens. Changes to a family lock its refresh rows first, then read them afresh, so two
- * requests for one family go one after the other. A grant locks its user and session rows before
- * anything else, in the order a delete takes them, so a sign-out or a removal waits for it, then
- * deletes what it issued, rather than deadlocking with it.
+ * requests for one family go one after the other. A grant or a revoke locks its user and session
+ * rows before anything else, in the order a delete takes them, so a sign-out or a removal at the
+ * same moment waits for it rather than deadlocking with it, whatever order the delete's cascades
+ * run in.
  */
 class OidcRows(private val db: Db, private val ids: Ids, private val random: SecureRandom, private val clock: Clock) {
     private val nextPrune = AtomicLong(Long.MIN_VALUE)
@@ -181,14 +182,18 @@ class OidcRows(private val db: Db, private val ids: Ids, private val random: Sec
     /** RFC 7009: a refresh or access token of `clientId`'s revokes its whole family; another client's changes nothing. */
     fun revoke(token: String, clientId: String, now: Instant): Revoked {
         prune(now)
-        val owner = db.jdbc.sql(
-            """select "familyId", "clientId" from "oidcRefreshToken" where "tokenHash" = ?
-               union all select "familyId", "clientId" from "oidcAccessToken" where "tokenHash" = ? limit 1""",
-        ).params(hash(REFRESH, token), hash(ACCESS, token)).query { rows, _ -> rows.getString(1) to rows.getString(2) }.optional().orElse(null)
-            ?: return Revoked.UNKNOWN
-        if (owner.second != clientId) return Revoked.OTHER_CLIENT
-        db.inTransaction { revokeFamily(owner.first, clientId, now) }
-        return Revoked.FAMILY
+        return db.inTransaction {
+            val owner = db.jdbc.sql(
+                """select t."familyId", t."clientId" from (
+                     select "familyId", "clientId", "userId", "sessionId" from "oidcRefreshToken" where "tokenHash" = ?
+                     union all select "familyId", "clientId", "userId", "sessionId" from "oidcAccessToken" where "tokenHash" = ? limit 1
+                   ) t $ACCOUNT_LOCK for key share of u, s""",
+            ).params(hash(REFRESH, token), hash(ACCESS, token)).query { rows, _ -> rows.getString(1) to rows.getString(2) }.optional().orElse(null)
+                ?: return@inTransaction Revoked.UNKNOWN
+            if (owner.second != clientId) return@inTransaction Revoked.OTHER_CLIENT
+            revokeFamily(owner.first, clientId, now)
+            Revoked.FAMILY
+        }
     }
 
     /**
@@ -269,7 +274,7 @@ class OidcRows(private val db: Db, private val ids: Ids, private val random: Sec
         const val PRUNE_INTERVAL_MS = 60_000L
         private const val TOKEN_BYTES = 32
 
-        /** A grant's user and session rows, which `for key share of u, s` locks in the order a delete of the user takes them. */
+        /** The user and session rows of `t`, which `for key share of u, s` locks in the order a delete of the user takes them. */
         private const val ACCOUNT_LOCK = """join "user" u on u."id" = t."userId" join "session" s on s."id" = t."sessionId""""
 
         /** What newToken makes, so a route can refuse anything else before the database. */

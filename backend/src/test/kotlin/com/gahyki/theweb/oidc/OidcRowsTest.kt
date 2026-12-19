@@ -1,5 +1,7 @@
 package com.gahyki.theweb.oidc
 
+import com.gahyki.theweb.cli.OwnerStore
+import com.gahyki.theweb.contract.Role
 import com.gahyki.theweb.crypto.RandomText
 import com.gahyki.theweb.db.Db
 import com.gahyki.theweb.db.Ids
@@ -50,8 +52,8 @@ class OidcRowsTest {
 
     private data class SignedIn(val userId: String, val sessionId: String, val expiresAt: Instant)
 
-    private fun signedIn(email: String = "person-${++people}@example.com"): SignedIn {
-        val person = fixtures.person(email)
+    private fun signedIn(email: String = "person-${++people}@example.com", role: String = Role.MEMBER.wire): SignedIn {
+        val person = fixtures.person(email, role)
         val createdAt = now.minus(Duration.ofHours(1))
         val token = fixtures.session(person.id, true, createdAt, Duration.ofDays(1))
         val id = database.jdbc.sql("""select "id" from "session" where "token" = ?""").param(token).query(String::class.java).single()
@@ -99,13 +101,13 @@ class OidcRowsTest {
         Admission(Unit, who.expiresAt)
     }
 
-    /** Until another connection to this database waits on a lock, or `enough` holds; read on a connection of its own. */
-    private fun untilOneWaits(enough: () -> Boolean = { false }) {
+    /** Until `count` other connections to this database wait on a lock, or `enough` holds; read on a connection of its own. */
+    private fun untilWaiting(count: Int = 1, enough: () -> Boolean = { false }) {
         Pools.connect(database.parsed).use { connection ->
             connection.prepareStatement("""select count(*) from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'""").use { statement ->
                 val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
-                while (!enough() && statement.executeQuery().use { it.next(); it.getInt(1) } == 0) {
-                    check(System.nanoTime() < deadline) { "Nothing waited on a lock." }
+                while (!enough() && statement.executeQuery().use { it.next(); it.getInt(1) } < count) {
+                    check(System.nanoTime() < deadline) { "Fewer than $count waited on a lock." }
                     Thread.sleep(5)
                 }
             }
@@ -235,7 +237,7 @@ class OidcRowsTest {
         try {
             val results = (1..4).map { pool.submit(Callable { rows.refresh(t0.refreshToken, "archive", now, heldAdmit<RefreshRow>(who, arrived, release)) }) }
             // The first holds the family while the others wait for it; without the lock all four would read it at once.
-            untilOneWaits { arrived.count == 0L }
+            untilWaiting { arrived.count == 0L }
             release.countDown()
             assertThat(results.map { it.get() }).allMatch { it is Refreshed.Rotated<*> }
         } finally {
@@ -322,7 +324,7 @@ class OidcRowsTest {
             val refreshing = pool.submit(Callable { rows.refresh(t0.refreshToken, "archive", now, heldAdmit<RefreshRow>(who, arrived, release)) })
             check(arrived.await(10, TimeUnit.SECONDS))
             val revoking = pool.submit(Callable { rows.revoke(t0.refreshToken, "archive", now) })
-            untilOneWaits()
+            untilWaiting()
             release.countDown()
             val issued = (refreshing.get() as Refreshed.Rotated).tokens
             assertThat(revoking.get()).isEqualTo(Revoked.FAMILY)
@@ -358,7 +360,7 @@ class OidcRowsTest {
                     val granting = pool.submit(Callable { work() })
                     check(arrived.await(10, TimeUnit.SECONDS))
                     val deleting = pool.submit(Callable { database.jdbc.sql(delete(who)).update() })
-                    untilOneWaits()
+                    untilWaiting()
                     release.countDown()
                     assertThat(granting.get()).`as`(case).isInstanceOfAny(Refreshed.Rotated::class.java, Redeemed.Issued::class.java)
                     assertThat(deleting.get()).`as`(case).isEqualTo(1)
@@ -389,7 +391,7 @@ class OidcRowsTest {
                     val pool = Executors.newFixedThreadPool(1)
                     try {
                         val working = pool.submit(Callable { work() })
-                        untilOneWaits()
+                        untilWaiting()
                         // Its cascade reaches rows that one already holding them would never let go of.
                         deleting.prepareStatement("""delete from "$table" where "id" = ?""").use { it.setString(1, id); assertThat(it.executeUpdate()).`as`(case).isEqualTo(1) }
                         deleting.commit()
@@ -399,6 +401,39 @@ class OidcRowsTest {
                     }
                 }
             }
+        }
+    }
+
+    @Test
+    fun `D5 the owner reset takes the user's row before the sessions, so a grant or a revoke that starts mid-reset waits and finds nothing`() {
+        val tables = listOf("oidcCode", "oidcRefreshToken", "oidcAccessToken")
+        val store = OwnerStore(Db(database.jdbc, TransactionTemplate(DataSourceTransactionManager(database.dataSource))))
+        for (kind in listOf("refresh", "code exchange", "revoke")) {
+            val who = signedIn(role = Role.OWNER.wire)
+            val work: () -> Any = when (kind) {
+                "refresh" -> issued(who).refreshToken.let { token -> { refresh(token, who) } }
+                "revoke" -> issued(who).refreshToken.let { token -> { rows.revoke(token, "archive", now) } }
+                else -> rows.createCode(grant(who), now).let { code -> { redeem(code, who) } }
+            }
+            Pools.connect(database.parsed).use { holding ->
+                holding.autoCommit = false
+                // The reset waits at the owner's password row, partway through its delete, until this lets go.
+                holding.prepareStatement("""select 1 from "account" where "userId" = ? for update""").use { it.setString(1, who.userId); it.executeQuery().close() }
+                val pool = Executors.newFixedThreadPool(2)
+                try {
+                    val resetting = pool.submit(Callable { store.replaceOwner(who.userId, "new-owner@example.com", "hash", now) })
+                    untilWaiting()
+                    val working = pool.submit(Callable { work() })
+                    untilWaiting(2)
+                    holding.commit()
+                    val newOwner = resetting.get()
+                    assertThat(working.get()).`as`(kind).isIn(Refreshed.Refused, Redeemed.Unknown, Revoked.UNKNOWN)
+                    database.jdbc.sql("""delete from "user" where "id" = ?""").param(newOwner).update()
+                } finally {
+                    pool.shutdownNow()
+                }
+            }
+            assertThat(tables.map { count(it, who.sessionId) }).`as`(kind).containsOnly(0)
         }
     }
 

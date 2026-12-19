@@ -22,10 +22,15 @@ export const NEW_MEMBER_PATH = "/test-only/member";
 export const NEW_INVITE_PATH = "/test-only/invite";
 export const NEW_PREMIUM_INVITE_PATH = "/test-only/premium-invite";
 
+/** Written by the fixture with its OpenID Connect client, the test app, whose redirect URI is the fixture's own callback. */
+export const TEST_APP_FILE = new URL("../../test-results/app-host-test-app.json", import.meta.url);
+
 export type Account = { email: string; password: string; totpURI: string };
 export type Invite = { email: string; token: string };
+export type TestApp = { clientId: string; secret: string; redirectUri: string };
 
 export const readOwner = (): Account => JSON.parse(readFileSync(OWNER_FILE, "utf8"));
+export const readTestApp = (): TestApp => JSON.parse(readFileSync(TEST_APP_FILE, "utf8"));
 
 async function make<Made>(path: string): Promise<Made> {
   const response = await fetch(`http://127.0.0.1:${FIXTURE_PORT}${path}`, { method: "POST" });

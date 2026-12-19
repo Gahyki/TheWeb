@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client";
 import { INVITE_FRAGMENT, readInviteFragment } from "./contract/registration.js";
 import App from "./App";
 import { handOffStart, servedElsewhere, takeHandOff } from "./crossHost";
+import { hostRole } from "./hosts";
 import {
   MOBILE_MEDIA_QUERY,
   REDUCED_MOTION_MEDIA_QUERY,
@@ -13,6 +14,7 @@ import { ROUTE_PATHS, routeFromPath } from "./router";
 import { useSiteStore } from "./state/store";
 import "./style.css";
 import { bootLanding } from "./ui/landing/landing";
+import { holdContinue, isContinueFragment } from "./ui/signIn/continue";
 import { holdInviteToken } from "./ui/signIn/inviteToken";
 
 // Resolve the deep-linked view and device flags before the first render so
@@ -44,6 +46,19 @@ function takeInvite() {
   window.history.replaceState({}, "", ROUTE_PATHS[here]);
 }
 
+/**
+ * On the app host's /sign-in, holds an app's sign-in request (`#continue=`, see continue.ts) in memory, refused
+ * unless it is exactly what authorize wrote, and takes it out of the address bar and this history entry.
+ */
+function takeContinue() {
+  const { hash, pathname } = window.location;
+  if (!isContinueFragment(hash) || routeFromPath(pathname) !== "blackHole" || hostRole(window.location).role !== "app") {
+    return;
+  }
+  holdContinue(hash);
+  window.history.replaceState({}, "", ROUTE_PATHS.blackHole);
+}
+
 /** Sign-in lives on the app host and the resume on the site host: the page for the other host, or null. vercel.json redirects these too. */
 function otherHostPage() {
   const origin = servedElsewhere(route);
@@ -57,6 +72,8 @@ function otherHostPage() {
 
 function start() {
   takeHandOff();
+  // Before takeInvite: an invite inside a continue value goes with it, unread.
+  takeContinue();
   takeInvite();
   // An invite link opened over this page only changes the fragment.
   window.addEventListener("hashchange", takeInvite);

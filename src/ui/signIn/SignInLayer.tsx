@@ -2,15 +2,28 @@ import { useState, useSyncExternalStore } from "react";
 import { hostRole } from "../../hosts";
 import { useSiteStore } from "../../state/store";
 import { leaveLanding, showLanding } from "../landing/landing";
+import { afterSignIn, CONTINUE_MESSAGES } from "./continue";
 import { dropRegistration, shownRegistration, subscribeRegistration } from "./inviteToken";
 import RegisterDialog from "./RegisterDialog";
 import SignInDialog, { type LandingHooks } from "./SignInDialog";
 
-/** On the app host, any signed-in account stays in this page, on the landing, which holds the form while it loads. */
-const landingHooks = (): LandingHooks | undefined =>
-  hostRole(window.location).role === "app"
-    ? { awaitCheck: useSiteStore.getState().landing !== null, onSignedIn: showLanding, onSignedOut: leaveLanding }
-    : undefined;
+/**
+ * On the app host, any signed-in account stays in this page, on the landing, which holds the form while it loads;
+ * with an app's sign-in request held, signing in goes back to that app instead, or says why it can't.
+ */
+function landingHooks(): LandingHooks | undefined {
+  if (hostRole(window.location).role !== "app") {
+    return undefined;
+  }
+  const hooks = { awaitCheck: useSiteStore.getState().landing !== null, onSignedIn: showLanding, onSignedOut: leaveLanding };
+  const next = afterSignIn();
+  if (next === null) {
+    return hooks;
+  }
+  return "assign" in next
+    ? { ...hooks, onSignedIn: () => window.location.assign(next.assign), instead: { status: CONTINUE_MESSAGES.GOING_BACK } }
+    : { ...hooks, onSignedIn: () => {}, instead: { error: next.refused } };
+}
 
 function SignInScreen({ shown }: { shown: boolean }) {
   const [opener] = useState(() => document.activeElement);

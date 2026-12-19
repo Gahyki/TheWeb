@@ -314,6 +314,8 @@ export type LandingHooks = {
   onSignedIn: () => void;
   /** After Sign out, or a check at load that found no account in time. */
   onSignedOut: () => void;
+  /** Signed in, a line in place of the landing: the page going back to an app, or why it can't. */
+  instead?: { status: string } | { error: string };
 };
 
 /** Where a step starts: Email until it holds text, then Password; the Code field; signed in, Sign out, or on the landing the Apps heading, else the Account button. */
@@ -404,9 +406,10 @@ export default function SignInDialog({
   const shown = holeFormed && released;
   const waiting = holeFormed && !released;
   const [noteDue, setNoteDue] = useState(false);
-  const { error } = state;
   const invalid = state.step === "signedIn" ? undefined : state.invalid;
   const account = state.step === "signedIn" ? state : null;
+  const instead = account ? landing?.instead : undefined;
+  const error = state.error ?? (instead && "error" in instead ? instead.error : undefined);
   const wasSignedIn = useRef(false);
 
   useEffect(() => {
@@ -504,7 +507,7 @@ export default function SignInDialog({
 
   const signOut = () => void run(() => flow.signOut(), "Signing out…");
   // On the landing, the account sits behind the Account button, and the column holds the cards.
-  const onLanding = landing !== undefined && account !== null;
+  const onLanding = landing !== undefined && account !== null && instead === undefined;
 
   return (
     <>
@@ -625,7 +628,7 @@ export default function SignInDialog({
         <div className={onLanding ? "sr-only" : undefined}>
           <StatusLines
             shown={shown}
-            status={onLanding ? MESSAGES.SIGNED_IN : (progress ?? notice)}
+            status={onLanding ? MESSAGES.SIGNED_IN : (progress ?? (instead && "status" in instead ? instead.status : notice))}
             error={onLanding ? undefined : error}
             errorId={errorId}
             errorRef={errorRef}

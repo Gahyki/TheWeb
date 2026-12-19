@@ -38,6 +38,7 @@ class MigrationsTest {
     fun `files are read in code-unit name order, the same as the bundled copy`() {
         assertThat(files.map { it.name }).containsExactly(
             "0001_better_auth.sql", "0002_auth_events.sql", "0003_user_role.sql", "0004_premium_role.sql", "0005_totp_last_step.sql",
+            "0006_oidc.sql",
         )
         assertThat(Migrations.bundled()).isEqualTo(files)
     }
@@ -48,6 +49,31 @@ class MigrationsTest {
             "-- The last TOTP time step accepted for this account, so a code works once. Nullable: older code ignores it.\n" +
                 "alter table \"twoFactor\" add column \"lastAcceptedStep\" bigint;\n",
         )
+    }
+
+    @Test
+    fun `0006 adds three tables, changes no existing one, and ties each row to its user and session with cascades`() {
+        val database = TestDatabase.fresh(5).also { databases.add(it) }
+        fun columns() = database.jdbc.sql(
+            """select "table_name", "column_name", "data_type", "is_nullable", "column_default" from information_schema.columns where "table_schema" = 'public' order by 1, 2""",
+        ).query { rows, _ -> (1..5).map { rows.getString(it) } }.list()
+        val before = columns()
+        database.migrate(listOf(files.single { it.name == "0006_oidc.sql" }))
+        val after = columns()
+        val oldTables = before.map { it[0] }.toSet()
+        assertThat(after.filter { it[0] in oldTables }).isEqualTo(before)
+        assertThat(after.map { it[0] }.toSet() - oldTables).containsExactlyInAnyOrder("oidcCode", "oidcRefreshToken", "oidcAccessToken")
+        val links = database.jdbc.sql(
+            """select conrelid::regclass::text, confrelid::regclass::text, confdeltype::text from pg_constraint where contype = 'f' and conrelid::regclass::text like '"oidc%'""",
+        ).query { rows, _ -> Triple(rows.getString(1), rows.getString(2), rows.getString(3)) }.list()
+        assertThat(links).containsExactlyInAnyOrder(
+            Triple("\"oidcAccessToken\"", "session", "c"), Triple("\"oidcAccessToken\"", "\"user\"", "c"),
+            Triple("\"oidcCode\"", "session", "c"), Triple("\"oidcCode\"", "\"user\"", "c"),
+            Triple("\"oidcRefreshToken\"", "session", "c"), Triple("\"oidcRefreshToken\"", "\"user\"", "c"),
+        )
+        val text = Files.readString(Repo.root.resolve("db/migrations/0006_oidc.sql"))
+        assertThat(text).startsWith("-- OpenID Connect").contains("Instant Rollback")
+        assertThat(Regex("alter table").containsMatchIn(text)).isFalse()
     }
 
     @Test
@@ -128,7 +154,7 @@ class MigrationsTest {
     fun `at 0003 the check lists the files not applied yet`() {
         val database = migratedTo(3)
         assertThat(connect(database) { MigrationCheck.problem(it, files) })
-            .isEqualTo("The database is missing a migration; run npm run db:migrate.\n\nNot applied yet: 0004_premium_role.sql, 0005_totp_last_step.sql.")
+            .isEqualTo("The database is missing a migration; run npm run db:migrate.\n\nNot applied yet: 0004_premium_role.sql, 0005_totp_last_step.sql, 0006_oidc.sql.")
         val bare = TestDatabase.fresh().also { databases.add(it) }
         assertThat(connect(bare) { MigrationCheck.unapplied(it, files) }).isEmpty()
     }

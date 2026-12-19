@@ -60,6 +60,7 @@ class Cli(
         }
         // Off a terminal these would stop at their first question, after reading the settings and the database.
         if (command in ASKING && !prompts.interactive) throw OwnerError(ConsoleTerminal.TERMINAL_STOP)
+        if (command in PRINTS_SECRET && !prompts.interactive) throw OwnerError(SECRET_STOP)
         return when (command) {
             "db:migrate" -> migrate()
             "settings:check" -> SettingsCheck(env, prompts, { connect(it, false) }, clock, migrations()).run()
@@ -78,6 +79,8 @@ class Cli(
             }
             "owner:invite" -> invite(args)
             "owner:role" -> role(args)
+            "oidc:key" -> OidcKeyCommand.run(prompts::say)
+            "oidc:client" -> oidcClient(args)
             else -> {
                 err.println("Usage: theweb <serve|health|${COMMANDS.joinToString("|")}> [arguments]")
                 2
@@ -140,11 +143,28 @@ class Cli(
         }
     }
 
+    private fun oidcClient(args: List<String>): Int {
+        val command = OidcClientCommand.parse(args)
+        if (command == null) {
+            prompts.say(OidcClientCommand.USAGE)
+            return 1
+        }
+        return OidcClientCommand.run(command, prompts::say)
+    }
+
     companion object {
-        val COMMANDS = listOf("db:migrate", "settings:check", "owner:create", "owner:reset", "owner:check", "owner:sign-out", "owner:invite", "owner:role")
-        private val NO_ARGUMENTS = COMMANDS - setOf("owner:invite", "owner:role")
+        val COMMANDS = listOf(
+            "db:migrate", "settings:check", "owner:create", "owner:reset", "owner:check", "owner:sign-out", "owner:invite", "owner:role",
+            "oidc:key", "oidc:client",
+        )
+        private val NO_ARGUMENTS = COMMANDS - setOf("owner:invite", "owner:role", "oidc:client")
 
         /** The commands that always ask: a password, a code, or the host to send them to. */
         private val ASKING = setOf("owner:create", "owner:reset", "owner:check")
+
+        /** The commands that print a new secret, which only a screen may show. */
+        private val PRINTS_SECRET = setOf("oidc:key", "oidc:client")
+
+        const val SECRET_STOP = "Run this on a terminal, with neither its input nor its output piped or redirected: it prints a secret, which belongs in Vercel, not in a file or a log."
     }
 }

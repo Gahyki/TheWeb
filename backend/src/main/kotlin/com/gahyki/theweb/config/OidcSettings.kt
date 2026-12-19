@@ -49,7 +49,7 @@ class OidcSettings(
         val CLIENT_SECRET = Regex("[A-Za-z0-9_-]{43,}")
         private val HASH = Regex("[A-Za-z0-9_-]{43}")
         private const val MAX_CLIENTS = 10
-        private const val MAX_REDIRECTS = 5
+        const val MAX_REDIRECTS = 5
         private const val MAX_SECRETS = 2
         private const val MAX_URI = 512
         private const val SHAPE = "OIDC_CLIENTS must be a JSON array of 1 to $MAX_CLIENTS objects, each with exactly id, redirectUris and secretSha256."
@@ -108,7 +108,7 @@ class OidcSettings(
         }
 
         /** Null when `text` may be a redirect URI; it is compared exactly, so scheme and host must be lowercase. */
-        private fun redirectRefusal(text: String, localHttp: Boolean): String? {
+        fun redirectRefusal(text: String, localHttp: Boolean): String? {
             val bad = "each redirect URI must be an absolute https URL of at most $MAX_URI characters, in lowercase scheme and host, with no fragment or user info."
             if (text.length > MAX_URI || text.any { it !in '!'..'~' }) return bad
             val uri = try {

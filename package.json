@@ -18,6 +18,8 @@
     "owner:invite": "sh backend/bin/theweb owner:invite",
     "owner:role": "sh backend/bin/theweb owner:role",
     "owner:sign-out": "sh backend/bin/theweb owner:sign-out",
+    "oidc:key": "sh backend/bin/theweb oidc:key",
+    "oidc:client": "sh backend/bin/theweb oidc:client",
     "headers:check": "tsx scripts/headersCheck.ts",
     "build:api": "backend/gradlew -p backend --no-daemon bootJar installDist installTestServer",
     "build:sandbox": "vite build --config vite.sandbox.config.ts",

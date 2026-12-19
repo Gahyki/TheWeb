@@ -7,10 +7,15 @@ import com.gahyki.theweb.invites.CreatedInvite
 import com.gahyki.theweb.invites.InviteBook
 import com.gahyki.theweb.invites.OpenInvite
 import com.gahyki.theweb.invites.OwnerError
+import com.gahyki.theweb.json.JsonObject
+import com.gahyki.theweb.json.JsonString
+import com.gahyki.theweb.json.StrictJson
 import com.gahyki.theweb.registration.InviteStore
 import com.gahyki.theweb.support.FakeInviteBook
+import com.gahyki.theweb.support.Repo
 import java.io.ByteArrayOutputStream
 import java.io.PrintStream
+import java.nio.file.Files
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
@@ -294,7 +299,17 @@ class CliCommandsTest {
         assertThat(listOf(extra.code, extra.stderr)).containsExactly(1, "Usage: npm run owner:sign-out\n")
         val unknown = runCli(null, listOf("owner:delete"), emptyMap())
         assertThat(unknown.code).isEqualTo(2)
-        assertThat(unknown.stderr).startsWith("Usage: theweb <serve|health|db:migrate|settings:check|owner:create|")
+        assertThat(unknown.stderr).isEqualTo(
+            "Usage: theweb <serve|health|db:migrate|settings:check|owner:create|owner:reset|owner:check|owner:sign-out|owner:invite|owner:role|oidc:key|oidc:client> [arguments]\n",
+        )
+    }
+
+    @Test
+    fun `each command has its npm script, which runs it through backend bin theweb`() {
+        val scripts = (StrictJson.parse(Files.readString(Repo.root.resolve("package.json"))) as JsonObject)["scripts"] as JsonObject
+        for (command in Cli.COMMANDS) {
+            assertThat(scripts[command]).describedAs(command).isEqualTo(JsonString("sh backend/bin/theweb $command"))
+        }
     }
 
     @Test

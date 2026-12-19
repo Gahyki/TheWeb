@@ -373,7 +373,7 @@ class CliCommandsTest {
                     assertThat(refused.code).isEqualTo(1)
                     assertThat(refused.stderr).startsWith("Error: The database is missing a migration; run npm run db:migrate.\n\n")
                     if (applied == 2) assertThat(refused.stderr).contains("Database schema mismatch: missing user.role")
-                    if (applied == 3) assertThat(refused.stderr).contains("Not applied yet: 0004_premium_role.sql, 0005_totp_last_step.sql.")
+                    if (applied == 3) assertThat(refused.stderr).contains("Not applied yet: 0004_premium_role.sql, 0005_totp_last_step.sql, 0006_user_names.sql.")
                 }
                 assertThat(site.everyRow()).isEqualTo(before)
                 assertThat(runCli(site, listOf("db:migrate"), site.env).code).isZero()
@@ -409,7 +409,7 @@ class CliCommandsTest {
             assertThat(database.jdbc.sql("""select count(*) from "schemaMigration"""").query(Int::class.java).single()).isEqualTo(4)
             val rerun = Typed(interactive = false)
             assertThat(Cli(mapOf("DATABASE_URL" to database.url), rerun).run(listOf("db:migrate"))).isZero()
-            assertThat(rerun.log).containsExactly("Applied 0005_totp_last_step.sql.", "Database is up to date.")
+            assertThat(rerun.log).containsExactly("Applied 0005_totp_last_step.sql.", "Applied 0006_user_names.sql.", "Database is up to date.")
         } finally {
             database.close()
         }

@@ -32,12 +32,14 @@ type Sent = { method: string; path: string; type: string | undefined; body: unkn
 /** Better Auth's error body. */
 const refused = (status: number, code: string): Reply => ({ status, json: { message: "Refused.", code } });
 
-/** As /api/me sends it, with the app host's menu, which no page here shows. */
+/** As /api/me sends it, with a name the owner set and the app host's menu, neither of which any page here shows. */
 const OWNER: Reply = {
   status: 200,
   json: {
     email: EMAIL,
     role: "owner",
+    firstName: "Ada",
+    lastName: "Lovelace",
     menu: [{ href: "/sandbox", label: "Sandbox", description: "A starter page for experiments." }],
   },
 };
@@ -674,7 +676,7 @@ test("signed in before the form shows, with focus on the tab that went Back, the
   await expect(dialog.getByRole("status")).toHaveText("");
 });
 
-test("signed in, it shows Signed in, the email, and Sign out but no app cards or Account button, in the right-hand half, right of the disk", async ({
+test("signed in, it shows Signed in, the email, and Sign out but no name, app cards or Account button, in the right-hand half, right of the disk", async ({
   page,
 }) => {
   await stubAuth(page, { "/api/me": OWNER });
@@ -687,6 +689,8 @@ test("signed in, it shows Signed in, the email, and Sign out but no app cards or
   await expect(dialog.locator("input")).toHaveCount(0);
   await expect(dialog.getByRole("link"), "no app cards, which only the app host's landing shows").toHaveCount(0);
   await expect(page.getByRole("button", { name: "Account" }), "nor its Account button").toHaveCount(0);
+  await expect(page.getByText("Lovelace"), "nor the name, which only the landing's Account tab shows").toHaveCount(0);
+  await expect(page.getByRole("tab"), "nor its tabs").toHaveCount(0);
 
   const { width } = page.viewportSize() ?? { width: 0 };
   const box = await dialog.boundingBox();

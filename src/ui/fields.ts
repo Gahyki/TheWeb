@@ -21,8 +21,15 @@ export const labelClasses = (large: boolean) =>
     large ? "gap-2 text-xs tracking-[0.25em]" : "gap-1 text-[10px] tracking-[0.3em]"
   }`;
 
-/** A disabled or aria-disabled submit dims, except under forced colors, where its GrayText stays at full strength. */
-export const submitClasses = (large: boolean) =>
-  `rounded-full border border-white/20 uppercase text-white/80 transition hover:border-white/50 hover:text-white disabled:not-forced-colors:opacity-40 aria-disabled:not-forced-colors:opacity-40 aria-disabled:forced-colors:border-[color:GrayText] aria-disabled:forced-colors:text-[color:GrayText] focus:outline-hidden focus-visible:ring-1 focus-visible:ring-white/60 ${
+/**
+ * A disabled or aria-disabled submit dims, except under forced colors, where its GrayText stays at full strength.
+ * A destructive one is a dim red; forced colors drop the hue, so its words alone must say what it does.
+ */
+export const submitClasses = (large: boolean, { destructive = false }: { destructive?: boolean } = {}) =>
+  `rounded-full border uppercase transition ${
+    destructive
+      ? "border-red-200/30 text-red-200/80 hover:border-red-200/60 hover:text-red-200"
+      : "border-white/20 text-white/80 hover:border-white/50 hover:text-white"
+  } disabled:not-forced-colors:opacity-40 aria-disabled:not-forced-colors:opacity-40 aria-disabled:forced-colors:border-[color:GrayText] aria-disabled:forced-colors:text-[color:GrayText] focus:outline-hidden focus-visible:ring-1 focus-visible:ring-white/60 ${
     large ? "h-12 w-full text-xs tracking-[0.3em]" : "self-start px-6 py-2 text-[10px] tracking-[0.3em]"
   }`;

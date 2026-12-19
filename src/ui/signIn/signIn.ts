@@ -1,15 +1,36 @@
 /**
  * Sign-in against the same-origin API, for any account: the password,
- * then a TOTP or backup code, then GET /api/me for the verdict. One instance per dialog.
+ * then a TOTP or backup code, then GET /api/me for the verdict. Signed in,
+ * the account can sign out, set its name or delete itself. One instance per dialog.
  */
 
-import { type AccountRole, isAccountRole, type MenuItem } from "../../contract/registration.js";
+import {
+  ACCOUNT_DELETE_PATH,
+  ACCOUNT_NAME_PATH,
+  type AccountRole,
+  DELETE_CONFIRM,
+  isAccountRole,
+  type MenuItem,
+} from "../../contract/registration.js";
+import { checkNames, NAME_MESSAGES, type NameField, refusedName } from "./names.js";
 import { oneAtATime, post, type Reply, request, type Send, tooMany } from "./requests.js";
+
+/** Who is signed in; a name is "" until the account sets it. */
+type Account = {
+  email: string;
+  role: AccountRole;
+  firstName: string;
+  lastName: string;
+  menu: readonly MenuItem[];
+};
 
 export type SignInState =
   | { step: "password"; error?: string; invalid?: "email" | "password"; notice?: string }
   | { step: "code"; error?: string; invalid?: "code" }
-  | { step: "signedIn"; email: string; role: AccountRole; menu: readonly MenuItem[]; error?: string };
+  // `confirm`: the word typed to delete the account, which only the landing's Settings checks.
+  | ({ step: "signedIn"; error?: string; invalid?: NameField | "confirm"; notice?: string } & Account);
+
+export type SignedInState = Extract<SignInState, { step: "signedIn" }>;
 
 export type SignIn = {
   readonly state: SignInState;
@@ -18,6 +39,10 @@ export type SignIn = {
   signIn(email: string, password: string): Promise<SignInState>;
   verify(code: string): Promise<SignInState>;
   signOut(): Promise<SignInState>;
+  /** Sets both names, which the server stores normalized. */
+  saveName(first: string, last: string): Promise<SignInState>;
+  /** Deletes the signed-in member or premium account, and so its session. */
+  deleteAccount(): Promise<SignInState>;
 };
 
 export const MESSAGES = {
@@ -39,6 +64,11 @@ export const MESSAGES = {
   SIGNED_OUT: "Signed out.",
   SIGN_OUT_FAILED: "Sign-out failed. Try again.",
   CHECKING: "Checking sign-in…",
+  SAVED: "Saved.",
+  SAVE_FAILED: "Saving failed. Try again.",
+  ACCOUNT_DELETED: "Account deleted.",
+  DELETE_FAILED: "Deleting the account failed. Try again.",
+  OWNER_CANNOT_DELETE: "The owner account can't be deleted here.",
 } as const;
 
 const TOTP = /^\d{6}$/;
@@ -53,7 +83,16 @@ const ME_REFUSALS: Readonly<Record<string, string>> = {
 };
 
 /** Only what the flow reads from a reply: never the session token or the user. */
-type Fields = { twoFactorRedirect: boolean; email: string | null; role: AccountRole | null; menu: MenuItem[] };
+type Fields = {
+  twoFactorRedirect: boolean;
+  email: string | null;
+  role: AccountRole | null;
+  firstName: string;
+  lastName: string;
+  menu: MenuItem[];
+  /** The name field a VALIDATION_ERROR refused. */
+  refusedName: NameField | null;
+};
 
 /** A path on this host: one "/", then no "/" or "\", and no space or control character, which a URL may drop. */
 const HOST_PATH = /^\/(?![/\\])[^\s\p{Cc}]*$/u;
@@ -69,19 +108,38 @@ const menuOf = (value: unknown): MenuItem[] =>
       : [],
   );
 
+// An API from before names, or a name still unset, signs in with "".
+const nameOf = (value: unknown) => (typeof value === "string" ? value : "");
+
 const pick = (fields: Record<string, unknown>): Fields => ({
   twoFactorRedirect: fields.twoFactorRedirect === true,
   email: typeof fields.email === "string" ? fields.email : null,
   role: isAccountRole(fields.role) ? fields.role : null,
+  firstName: nameOf(fields.firstName),
+  lastName: nameOf(fields.lastName),
   menu: menuOf(fields.menu),
+  refusedName: refusedName(fields.message),
+});
+
+/** The signed-in state of `account`, without its messages. */
+export const signedInAs = ({ email, role, firstName, lastName, menu }: Account): SignedInState => ({
+  step: "signedIn",
+  email,
+  role,
+  firstName,
+  lastName,
+  menu,
 });
 
 /** /api/me's 200: who is signed in, or null without an email and a known role. */
 function signedIn(reply: Reply<Fields> | null): SignInState | null {
   return reply?.status === 200 && reply.email !== null && reply.role !== null
-    ? { step: "signedIn", email: reply.email, role: reply.role, menu: reply.menu }
+    ? signedInAs({ ...reply, email: reply.email, role: reply.role })
     : null;
 }
+
+/** An account route's answer when its session is gone: the form, as after Sign out. */
+const sessionEnded = (): SignInState => ({ step: "password", notice: MESSAGES.SIGNED_OUT });
 
 export function createSignIn(send: Send = (url, init) => fetch(url, init)): SignIn {
   let state: SignInState = { step: "password" };
@@ -191,12 +249,63 @@ export function createSignIn(send: Send = (url, init) => fetch(url, init)): Sign
       }),
 
     signOut: () =>
-      from("signedIn", async ({ email, role, menu }) => {
+      from("signedIn", async (current) => {
         touched = true;
         const reply = await postJson("/api/auth/sign-out", {});
         return reply?.status === 200
           ? { step: "password", notice: MESSAGES.SIGNED_OUT }
-          : { step: "signedIn", email, role, menu, error: MESSAGES.SIGN_OUT_FAILED };
+          : { ...signedInAs(current), error: MESSAGES.SIGN_OUT_FAILED };
+      }),
+
+    saveName: (first, last) =>
+      from("signedIn", async (current) => {
+        const account = signedInAs(current);
+        const checked = checkNames(first, last);
+        if (!("names" in checked)) {
+          return { ...account, ...checked };
+        }
+        const { names } = checked;
+        touched = true;
+        const reply = await postJson(`/api/auth${ACCOUNT_NAME_PATH}`, names);
+        if (reply?.status === 200) {
+          // The server's normalized names; a name is never empty, so "" means the reply left it out.
+          return {
+            ...account,
+            firstName: reply.firstName || names.firstName,
+            lastName: reply.lastName || names.lastName,
+            notice: MESSAGES.SAVED,
+          };
+        }
+        if (reply?.key === "401 signed_out") {
+          return sessionEnded();
+        }
+        if (reply?.status === 429) {
+          return { ...account, error: tooMany(reply.retryAfter) };
+        }
+        if (reply?.key === "400 VALIDATION_ERROR" && reply.refusedName) {
+          return { ...account, error: NAME_MESSAGES.CHARACTERS, invalid: reply.refusedName };
+        }
+        return { ...account, error: MESSAGES.SAVE_FAILED };
+      }),
+
+    deleteAccount: () =>
+      from("signedIn", async (current) => {
+        touched = true;
+        const reply = await postJson(`/api/auth${ACCOUNT_DELETE_PATH}`, { confirm: DELETE_CONFIRM });
+        if (reply?.status === 200) {
+          return { step: "password", notice: MESSAGES.ACCOUNT_DELETED };
+        }
+        // Also what a retry after a lost 200 gets.
+        if (reply?.key === "401 signed_out") {
+          return sessionEnded();
+        }
+        if (reply?.status === 429) {
+          return { ...signedInAs(current), error: tooMany(reply.retryAfter) };
+        }
+        return {
+          ...signedInAs(current),
+          error: reply?.key === "403 OWNER_CANNOT_DELETE" ? MESSAGES.OWNER_CANNOT_DELETE : MESSAGES.DELETE_FAILED,
+        };
       }),
   };
 }

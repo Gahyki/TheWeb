@@ -15,6 +15,8 @@ class SignInContextTest {
         "GET /api/auth/get-session",
         "POST /api/auth/two-factor/verify-totp",
         "POST /api/auth/two-factor/verify-backup-code",
+        "POST /api/auth/account/name",
+        "POST /api/auth/account/delete",
     )
 
     @Test

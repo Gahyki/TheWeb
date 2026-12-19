@@ -1,5 +1,6 @@
 package com.gahyki.theweb.validation
 
+import com.gahyki.theweb.json.JsonWriter
 import com.gahyki.theweb.json.StrictJson
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
@@ -132,6 +133,23 @@ class ValidationTest {
         }
         assertThat(ContactText.name("x".repeat(101))).isEqualTo(ContactText.Result.Length)
         assertThat(ContactText.name("x".repeat(99) + "🪐")).isEqualTo(ContactText.Result.Format)
+    }
+
+    @Test
+    fun `a person's name in a schema is the contact name's rule, with reasons that never hold the value, under a loose cap`() {
+        val schema = ObjectSchema.of { personName("firstName") }
+        fun message(value: String) = (schema.validate(StrictJson.parse("""{"firstName":${JsonWriter.write(value)}}""")) as? ObjectSchema.Result.Invalid)?.message
+        assertThat(message("  Zoe\u0308 ")).isNull()
+        assertThat(PersonName.normalized("  Zoe\u0308\u2019s ")).isEqualTo("Zo\u00eb's")
+        assertThat(message("")).isEqualTo("[body.firstName] Too small: expected string to have >=1 characters")
+        assertThat(message("\u00a0 ")).isEqualTo("[body.firstName] Too small: expected string to have >=1 characters")
+        for (bad in listOf("Ko\uae40", "\u212aelvin", "a\u200bb", "x\u00d7y")) {
+            assertThat(message(bad)).`as`(bad).isEqualTo("[body.firstName] Invalid string: must hold only Latin letters, numbers and basic punctuation")
+        }
+        assertThat(message("x".repeat(101))).isEqualTo("[body.firstName] Too big: expected string to have <=100 characters")
+        // Past the cap, the rule isn't run, so the cap's issue is the only one.
+        assertThat(message("x".repeat(PersonName.CAP + 1))).isEqualTo("[body.firstName] Too big: expected string to have <=1024 characters")
+        assertThat(PersonName.LENGTH_REASON).contains("<=${ContactText.NAME_MAX} ")
     }
 
     @Test

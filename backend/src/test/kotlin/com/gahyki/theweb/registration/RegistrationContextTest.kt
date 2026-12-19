@@ -48,7 +48,11 @@ class RegistrationContextTest {
                 for (email in listOf(TestEnv.OWNER_EMAIL, TestEnv.OWNER_EMAIL.uppercase())) {
                     val token = harness.plant(email)
                     for (path in STEPS) {
-                        val body = if (path == "/register/finish") mapOf("token" to token, "password" to MEMBER_PASSWORD, "code" to "123456") else mapOf("token" to token)
+                        val body = when (path) {
+                            "/register/finish" -> mapOf("token" to token, "password" to MEMBER_PASSWORD, "code" to "123456") + NAMES
+                            "/register/start" -> mapOf("token" to token) + NAMES
+                            else -> mapOf("token" to token)
+                        }
                         assertThat(RegistrationHarness.codeOf(harness.post(path, body))).`as`("$email $path").isEqualTo("INVALID_INVITE")
                     }
                 }

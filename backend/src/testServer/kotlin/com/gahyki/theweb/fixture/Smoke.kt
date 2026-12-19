@@ -35,7 +35,8 @@ import java.util.concurrent.TimeUnit
 /**
  * The native smoke run: a fresh database with the owner and an invite, an SMTP stub that wants STARTTLS,
  * then the given command serves the app on SMOKE_PORT (default 3002) with these settings in its
- * environment, and the run goes through register, sign-in, a code, /api/me, the gate, health and contact.
+ * environment, and the run goes through register, sign-in, a code, /api/me, the gate, health, contact, and the
+ * account's name and deletion.
  * The stub's trust store is SMOKE_DIR/trust.p12 (password smoke-run-only); the command passes it to the app
  * with -Djavax.net.ssl.trustStore. Default budgets, as in production. No LANG is passed, so the image's
  * own decoding of the environment is the one tested.
@@ -130,9 +131,10 @@ object Smoke {
             }
             var totpURI = ""
             step("register") {
+                val names = obj("firstName" to MEMBER_FIRST_NAME, "lastName" to MEMBER_LAST_NAME)
                 expect(post("/api/auth/register/check", obj("token" to token)).json()["email"] == JsonString(MEMBER), "check")
-                totpURI = (post("/api/auth/register/start", obj("token" to token)).json()["totpURI"] as JsonString).value
-                val finish = post("/api/auth/register/finish", obj("token" to token, "password" to password, "code" to Accounts.previousCode(totpURI)))
+                totpURI = (post("/api/auth/register/start", obj("token" to token) + names).json()["totpURI"] as JsonString).value
+                val finish = post("/api/auth/register/finish", obj("token" to token, "password" to password, "code" to Accounts.previousCode(totpURI)) + names)
                 expect((finish.json()["backupCodes"] as? JsonArray)?.items?.size == 10, "finish")
             }
             step("sign-in and code") {
@@ -146,6 +148,7 @@ object Smoke {
                 val me = get("/api/me")
                 expect(me.statusCode() == 200, "answered ${me.statusCode()}")
                 expect(me.json()["role"] == JsonString("member"), "role")
+                expect(me.json()["firstName"] == JsonString(MEMBER_FIRST_NAME) && me.json()["lastName"] == JsonString(MEMBER_LAST_NAME), "names")
             }
             step("the gate's / and /sandbox") {
                 for (path in listOf("/", "/sandbox")) {
@@ -170,6 +173,13 @@ object Smoke {
                 val from = MimeMessage(Session.getInstance(Properties()), ByteArrayInputStream(message.toByteArray(Charsets.UTF_8))).from
                 val name = (from?.singleOrNull() as? InternetAddress)?.personal
                 expect(name == FROM_NAME, "the message is from ${name?.let { "\"$it\"" } ?: "no name"}, not CONTACT_FROM's")
+            }
+            // Last: it ends the member and its session.
+            step("the account's name, then its deletion") {
+                post("/api/auth/account/name", obj("firstName" to "Smöke", "lastName" to MEMBER_LAST_NAME))
+                expect(get("/api/me").json()["firstName"] == JsonString("Smöke"), "the name wasn't saved")
+                post("/api/auth/account/delete", obj("confirm" to "delete"))
+                expect(get("/api/me").statusCode() == 401, "still signed in after the deletion")
             }
             println(if (failed == 0) "smoke: passed" else "smoke: $failed step(s) failed")
             return if (failed == 0) 0 else 1

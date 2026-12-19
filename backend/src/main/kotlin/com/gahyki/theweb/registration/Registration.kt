@@ -31,6 +31,7 @@ import com.gahyki.theweb.limits.WindowBudget
 import com.gahyki.theweb.limits.tooManyRequests
 import com.gahyki.theweb.mail.Alerts
 import com.gahyki.theweb.validation.Passwords
+import com.gahyki.theweb.validation.PersonName
 import java.sql.SQLException
 import java.time.Clock
 import java.time.Duration
@@ -71,7 +72,10 @@ class Registration(
 ) {
     private val contract = RegistrationContract.current
 
-    private class Answer(val reply: Reply, val code: String?, val registered: InviteRecord? = null)
+    /** A new account: its invite, and the names the client sent, stored normalized. */
+    private class NewAccount(val record: InviteRecord, val firstName: String, val lastName: String)
+
+    private class Answer(val reply: Reply, val code: String?, val registered: NewAccount? = null)
 
     private sealed interface Finished {
         data class Refused(val code: String) : Finished
@@ -141,13 +145,15 @@ class Registration(
         val token = fields.string("token")
         val password = fields.string("password")
         val code = fields.string("code")
+        val firstName = PersonName.normalized(fields.string("firstName"))
+        val lastName = PersonName.normalized(fields.string("lastName"))
         val invite = open(token, call.now)
         if (invite.record.setup == null) throw RegisterRefusal(SETUP_NOT_STARTED)
         if (password.length < Passwords.MIN_LENGTH) throw RegisterRefusal(PASSWORD_TOO_SHORT)
         if (password.length > Passwords.MAX_LENGTH) throw RegisterRefusal(PASSWORD_TOO_LONG)
         val finished = try {
             // Refusals that keep what the step wrote are returned; a throw rolls everything back.
-            db.inTransaction { register(token, password, code, call.now) }
+            db.inTransaction { register(token, password, code, firstName, lastName, call.now) }
         } catch (refusal: RegisterRefusal) {
             throw refusal
         } catch (error: Exception) {
@@ -165,12 +171,12 @@ class Registration(
                     ErrorFamily.AUTH,
                 ),
                 null,
-                finished.record,
+                NewAccount(finished.record, firstName, lastName),
             )
         }
     }
 
-    private fun register(token: String, password: String, code: String, now: Instant): Finished {
+    private fun register(token: String, password: String, code: String, firstName: String, lastName: String, now: Instant): Finished {
         val used = useUp(token) ?: return Finished.Refused(INVITE_BUSY)
         val record = used.record
         val setup = record.setup ?: throw RegisterRefusal(SETUP_NOT_STARTED)
@@ -184,7 +190,7 @@ class Registration(
         val backupCodes = backupCodesOf(box.decrypt(setup.backupCodes))
         // Only after a right code, so a wrong one costs no scrypt.
         val hash = hasher.hash(password)
-        val user = accountRows.insertUser(record.email.lowercase(Locale.ROOT), record.role.label, false, true, record.role, now)
+        val user = accountRows.insertUser(record.email.lowercase(Locale.ROOT), record.role.label, false, true, record.role, now, firstName, lastName)
         accountRows.insertCredentialAccount(user.id, hash, now)
         // The code's step counts as accepted, so the same code can't sign in afterwards.
         accountRows.insertTwoFactor(user.id, setup.secret, setup.backupCodes, true, step)
@@ -217,13 +223,13 @@ class Registration(
     }
 
     /** A failed log row or alert never changes the answer: the sink never throws, and an alert's failure is caught. */
-    private fun record(step: RegisterStep, call: Call, status: Int, code: String?, registered: InviteRecord?) {
+    private fun record(step: RegisterStep, call: Call, status: Int, code: String?, registered: NewAccount?) {
         val at = clock.instant()
         val kind = if (status == 200 || code in OWN_ROW) EventKind.OWN else EventKind.COUNTED
-        sink.record(AuthEvent(step.path, status, code, registered?.role, call.ip, call.userAgent, kind, at))
+        sink.record(AuthEvent(step.path, status, code, registered?.record?.role, call.ip, call.userAgent, kind, at))
         if (registered == null) return
         try {
-            alerts.send(subjectFor(registered.role), alertText(registered, call, at))
+            alerts.send(subjectFor(registered.record.role), alertText(registered, call, at))
         } catch (error: Exception) {
             Logs.failure("Sign-in alert failed.", error)
         }
@@ -232,10 +238,11 @@ class Registration(
     private fun subjectFor(role: Role) = if (role == Role.PREMIUM) "New premium account registered" else "New member registered"
 
     /** The fixed sentences first; what the client sent goes last, on lines of its own. */
-    private fun alertText(record: InviteRecord, call: Call, at: Instant): String =
-        "A ${record.role} account was registered with an invite at ${JsDate.format(at)}. If you didn't send that invite, remove the account:" +
-            " see Members in docs/owner-sign-in.md.\n\nEmail (from the invite): ${record.email}" +
-            "\n\nIP: ${call.ip ?: "unknown"}\nUser agent (sent by the client): ${call.userAgent?.take(AuthEvent.USER_AGENT_MAX)?.let(JsonWriter::write) ?: "none"}"
+    private fun alertText(registered: NewAccount, call: Call, at: Instant): String =
+        "A ${registered.record.role} account was registered with an invite at ${JsDate.format(at)}. If you didn't send that invite, remove the account:" +
+            " see Members in docs/owner-sign-in.md.\n\nEmail (from the invite): ${registered.record.email}" +
+            "\n\nName (sent by the client): ${JsonWriter.write("${registered.firstName} ${registered.lastName}")}" +
+            "\nIP: ${call.ip ?: "unknown"}\nUser agent (sent by the client): ${call.userAgent?.take(AuthEvent.USER_AGENT_MAX)?.let(JsonWriter::write) ?: "none"}"
 
     /** The database's own error rather than Spring's wrapper, whose first line is the statement. */
     private fun reason(error: Throwable): Throwable =

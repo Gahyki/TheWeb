@@ -36,6 +36,11 @@ import java.util.concurrent.CopyOnWriteArrayList
 
 const val MEMBER_EMAIL = "member@example.com"
 const val MEMBER_PASSWORD = "a member's long passphrase"
+const val FIRST_NAME = "Ada"
+const val LAST_NAME = "Lovelace"
+
+/** The names start and finish send unless a test says otherwise. */
+val NAMES: Map<String, String> = mapOf("firstName" to FIRST_NAME, "lastName" to LAST_NAME)
 val STEPS = listOf("/register/check", "/register/start", "/register/finish")
 
 /** Keeps every password hash made, so a test sees when and what was hashed. */
@@ -167,11 +172,18 @@ class RegistrationHarness(
     fun check(token: Any?, origin: String? = TestEnv.ORIGIN, ip: String = nextIp(), cookie: String? = null) =
         post("/register/check", mapOf("token" to token), origin, ip, cookie)
 
-    fun start(token: Any?, origin: String? = TestEnv.ORIGIN, ip: String = nextIp(), cookie: String? = null) =
-        post("/register/start", mapOf("token" to token), origin, ip, cookie)
+    fun start(token: Any?, origin: String? = TestEnv.ORIGIN, ip: String = nextIp(), cookie: String? = null, names: Map<String, Any?> = NAMES) =
+        post("/register/start", mapOf("token" to token) + names, origin, ip, cookie)
 
-    fun finish(token: Any?, password: Any?, code: Any?, ip: String = nextIp(), cookie: String? = null, userAgent: String? = null) =
-        post("/register/finish", mapOf("token" to token, "password" to password, "code" to code), ip = ip, cookie = cookie, userAgent = userAgent)
+    fun finish(
+        token: Any?,
+        password: Any?,
+        code: Any?,
+        ip: String = nextIp(),
+        cookie: String? = null,
+        userAgent: String? = null,
+        names: Map<String, Any?> = NAMES,
+    ) = post("/register/finish", mapOf("token" to token, "password" to password, "code" to code) + names, ip = ip, cookie = cookie, userAgent = userAgent)
 
     fun invite(email: String = MEMBER_EMAIL, role: Role = Role.MEMBER) = store.create(TestEnv.OWNER_EMAIL, email, role, clock.instant())
 
@@ -194,16 +206,16 @@ class RegistrationHarness(
         ).params(fixtures.random.id(), identifier, value, expiresAt.toTimestamp(), now, now).update()
     }
 
-    fun startSetup(token: String): String {
-        val answer = start(token)
+    fun startSetup(token: String, names: Map<String, Any?> = NAMES): String {
+        val answer = start(token, names = names)
         assertThat(answer.status).`as`(answer.text).isEqualTo(200)
         return ((answer.json() as JsonObject)["totpURI"] as JsonString).value
     }
 
-    fun register(email: String = MEMBER_EMAIL, password: String = MEMBER_PASSWORD, role: Role = Role.MEMBER): Registered {
+    fun register(email: String = MEMBER_EMAIL, password: String = MEMBER_PASSWORD, role: Role = Role.MEMBER, names: Map<String, Any?> = NAMES): Registered {
         val token = invite(email, role).token
-        val uri = startSetup(token)
-        val answer = finish(token, password, code(uri))
+        val uri = startSetup(token, names)
+        val answer = finish(token, password, code(uri), names = names)
         assertThat(answer.status).`as`(answer.text).isEqualTo(200)
         return Registered(token, uri, backupCodesOf(answer), email, password)
     }
@@ -219,7 +231,7 @@ class RegistrationHarness(
 
     /** Rows a registration could write, apart from rate limits; ordered, so two reads compare. */
     fun stored(): String = listOf(
-        """select "id", "email", "role", "name" from "user" order by "id"""",
+        """select "id", "email", "role", "name", "firstName", "lastName" from "user" order by "id"""",
         """select "id", "userId", "password" from "account" order by "id"""",
         """select "id", "userId", "secret", "backupCodes", "verified" from "twoFactor" order by "id"""",
         """select "id", "userId", "token" from "session" order by "id"""",

@@ -65,7 +65,8 @@ class SchemaSnapshotTest {
                 }
             }
         }
-        assertThat(outside).containsExactly("twoFactor.lastAcceptedStep")
+        // information_schema has no order here, so neither does the list.
+        assertThat(outside).containsExactlyInAnyOrder("twoFactor.lastAcceptedStep", "user.firstName", "user.lastName")
     }
 
     @Test

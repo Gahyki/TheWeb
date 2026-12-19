@@ -1,15 +1,18 @@
 import { expect, type Locator, type Page } from "@playwright/test";
+import { NAME_MAX_LENGTH } from "../../src/contract/registration";
 import { expectOutlineOnFocus, outlinesOffScreen, systemColor, waitForSunPhase } from "../helpers";
-import { APP, newMember } from "./accounts";
+import { APP, type Names, newMember } from "./accounts";
 import {
   accountButton,
   accountPanel,
   accountPanelOf,
+  accountTab,
   appsHeading,
   boxOf,
   card,
   documentLoads,
   expectLanding,
+  fullName,
   markDocument,
   openAccount,
   readableText,
@@ -53,17 +56,18 @@ async function holdSignOut(page: Page) {
 /** Whether focus is on no control, as after a click on the black hole. */
 const focusIsNowhere = (page: Page) => page.evaluate(() => document.activeElement === document.body);
 
-test("the Account button shows its panel on a click and hides it on the next; closed, the email, role and Sign out are out of sight, screen readers and Tab", async ({
+test("the Account button shows its panel on a click and hides it on the next; closed, the tabs, name, email, role and Sign out are out of sight, screen readers and Tab", async ({
   page,
 }) => {
   const member = await land(page);
+  const name = fullName(member);
   const button = accountButton(page);
   // A person drawn for sight only: the button's name is "Account".
   await expect(button.locator("svg")).toHaveAttribute("aria-hidden", "true");
   await expect(button).toHaveAccessibleName("Account");
   const readable = await heard(page);
   expect(readable, "the cards, while closed").toContain("sandbox");
-  for (const text of ["signed in", member.email, "member", "sign out"]) {
+  for (const text of ["settings", name.toLowerCase(), member.email, "member", "sign out"]) {
     expect(readable, `${text}, while closed`).not.toContain(text);
   }
   await button.focus();
@@ -79,20 +83,29 @@ test("the Account button shows its panel on a click and hides it on the next; cl
   expect(hovered, "hovered, it keeps the open look").toEqual(await look());
   const panel = accountPanel(page);
   await expect(panel).toHaveAttribute("id", (await button.getAttribute("aria-controls")) ?? "");
-  for (const text of ["Signed in", member.email, "Member"]) {
+  // It opens on the Account tab: the name over the email, the role and Sign out, with no "Signed in" over them.
+  await expect(accountTab(panel, "Account")).toHaveAttribute("aria-selected", "true");
+  for (const text of [name, member.email, "Member"]) {
     await expect(panel.getByText(text, { exact: true })).toBeVisible();
   }
+  await expect(panel.getByText("Signed in", { exact: true })).toHaveCount(0);
+  const nameBox = await boxOf(panel.getByText(name, { exact: true }));
+  const emailBox = await boxOf(panel.getByText(member.email, { exact: true }));
+  expect(nameBox.y + nameBox.height, "the name on its own line, above the email").toBeLessThanOrEqual(emailBox.y);
   const signOut = panel.getByRole("button", { name: "Sign out" });
   await expect(signOut).toBeVisible();
+  // Sign out reads the email alone, not the name.
   await expect(signOut).toHaveAccessibleDescription(member.email);
-  expect(await heard(page)).toEqual(expect.arrayContaining(["signed in", member.email, "member", "sign out"]));
+  expect(await heard(page)).toEqual(
+    expect.arrayContaining(["account", "settings", name.toLowerCase(), member.email, "member", "sign out"]),
+  );
 
   await button.click();
   await expanded(page, false);
   await expect(await accountPanelOf(page)).toBeHidden();
 });
 
-test("by keyboard, Enter and Space open and close the panel, Tab goes into it and on out of it, which closes it, and it never holds focus", async ({
+test("by keyboard, Enter and Space open and close the panel, Tab goes into it, by its selected tab, and on out of it, which closes it, and it never holds focus", async ({
   page,
 }) => {
   await land(page);
@@ -107,10 +120,15 @@ test("by keyboard, Enter and Space open and close the panel, Tab goes into it an
   await expanded(page, true);
 
   await page.keyboard.press("Tab");
+  await expect(accountTab(accountPanel(page), "Account"), "the selected tab first").toBeFocused();
+  await page.keyboard.press("Tab");
   await expect(accountPanel(page).getByRole("button", { name: "Sign out" })).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  await expect(accountTab(accountPanel(page), "Account")).toBeFocused();
   await page.keyboard.press("Shift+Tab");
   await expect(button).toBeFocused();
   await expanded(page, true);
+  await page.keyboard.press("Tab");
   await page.keyboard.press("Tab");
   await page.keyboard.press("Tab");
   await expect(card(page, "Sandbox")).toBeFocused();
@@ -131,6 +149,7 @@ test("Escape closes the panel and puts focus on its button, from inside the pane
   const loads = documentLoads(page);
   const button = accountButton(page);
   const panel = await openAccount(page);
+  await page.keyboard.press("Tab");
   await page.keyboard.press("Tab");
   await expect(panel.getByRole("button", { name: "Sign out" })).toBeFocused();
   await page.keyboard.press("Escape");
@@ -241,6 +260,8 @@ test("with no cards, Tab past Sign out leaves the page with the panel open, and 
   await expect(accountButton(page)).toBeFocused();
   await page.keyboard.press("Enter");
   await page.keyboard.press("Tab");
+  await expect(accountTab(accountPanel(page), "Account")).toBeFocused();
+  await page.keyboard.press("Tab");
   await expect(accountPanel(page).getByRole("button", { name: "Sign out" })).toBeFocused();
   await page.keyboard.press("Tab");
   expect(await focusIsNowhere(page), "off the page").toBe(true);
@@ -312,6 +333,17 @@ test("with reduced motion, the Account button and its panel show at once, withou
 
 /** The longest email the sign-in tests show, which wraps. */
 const LONG_EMAIL = "first.middle.lastname.owner@subdomain.example.com";
+/** The longest names the server stores, in wide letters with nowhere to break but the space between them. */
+const LONGEST_NAMES: Names = { firstName: "W".repeat(NAME_MAX_LENGTH), lastName: "M".repeat(NAME_MAX_LENGTH) };
+
+/** Where the text of `part` is drawn across, which can run out of its box. */
+const textSpanOf = (part: Locator) =>
+  part.evaluate((node) => {
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    const { left, right } = range.getBoundingClientRect();
+    return { left, right };
+  });
 
 /** Asserts `part` is drawn inside `sheet` and the viewport. */
 async function expectInside(part: Locator, sheet: { y: number; height: number }, viewportHeight: number) {
@@ -342,7 +374,7 @@ for (const [device, viewport, touch] of [
   test.describe(`on a ${device}`, () => {
     test.use({ viewport, isMobile: touch, hasTouch: touch });
 
-    test(`the Account button sits at the top right in the wordmark's row${phoneLayout ? ", where /sign-in's back button was," : ""} and its panel under it, on screen with a long email and a failed Sign out; under forced colors both keep an outline on screen, on Canvas, the person in ButtonText`, async ({
+    test(`the Account button sits at the top right in the wordmark's row${phoneLayout ? ", where /sign-in's back button was," : ""} and its panel under it, on screen with a long email, the longest names and a failed Sign out; under forced colors both keep an outline on screen, on Canvas, the person in ButtonText`, async ({
       page,
     }) => {
       let back = { x: 0, y: 0, width: 0, height: 0 };
@@ -353,10 +385,10 @@ for (const [device, viewport, touch] of [
       });
       await page.route(`${APP}/api/me`, async (route) => {
         const response = await route.fetch();
-        await route.fulfill({ response, json: { ...(await response.json()), email: LONG_EMAIL } });
+        await route.fulfill({ response, json: { ...(await response.json()), email: LONG_EMAIL, ...LONGEST_NAMES } });
       });
       await page.goto(`${APP}/`);
-      await expectLanding(page, { email: LONG_EMAIL }, "Member");
+      await expectLanding(page, { email: LONG_EMAIL, ...LONGEST_NAMES }, "Member");
       const button = accountButton(page);
       const [box, mark] = [await boxOf(button), await boxOf(wordmark(page))];
       expect(Math.round(viewport.width - box.x - box.width), "as far from the right as the wordmark from the left").toBe(
@@ -381,6 +413,23 @@ for (const [device, viewport, touch] of [
       if (phoneLayout) {
         expect(signOutBox.height, "a 44px+ target").toBeGreaterThanOrEqual(44);
       }
+      const tabs = [accountTab(panel, "Account"), accountTab(panel, "Settings")];
+      for (const tab of tabs) {
+        const tabBox = await boxOf(tab);
+        expect(tabBox.x, `${tab} inside it`).toBeGreaterThanOrEqual(sheet.x);
+        expect(tabBox.x + tabBox.width, `${tab} inside it`).toBeLessThanOrEqual(sheet.x + sheet.width);
+        expect(tabBox.y, `${tab} below the panel's top`).toBeGreaterThanOrEqual(sheet.y);
+        if (phoneLayout) {
+          expect(tabBox.height, `${tab}, a 44px+ target`).toBeGreaterThanOrEqual(44);
+        }
+      }
+      // The longest name wraps inside it, as the email does, however far it scrolls.
+      for (const text of [fullName(LONGEST_NAMES), LONG_EMAIL]) {
+        const span = await textSpanOf(panel.getByText(text, { exact: true }));
+        expect(span.left, `${text.slice(0, 12)}… inside it`).toBeGreaterThanOrEqual(sheet.x);
+        expect(span.right, `${text.slice(0, 12)}… inside it`).toBeLessThanOrEqual(sheet.x + sheet.width);
+      }
+      expect(await panel.evaluate((node) => node.scrollWidth - node.clientWidth), "nothing runs out sideways").toBe(0);
 
       await page.route(`${APP}/api/auth/sign-out`, (route) => route.fulfill({ status: 503, json: {} }));
       await signOut.click();
@@ -400,6 +449,9 @@ for (const [device, viewport, touch] of [
       }
       expect(await outlinesOffScreen(page.locator("[data-account-disclosure] button")), "outlines off the screen").toEqual([]);
       await expectOutlineOnFocus(signOut);
+      for (const tab of tabs) {
+        await expectOutlineOnFocus(tab);
+      }
       await expectOutlineOnFocus(button);
     });
   });

@@ -12,10 +12,8 @@ const CACHE_KEY = "gh-snapshot-v2";
 const CACHE_TTL_MS = 30 * 60 * 1000;
 
 export const FALLBACK_REPOS: FeaturedRepo[] = [
-  { name: "space", description: "Experiments in orbit.", stars: 0, language: "TypeScript", url: "https://github.com/Gahyki/space" },
-  { name: "UAV", description: "Unmanned aerial vehicle work.", stars: 0, language: "C++", url: "https://github.com/Gahyki/UAV" },
-  { name: "StockPrediction", description: "Market prediction experiments.", stars: 0, language: "Python", url: "https://github.com/Gahyki/StockPrediction" },
-  { name: "FluidSound", description: "Sound from simulated fluids.", stars: 0, language: "Python", url: "https://github.com/Gahyki/FluidSound" },
+  { name: "TheWeb", description: "This site: the resume and sign-in.", stars: 0, language: "Kotlin", url: "https://github.com/Gahyki/TheWeb" },
+  { name: "TheArchive", description: "A file archive whose files live on my own machine.", stars: 0, language: "Kotlin", url: "https://github.com/Gahyki/TheArchive" },
 ];
 
 function isSnapshot(value: unknown): value is GithubSnapshot {

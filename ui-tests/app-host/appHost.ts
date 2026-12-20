@@ -4,7 +4,7 @@ import { expect, type Locator, type Page, type TestInfo } from "@playwright/test
 import { totpCode } from "../../tests/helpers/totp";
 import { test as base, testWithoutStubs as baseWithoutStubs } from "../fixtures";
 import { expectSeen } from "../helpers";
-import { type Account, APP, type Invite } from "./accounts";
+import { type Account, APP, type Invite, type Names } from "./accounts";
 
 let clients = 0;
 
@@ -146,8 +146,14 @@ export async function boxOf(part: Locator) {
 /** The landing's Account button, at the top right. */
 export const accountButton = (page: Page) => page.getByRole("button", { name: "Account", exact: true });
 
-/** The panel the Account button shows: who is signed in, and Sign out. */
+/** The panel the Account button shows: its Account tab (who is signed in, and Sign out) and its Settings tab. */
 export const accountPanel = (page: Page) => page.getByRole("region", { name: "Account" });
+
+/** The account panel's tab named `name`. */
+export const accountTab = (panel: Locator, name: "Account" | "Settings") => panel.getByRole("tab", { name, exact: true });
+
+/** "First Last", as the Account tab shows an account's names. */
+export const fullName = ({ firstName, lastName }: Names) => `${firstName} ${lastName}`;
 
 /** The account panel, shown or not, by the id its button controls. */
 export async function accountPanelOf(page: Page) {
@@ -162,17 +168,39 @@ export async function openAccount(page: Page) {
   return accountPanel(page);
 }
 
-/** The landing at "/": the Account button, with `account` behind it, the cards, and none of the resume's chrome. */
-export async function expectLanding(page: Page, account: Pick<Account, "email">, role: "Owner" | "Premium" | "Member") {
+/** Opens the account panel on its Settings tab. */
+export async function openSettings(page: Page) {
+  const panel = await openAccount(page);
+  await accountTab(panel, "Settings").click();
+  await expect(accountTab(panel, "Settings")).toHaveAttribute("aria-selected", "true");
+  return panel;
+}
+
+/** The names /api/me answers for an account that has set none, as the owner. */
+export const NO_NAMES = { firstName: null, lastName: null } as const;
+
+/**
+ * The landing at "/": the Account button, with `account` behind it on the Account tab (its name, or no name line
+ * with NO_NAMES), the cards, and none of the resume's chrome.
+ */
+export async function expectLanding(
+  page: Page,
+  account: Pick<Account, "email"> & (Names | typeof NO_NAMES),
+  role: "Owner" | "Premium" | "Member",
+) {
   await expect(page).toHaveURL(`${APP}/`);
   const button = accountButton(page);
   await expect(button).toBeVisible();
   await expect(button).toHaveAttribute("aria-expanded", "false");
   const panel = await accountPanelOf(page);
   await expect(panel, "the account, hidden until its button opens it").toBeHidden();
-  for (const text of ["Signed in", account.email, role]) {
-    await expect(panel.getByText(text, { exact: true }), text).toBeAttached();
-  }
+  const { firstName, lastName } = account;
+  const name = firstName === null || lastName === null ? [] : [fullName({ firstName, lastName })];
+  // Who, line by line, and nothing else: no empty line where an unset name would go.
+  const who = panel.getByText(account.email, { exact: true }).locator("..");
+  await expect(who.locator(":scope > *")).toHaveText([...name, account.email, role]);
+  // The landing's Account tab says who, not that they are signed in; the single-host view off it still does.
+  await expect(panel.getByText("Signed in", { exact: true })).toHaveCount(0);
   await expect(panel.getByRole("button", { name: "Sign out", includeHidden: true })).toBeAttached();
   // No dialog: the cards' column is the page.
   await expect(page.getByRole("dialog")).toHaveCount(0);
@@ -234,10 +262,18 @@ export function documentLoads(page: Page) {
   return loads;
 }
 
-/** Registers `invite` in its open "Create account" dialog, up to the backup codes; returns the setup key, whose step is now used. */
-export async function register(page: Page, invite: Invite, password: string) {
+/** The names the specs register with in the browser; neither is an email or a role label, which the specs match as exact text. */
+export const REGISTERED_NAMES: Names = { firstName: "Ada", lastName: "Lovelace" };
+
+/**
+ * Registers `invite` in its open "Create account" dialog with `names`, up to the backup codes; returns the setup key,
+ * whose step is now used.
+ */
+export async function register(page: Page, invite: Invite, password: string, names: Names = REGISTERED_NAMES) {
   const dialog = page.getByRole("dialog", { name: "Create account" });
   await expect(dialog.getByLabel("Email")).toHaveValue(invite.email);
+  await dialog.getByLabel("First name", { exact: true }).fill(names.firstName);
+  await dialog.getByLabel("Last name", { exact: true }).fill(names.lastName);
   await dialog.getByLabel("Password", { exact: true }).fill(password);
   await dialog.getByLabel("Repeat password").fill(password);
   await dialog.getByRole("button", { name: "Continue" }).click();

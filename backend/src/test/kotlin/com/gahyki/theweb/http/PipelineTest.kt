@@ -132,6 +132,7 @@ class PipelineTest {
             "/two-factor/view-backup-codes", "/reset-password", "/request-password-reset", "/change-password", "/change-email",
             "/update-user", "/delete-user", "/revoke-sessions", "/update-session", "/list-sessions", "/register", "/register/",
             "/register/check/", "/register/other", "/REGISTER/check", "/no-such-endpoint", "/GET-SESSION", "/sign-in/email/",
+            "/account", "/account/", "/account/name/", "/account/delete/", "/ACCOUNT/delete", "/account/other", "/account/rename",
         )) {
             val answer = client.post("/api/auth$path", mapOf("password" to "x"), mapOf("Cookie" to "better-auth.session_token=x"))
             assertApi404(answer, path)
@@ -272,6 +273,33 @@ class PipelineTest {
         assertThat(log.calls).hasSize(1)
         assertThat(log.refusals.map { it.code }).containsExactlyElementsOf(cases.map { it.second })
         assertThat(log.refusals.map { it.status }.toSet()).containsExactly(403)
+        assertThat(app.database.connections).isZero()
+    }
+
+    @Test
+    fun `H5 H15 the account routes need the exact Origin, then a validly signed session cookie, before the session is read`() {
+        val cookie = "Cookie: better-auth.session_token=${"A".repeat(32)}"
+        fun raw(path: String, body: String, headers: List<String>) =
+            app.raw().request("POST", path, listOf("Content-Type: application/json", cookie) + headers, body.toByteArray())
+        val name = "/api/auth/account/name"
+        val names = """{"firstName":"Ada","lastName":"Lovelace"}"""
+        // The delete's guard refusals go to the sign-in log, as sign-in's do, so AccountRoutesTest has them.
+        for ((headers, code) in listOf(
+            listOf("Host: 127.0.0.1") to "MISSING_OR_NULL_ORIGIN",
+            listOf("Host: 127.0.0.1", "Origin: https://evil.example") to "INVALID_ORIGIN",
+            listOf("Host: 127.0.0.1", "Origin: http://site.example") to "INVALID_ORIGIN",
+            listOf("Host: evil.example", "Origin: ${TestEnv.ORIGIN}") to "INVALID_ORIGIN",
+            listOf("Host: 127.0.0.1", "Sec-Fetch-Site: cross-site", "Sec-Fetch-Mode: navigate") to "CROSS_SITE_NAVIGATION_LOGIN_BLOCKED",
+        )) {
+            val answer = raw(name, names, headers)
+            assertThat(answer.status).`as`(headers.toString()).isEqualTo(403)
+            assertThat(answer.json().toString()).`as`(headers.toString()).contains(code)
+        }
+        // An unsigned cookie with the right Origin is signed out, as the account check answers it, and nothing is logged.
+        for ((path, body) in listOf(name to names, "/api/auth/account/delete" to """{"confirm":"delete"}""")) {
+            val signedOut = raw(path, body, listOf("Host: 127.0.0.1", "Origin: ${TestEnv.ORIGIN}"))
+            assertThat(signedOut.status to signedOut.text).`as`(path).isEqualTo(401 to """{"error":"Sign in to continue.","code":"signed_out"}""")
+        }
         assertThat(app.database.connections).isZero()
     }
 

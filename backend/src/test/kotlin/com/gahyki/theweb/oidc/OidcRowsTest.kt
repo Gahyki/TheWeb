@@ -1,5 +1,7 @@
 package com.gahyki.theweb.oidc
 
+import com.gahyki.theweb.account.DeletedAccount
+import com.gahyki.theweb.account.OwnAccountRows
 import com.gahyki.theweb.cli.OwnerStore
 import com.gahyki.theweb.contract.Role
 import com.gahyki.theweb.crypto.RandomText
@@ -434,6 +436,64 @@ class OidcRowsTest {
                 }
             }
             assertThat(tables.map { count(it, who.sessionId) }).`as`(kind).containsOnly(0)
+        }
+    }
+
+    @Test
+    fun `D5 an account deleting itself in Settings waits for a grant under way, and takes the user's row before the sessions, so a grant or a revoke that starts mid-delete waits and finds nothing`() {
+        val tables = listOf("oidcCode", "oidcRefreshToken", "oidcAccessToken")
+        val own = OwnAccountRows(Db(database.jdbc, TransactionTemplate(DataSourceTransactionManager(database.dataSource))))
+        for (kind in listOf("refresh", "code exchange")) {
+            val who = signedIn()
+            val arrived = CountDownLatch(1)
+            val release = CountDownLatch(1)
+            val work: () -> Any = when (kind) {
+                "refresh" -> issued(who).refreshToken.let { token -> { rows.refresh(token, "archive", now, heldAdmit<RefreshRow>(who, arrived, release)) } }
+                else -> rows.createCode(grant(who), now).let { code -> { rows.redeemCode(code, "archive", now, heldAdmit<CodeRow>(who, arrived, release)) } }
+            }
+            val pool = Executors.newFixedThreadPool(2)
+            try {
+                val granting = pool.submit(Callable { work() })
+                check(arrived.await(10, TimeUnit.SECONDS))
+                val deleting = pool.submit(Callable { own.delete(who.userId, who.sessionId) })
+                untilWaiting()
+                release.countDown()
+                assertThat(granting.get()).`as`(kind).isInstanceOfAny(Refreshed.Rotated::class.java, Redeemed.Issued::class.java)
+                assertThat(deleting.get()).`as`(kind).isEqualTo(DeletedAccount(Role.MEMBER))
+            } finally {
+                pool.shutdownNow()
+            }
+            assertThat(tables.map { count(it, who.sessionId) }).`as`(kind).containsOnly(0)
+        }
+        for (table in listOf("account", "session")) {
+            for (kind in listOf("refresh", "code exchange", "revoke")) {
+                val case = "$kind while the deletion waits at the $table row"
+                val who = signedIn()
+                val work: () -> Any = when (kind) {
+                    "refresh" -> issued(who).refreshToken.let { token -> { refresh(token, who) } }
+                    "revoke" -> issued(who).refreshToken.let { token -> { rows.revoke(token, "archive", now) } }
+                    else -> rows.createCode(grant(who), now).let { code -> { redeem(code, who) } }
+                }
+                val (column, id) = if (table == "account") "userId" to who.userId else "id" to who.sessionId
+                Pools.connect(database.parsed).use { holding ->
+                    holding.autoCommit = false
+                    // The deletion waits here, partway through its cascades, until this lets go. By then it must hold the user's row, which a grant takes first.
+                    holding.prepareStatement("""select 1 from "$table" where "$column" = ? for update""").use { it.setString(1, id); it.executeQuery().close() }
+                    val pool = Executors.newFixedThreadPool(2)
+                    try {
+                        val deleting = pool.submit(Callable { own.delete(who.userId, who.sessionId) })
+                        untilWaiting()
+                        val working = pool.submit(Callable { work() })
+                        untilWaiting(2)
+                        holding.commit()
+                        assertThat(deleting.get()).`as`(case).isEqualTo(DeletedAccount(Role.MEMBER))
+                        assertThat(working.get()).`as`(case).isIn(Refreshed.Refused, Redeemed.Unknown, Revoked.UNKNOWN)
+                    } finally {
+                        pool.shutdownNow()
+                    }
+                }
+                assertThat(tables.map { count(it, who.sessionId) }).`as`(case).containsOnly(0)
+            }
         }
     }
 

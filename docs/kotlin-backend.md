@@ -10,7 +10,7 @@ Here "today" and "as today" mean the TypeScript backend as it ran before the swi
 - Every account keeps working with its current password, TOTP app and backup codes. Kotlin reads and writes Better Auth 1.7.30's stored formats (section 6). Each format was checked against values Better Auth itself made.
 - Sessions carry over in both directions, because Kotlin uses the same session rows and the same signed cookie. A reset at cutover is allowed but not needed (section 11).
 - Sign-in keeps Better Auth's email rule, so no account that signs in today is refused. The stricter email rule applies only to new emails (section 7.3).
-- The database changes only by adding things. One migration, `0005_totp_last_step.sql`, adds a nullable column. The TypeScript backend keeps working on the migrated database, so the TypeScript deployment stays a working rollback (section 11 says for how long). A later one, `0006_oidc.sql`, adds three tables of its own and changes no other (section 10).
+- The database changes only by adding things. Two migrations add nullable columns: `0005_totp_last_step.sql` one, and `0007_user_names.sql` two (section 10). The TypeScript backend keeps working on the migrated database, so the TypeScript deployment stays a working rollback (section 11 says for how long). Another, `0006_oidc.sql`, adds three tables of its own and changes no other (section 10).
 - TheWeb is also an OpenID Connect provider for the owner's own server-side apps, such as the Archive. It stays off until its two settings are set (section 5.6).
 - Before the switch, `npm run settings:check` reads production's settings and stored data with Kotlin's rules, and a staged production deployment proves the container starts with production's settings (section 11).
 - On Vercel the project moves to Services: a static `web` service (today's Vite build) and an `api` service on the Container runtime. That service runs a GraalVM native image (section 12).
@@ -77,10 +77,10 @@ backend/                      the Gradle project; its build/ is backend/build, a
   src/test/kotlin/            JUnit against a real Postgres
   src/testServer/kotlin/      the Playwright app-host fixture; never in the image
 contract/app.json             pages, the two gate CSPs, build directories
-contract/registration.json    registration codes, statuses, messages, patterns, lengths, roles
+contract/registration.json    registration codes, statuses, messages, patterns, lengths, roles, the account routes' paths and delete word
 contract/github.json          example GitHub answers; tests only, left out of the jar
 contract/oidc.json            the sign-in page's #continue= format; tests only, left out of the jar
-db/migrations/                same names and ledger; 0005 and 0006 added
+db/migrations/                same names and ledger; 0005, 0006 and 0007 added
 src/contract/                 the TS modules the SPA imports, moved out of server/
 ```
 
@@ -91,19 +91,19 @@ Packages under `com.gahyki.theweb`:
 | root: `Main.kt` | entry point: `serve` (Spring), `health` |
 | `config` | `Settings`: every environment variable, read and checked once at start; `MailAddress` |
 | `http` | filter chain, firewall handler, route table, header policy, body reader (JSON and form bodies), host and origin guard, client IP, cookie parse and write, error writers |
-| `validation` | object schemas, text rules, email syntax, exact patterns, IP literals, constant-time compare |
+| `validation` | object schemas, text rules (`ContactText`, and `PersonName` for the account's names), email syntax, exact patterns, IP literals, constant-time compare |
 | `json` | strict reader, ordered writer, JavaScript date format |
 | `text` | JavaScript's `encodeURIComponent` and `decodeURIComponent`, strict UTF-8 |
 | `contract` | `Role`, and `contract/app.json` and `contract/registration.json` read into Kotlin |
 | `db` | data source from `DATABASE_URL`, transactions, ids, migrator and ledger, `AccountRows` (writes user, account and twoFactor rows in Better Auth's format) |
 | `crypto` | `SecretBox`, `PasswordHash`, `CookieSigner`, `Totp`, `RandomText`, Base32, `SigningKey` (the ID token key) |
 | `limits` | per-IP limiter, fixed-window budgets, hourly slots, all in `rateLimit`; the 429 they answer |
-| `account` | `AccountResult`, `AccountCheck` (the session read path, by cookie or by session id) |
+| `account` | `AccountResult`, `AccountCheck` (the session read path, by cookie or by session id), `OwnAccountRows` (the account's names, and its self-deletion) |
 | `events` | `AuthEvent`, `AuthEventSink` (the interface; `auth`'s `SignInLog` is the implementation) |
 | `mail` | `Mailer` (the interface; `site`'s `SiteMailer` sends SMTP), `Alerts` (alert recipient and the 3 s wait) |
 | `invites` | `InviteBook` and its data (the interface; `registration`'s `InviteStore` is the implementation) |
 | `health` | `GET /api/health` |
-| `auth` | sign-in, sign-out, get-session, code checks, sessions, lockout, replay refusal, code budget, the sign-in log |
+| `auth` | sign-in, sign-out, get-session, code checks, sessions, lockout, replay refusal, code budget, the sign-in log, the account's own routes (`AccountRoutes`: its name, its deletion) |
 | `registration` | invite store, the three register steps |
 | `site` | age, GitHub, contact, `SiteMailer` |
 | `gate` | the app host's gate, its files, `/api/me` |
@@ -198,7 +198,7 @@ Two error families keep today's wire format:
 
 OpenID Connect's routes (5.6) answer in the api family's Content-Type, with RFC 6749's body `{"error":…,"error_description":…}`.
 
-An unexpected error in the api family answers 500 `{"error":"Internal server error."}` and logs `Unhandled API error.`. In the auth family it answers 500 with an empty body; owner:check relies on that empty body. Three exceptions keep today's answers: a failure in the sign-in or register budget, or in Better Auth's per-IP limiter on sign-in, the code checks, get-session or the register steps, ran before Better Auth's router today, so it answers the api family's 500 JSON; get-session's failed look-up answers 500 `{"message":"Failed to get session","code":"FAILED_TO_GET_SESSION"}`; and a failed sign-out answers 503 (H17). The gate answers `text/plain; charset=utf-8`.
+An unexpected error in the api family answers 500 `{"error":"Internal server error."}` and logs `Unhandled API error.`. In the auth family it answers 500 with an empty body; owner:check relies on that empty body. Three exceptions keep today's answers: a failure in the sign-in or register budget, or in Better Auth's per-IP limiter on sign-in, the code checks, get-session or the register steps, ran before Better Auth's router today, so it answers the api family's 500 JSON; get-session's failed look-up answers 500 `{"message":"Failed to get session","code":"FAILED_TO_GET_SESSION"}`; and a failed sign-out answers 503 (H17). The account routes also answer their own database failures with 503 (5.3). The gate answers `text/plain; charset=utf-8`.
 
 JSON is written by an ordered writer, never by reflection, so key order is exact. Dates are written the way JavaScript's `Date.toJSON` writes them: `2026-12-17T10:00:00.000Z`, always with milliseconds, in UTC.
 
@@ -285,7 +285,7 @@ All of these carry `Cache-Control: no-store`.
 
 ### 5.3 `/api/auth/*`
 
-There are exactly eight routes. Anything else under `/api/auth`, including other methods, case changes, a trailing slash or percent-encoding, gets the JSON 404 from the route table, with no database call.
+There are exactly ten routes. Anything else under `/api/auth`, including other methods, case changes, a trailing slash or percent-encoding, gets the JSON 404 from the route table, with no database call.
 
 | Method | Path |
 | --- | --- |
@@ -297,6 +297,8 @@ There are exactly eight routes. Anything else under `/api/auth`, including other
 | POST | `/api/auth/register/check` |
 | POST | `/api/auth/register/start` |
 | POST | `/api/auth/register/finish` |
+| POST | `/api/auth/account/name` |
+| POST | `/api/auth/account/delete` |
 
 Order for the POST routes:
 1. route table;
@@ -308,7 +310,7 @@ Order for the POST routes:
 7. per-IP limit;
 8. the handler.
 
-On the two code routes, the signed `two_factor` cookie is checked between 5 and 7, so a request without one never reaches the database.
+On the two code routes, the signed `two_factor` cookie is checked between 5 and 7, so a request without one never reaches the database. On the two account routes, the account check (5.4) comes there instead, so a request without a validly signed session cookie never does either.
 
 Validation, budgets and limits all come after the guard. So refused requests spend no budget and write no limit row (listed).
 
@@ -319,7 +321,7 @@ Budgets and limits (keys and storage in section 6.9):
 - Global register budget: 10 a minute and 30 an hour, shared by the three steps.
 - New code-check budget: 10 a minute and 60 an hour, shared by both code paths (section 8, H14).
 - Refusal: 429 `{"message":"Too many requests. Please try again later."}` with `X-Retry-After: <seconds>`. A budget refusal makes no per-IP row. The sign-in and register budgets' 429 is in Express's type (`application/json; charset=utf-8`), as Express answered it today; the code-check budget's and the per-IP limits' are Better Auth's `application/json`.
-- Per IP: `/sign-in/email` 3 per 10 s, each `/two-factor/*` path 3 per 10 s, each register step 5 per 60 s, `get-session` and `sign-out` 100 per 10 s. Same 429 body and header.
+- Per IP: `/sign-in/email` 3 per 10 s, each `/two-factor/*` path 3 per 10 s, each register step 5 per 60 s, `get-session`, `sign-out`, `account/name` and `account/delete` 100 per 10 s. Same 429 body and header.
 
 **Cookies.**
 - The prefix is `__Secure-` when `BETTER_AUTH_URL` is https, otherwise none.
@@ -389,7 +391,7 @@ Budgets and limits (keys and storage in section 6.9):
   - Otherwise 200 `{"success":true}`, and the three cookies expired.
 
 **`POST /api/auth/register/check | start | finish`**
-- Bodies: `{token}` for check and start, `{token, password, code}` for finish. Token matches `^[A-Za-z0-9]{32}$`, code `^[0-9]{6}$`, password is a string of at most 1024 UTF-16 units (a loose cap before the invite is read; 129 to 1024 still get the step's PASSWORD_TOO_LONG in today's order) holding no control character (C0 or C1, tab included), unpaired surrogate or U+FFFD (H9).
+- Bodies: `{token}` for check, `{token, firstName, lastName}` for start and `{token, password, code, firstName, lastName}` for finish. Each name takes the account routes' name rule (below). Token matches `^[A-Za-z0-9]{32}$`, code `^[0-9]{6}$`, password is a string of at most 1024 UTF-16 units (a loose cap before the invite is read; 129 to 1024 still get the step's PASSWORD_TOO_LONG in today's order) holding no control character (C0 or C1, tab included), unpaired surrogate or U+FFFD (H9).
 - Success bodies:
   - check: `{email}`
   - start: `{totpURI}`
@@ -420,18 +422,34 @@ Budgets and limits (keys and storage in section 6.9):
   - any other failure rolls back and answers REGISTRATION_FAILED.
 - New:
   - the finish code's step is stored as `lastAcceptedStep`;
+  - start and finish need the first and last name, which the schema checks, so a bad one is refused before any setup; finish stores them, normalized, on the new user;
   - a new password over 1024 UTF-16 units, or with a control character, an unpaired surrogate or U+FFFD, gives VALIDATION_ERROR before the invite is read (H9);
   - a failed register budget or per-IP limit answers Express's 500 JSON, as today.
 - The otpauth URI is `otpauth://totp/Gahyki:<encodeURIComponent(email)>?secret=<base32, no padding>&issuer=Gahyki&digits=6&period=30`. Encode the email the way JavaScript's `encodeURIComponent` does, not with Java's `URLEncoder`.
 
+**`POST /api/auth/account/name | delete`** (new)
+- The signed-in account's own routes. Bodies: `{firstName, lastName}` for name, `{confirm}` for delete, with `confirm` matching `^delete$`. Both paths and the word come from `contract/registration.json`.
+- Each name is a string of at most 1024 UTF-16 units (a loose cap), then the contact form's name rule (7.4), and is stored as that rule leaves it. Its refusals name the field and the rule, never the value: `Too small: expected string to have >=1 characters` (nothing left after the trim), `Invalid string: must hold only Latin letters, numbers and basic punctuation`, and `Too big: expected string to have <=100 characters`.
+- After the body: the account check (5.4), then the per-IP limit. The check's refusals answer as `/api/me`'s do, in the api family, so without a validly signed session cookie both routes answer 401 `{"error":"Sign in to continue.","code":"signed_out"}` with no database call (H15).
+- Each acts only on the account and session the check found, never on an id in the body (H1), and each write is keyed to that session as well as the user (H37): a session or account that ended in between changes nothing and gets the same 401.
+- A failed write, or a failed per-IP limit, answers the route's 503 and logs its line with the user id alone, never the email or a name.
+- **name**, for any role, the owner's included: `update "user" set "firstName" = ?, "lastName" = ?, "updatedAt" = ?` for that user while the session exists, then 200 `{"firstName","lastName"}` as stored. Its 503 is `{"message":"Saving failed. Try again.","code":"SAVE_FAILED"}`, logged as `Saving the name failed.`. It isn't in the sign-in log, as sign-out isn't.
+- **delete**:
+  - The owner gets 403 `{"message":"The owner account can't be deleted here.","code":"OWNER_CANNOT_DELETE"}`, after the account check and the limit.
+  - Otherwise one `delete from "user" … returning` of that user, only while its role is `member` or `premium` and the session exists, so the owner's row is never touched whatever the handler checked. Postgres takes the sessions, the credential account and the twoFactor row with it, and with them what the sessions gave apps (5.6), so an app such as the Archive signs the person out within 5 minutes. `verification`, `rateLimit` and `authEvent` rows stay, so a pending sign-in's rows stay until they end, and it can't finish.
+  - 200 `{"success":true}`, with the three cookies expired as on sign-out.
+  - Once the row is gone, one warning line, `Account deleted in Settings. <user id> (<role>)`, with no email and no name. No mail goes to the owner.
+  - Its 503 is `{"message":"Deleting the account failed. Try again.","code":"DELETE_FAILED"}`, logged as `Deleting the account failed.`, with no cookie; the account and the session stay.
+  - The sign-in log, under `/account/delete`: a 200 gets its own row with the account's role. Every other answer is counted: guard, schema and account-check refusals with no account; the 429, `OWNER_CANNOT_DELETE`, `DELETE_FAILED` and a session that ended before the delete (`signed_out`) with the account's role. A well-formed, same-origin request without a validly signed session cookie writes no row.
+
 **The sign-in log** (table `authEvent`) and owner alerts keep today's rules, with the changes listed in section 9:
-- Which answers get their own row and which add to a counted row. A sign-in/email answer gets its own row only once it has spent the sign-in budget, and never a 429; every refusal before the budget (the 403 origin codes, `VALIDATION_ERROR`, `INVALID_EMAIL`, `PASSWORD_TOO_LONG`) adds to a counted row. A code check gets its own row when it is a 200 or used a try.
+- Which answers get their own row and which add to a counted row. A sign-in/email answer gets its own row only once it has spent the sign-in budget, and never a 429; every refusal before the budget (the 403 origin codes, `VALIDATION_ERROR`, `INVALID_EMAIL`, `PASSWORD_TOO_LONG`) adds to a counted row. A code check gets its own row when it is a 200 or used a try, and an account deletion when it is a 200.
 - Counted buckets `<ip /64>|<path>|<status>|<code>|<account>|<hour>`, at most 50 new ones an hour, then shared `*|…` rows.
 - The `account` rule.
 - `ipAddress` cut to 64 chars and `userAgent` to 256.
 - Prune after 90 days, once an hour.
 - The answer waits for the row, plus up to 3 s for an alert.
-- Alert texts are unchanged: `Owner sign-in` (TOTP and backup variants), `Wrong sign-in code` (one an hour; the slot is given back if the send fails), `New member registered`, `New premium account registered`. The one exception: `Wrong sign-in code` now says "It only gets that far after a correct password.", where it said "... or with a live session.".
+- Alert texts are today's: `Owner sign-in` (TOTP and backup variants), `Wrong sign-in code` (one an hour; the slot is given back if the send fails), `New member registered`, `New premium account registered`. The exceptions: `Wrong sign-in code` now says "It only gets that far after a correct password.", where it said "... or with a live session."; and the registration alerts add the name the client sent, on a `Name (sent by the client):` line before `IP:`.
 - Exact console lines: `Sign-in log write failed.`, `Sign-in alert claim failed.`, `Sign-in alert failed.`, `Sign-in alert still sending after 3 s.`, `Sign-in log prune failed.`, and the new `Sign-in: BETTER_AUTH_SECRET can read this account's TOTP secret but not its backup codes.`, logged when only the backup-code list is unreadable.
 - `CODE_BUDGET` is a new counted code. Code-path refusals of requests naming neither cookie (a bad body or Origin) are newly logged as counted rows, and code-path `VALIDATION_ERROR` rows now carry no account (the guard and schema refusals come before the pending sign-in is read).
 
@@ -445,12 +463,14 @@ The account check, shared with the gate:
 - `twoFactorEnabled` must be true and `twoFactorVerified` must be true.
 
 Answers:
-- 200 `{"email","role","menu":[{"href":"/sandbox","label":"Sandbox","description":"A starter page for experiments."}]}`, with the menu filtered by role from `contract/app.json`.
+- 200 `{"email","role","firstName","lastName","menu":[{"href":"/sandbox","label":"Sandbox","description":"A starter page for experiments."}]}`, with each name a string, or null until the account sets it, and the menu filtered by role from `contract/app.json`.
 - 401 `{"error":"Sign in to continue.","code":"signed_out"}`
 - 403 `{"error":"This account is not allowed here.","code":"not_allowed"}`
 - 403 `{"error":"Two-factor sign-in is required.","code":"two_factor_required"}`
 - 503 `{"error":"Sign-in is not configured.","code":"not_configured"}`
 - 503 `{"error":"Sign-in is temporarily unavailable.","code":"unavailable"}`
+
+The names are a read of their own after the check, which the gate doesn't make, so the gate works on a database without them (section 10). If that read fails, `/api/me` answers the 503 `unavailable` and logs `Name read failed.` with the user id.
 
 `/api/me` never uses the per-IP limiter and never sets a cookie.
 
@@ -532,7 +552,7 @@ HEAD works wherever GET does, except on authorize, where it is 404 and makes no 
 
 **`POST /api/oauth2/token`** answers carry `Pragma: no-cache` too.
 - `grant_type` missing: `invalid_request`; neither `authorization_code` nor `refresh_token`: `unsupported_grant_type`.
-- **Both grants** start their transaction by locking the grant's user row, then its session row, `for key share`, the order a delete of the user takes them: each delete of a user, `owner:reset`'s too, names only the user row and leaves the rest to its cascades. A sign-out, `owner:sign-out`, `owner:reset` or a member removal at the same moment then waits for the grant and deletes what it issued, rather than deadlocking with it, whatever order the delete's cascades reach the three tables in. `for key share` holds back only deletes.
+- **Both grants** start their transaction by locking the grant's user row, then its session row, `for key share`, the order a delete of the user takes them: each delete of a user, `owner:reset`'s and an account's own deletion (5.3) too, names only the user row and leaves the rest to its cascades. A sign-out, `owner:sign-out`, `owner:reset`, a member removal or an account deleting itself at the same moment then waits for the grant and deletes what it issued, rather than deadlocking with it, whatever order the delete's cascades reach the three tables in. `for key share` holds back only deletes.
 - **`authorization_code`:** `code`, `redirect_uri` and `code_verifier` (43 to 128 unreserved characters) are required. The code is used once: one `update … set "usedAt" … where "codeHash" = ? and "clientId" = <this client> and "usedAt" is null and "expiresAt" > now returning …`. A wrong `redirect_uri` or verifier (S256, compared in constant time) uses it up all the same. Another client's code is `invalid_grant` and changes nothing. A second use of this client's code revokes what the first one issued. Then the session is checked afresh (5.4's rule, by its id); an account no longer admitted is `invalid_grant`. The claims come from that check.
 - **`refresh_token`:** in one transaction the token's family is locked and the token read by its hash and this client. In this order:
   - another client's, a revoked or an expired one, or one whose session is gone: `invalid_grant`, nothing changed;
@@ -602,9 +622,9 @@ Each format below was read in Better Auth 1.7.30's source and checked against va
 
 ### 6.5 Rows Kotlin writes
 
-- **user**: `id` is 32 characters from `[A-Za-z0-9]`; also `name`, `email` (lowercase), `emailVerified`, `createdAt`, `updatedAt`, `twoFactorEnabled`, `role`.
-  - Owner: name `Owner`, emailVerified true.
-  - Members: name `Member` or `Premium`, emailVerified false, twoFactorEnabled true.
+- **user**: `id` is 32 characters from `[A-Za-z0-9]`; also `name`, `email` (lowercase), `emailVerified`, `createdAt`, `updatedAt`, `twoFactorEnabled`, `role`, and the new `firstName` and `lastName` (5.3, account routes). `name` is Better Auth's field and holds the role's label; the first and last name are the account's own.
+  - Owner: name `Owner`, emailVerified true, no first or last name until Settings sets them; owner:reset keeps them.
+  - Members: name `Member` or `Premium`, emailVerified false, twoFactorEnabled true, and the first and last name they registered with, as the name rule leaves them (7.4).
 - **account**: `{id, accountId = userId, providerId: "credential", userId, password, createdAt, updatedAt}`.
 - **twoFactor**: `{id, userId, secret, backupCodes, verified: true, failedVerificationCount: 0, lockedUntil: null, lastAcceptedStep}`.
 - **session**: `id` and `token` are each 32 characters from `[A-Za-z0-9]` (the token is stored raw); `expiresAt` = `createdAt` + 86400 s; `updatedAt`; `ipAddress` (the client IP, or `""`); `userAgent` (cut to 256, listed); `userId`; `twoFactorVerified`.
@@ -714,7 +734,7 @@ It all lives in the `http` and `validation` packages. Routes declare a schema; t
   - Sign-in passwords are taken as sent, so no existing password is refused.
 - **Constant-time comparisons** (`MessageDigest.isEqual`): password keys, cookie signatures, TOTP codes (all three counters, keeping the latest match), every backup code (no early exit), and the code typed during owner enrollment (H10, H29).
 
-### 7.4 Contact text (`validation.ContactText`, used by `site`)
+### 7.4 Contact text (`validation.ContactText`, used by `site`, and through `PersonName` for the account's names)
 
 - **First**, JavaScript's `trim` on the raw text, so whitespace and line terminators at either end are dropped, as today's trim dropped them.
 - **Then, before NFC**, the raw text left refuses:
@@ -726,6 +746,7 @@ It all lives in the `http` and `validation` packages. Routes declare a schema; t
 - **name:** 1 to 100 UTF-16 units, from printable ASCII, the Latin-1 letters (`À-Ö`, `Ø-ö`, `ø-ÿ`) and Latin Extended-A (U+0100 to U+017F). No combining mark may remain after NFC.
   - Latin Extended-B (U+0180 to U+024F) is no longer accepted. It holds look-alikes of punctuation and of other letters (listed).
   - Only Latin letters are allowed, so a name can't mix scripts, and the usual cross-script confusables can't occur. That is why ICU isn't needed.
+  - The account's first and last name (`validation.PersonName`, in the register and account routes' schemas) take this rule as it is, after a 1024-unit cap, and are stored as it leaves them. Names aren't unique and never identify an account.
 - **email:** trimmed, then 7.3.
 - **message:** 10 to 5000 units of `[\t\n\x20-\x7e]`, after the same steps.
 - **Error messages and their order** are today's.
@@ -776,11 +797,11 @@ It all lives in the `http` and `validation` packages. Routes declare a schema; t
 
 | Id | Rule | Test (fails without the rule) |
 | --- | --- | --- |
-| H1 | Unknown JSON keys refused on every body (sign-in `rememberMe` and `callbackURL`, verify `trustDevice` and `disableSession`, any key on sign-out, register's extra fields) | each route with an extra key answers 400 and changes no row; a sign-out with a key keeps its session |
+| H1 | Unknown JSON keys refused on every body (sign-in `rememberMe` and `callbackURL`, verify `trustDevice` and `disableSession`, any key on sign-out, register's extra fields, an id on the account routes) | each route with an extra key answers 400 and changes no row; a sign-out with a key keeps its session; an account route with `id`, `userId` or `email` changes no row |
 | H2 | Duplicate keys, bad UTF-8, BOM, trailing data and deep nesting refused | each gives 400 bad JSON; a duplicate `name` no longer delivers the last one |
 | H3 | Only identity encoding and the utf-8 charset; 16 KiB header cap; 10240-byte body cap; per-field length caps | a gzip body gives 415; a 10241-byte body gives 413; an 8000-character User-Agent is still accepted; a 16300-byte head passes and a 16500-byte one gets 431 |
 | H4 | Content-Type and body are checked before Host and Origin; validation comes before budgets and limits | a cross-origin or malformed sign-in leaves the budget and limit rows untouched |
-| H5 | Origin required on every POST and exactly matched; Host allowlist; no Referer fallback | a sign-in, sign-out, register step or contact with no Origin, a wrong Origin, or a wrong Host gives 403 |
+| H5 | Origin required on every POST and exactly matched; Host allowlist; no Referer fallback | a sign-in, sign-out, register step, account route or contact with no Origin, a wrong Origin, or a wrong Host gives 403 |
 | H6 | The new email rule (7.3) for new emails: invites, contact, a new owner account. Sign-in keeps the account rule (zod's) | contact refuses `x,y@a.bc` and `<x>@a.bc`; an invite refuses a label ending in `-`; an account and an open invite whose email zod accepts but the new rule refuses (a 64+ character label, a label ending in `-`) still register and sign in |
 | H7 | Contact name and message: raw-text refusals before NFC, Latin-only names | the Kelvin sign, U+01C3 and a zero-width space in a name are refused |
 | H8 | TOTP and backup codes and invite tokens by exact pattern, before any try is used | `not-a-backup-code` gives 400 VALIDATION_ERROR and the failure count stays the same |
@@ -790,7 +811,7 @@ It all lives in the `http` and `validation` packages. Routes declare a schema; t
 | H12 | TOTP replay refused: the step must be after `lastAcceptedStep`; registration and owner enrollment count as accepted | a second sign-in with the same code in the same step gives 401 INVALID_CODE; signing in with the registration code gives 401 |
 | H13 | The per-account slot is taken atomically before the code is checked; at 10 the account locks; a count of 10 or more with no lock lets the next check in, as Better Auth does | 20 wrong codes in parallel over 4 pending sign-ins: at most 10 are checked, and the rest get 429 ACCOUNT_TEMPORARILY_LOCKED; on a count of 10 with no lock a right code signs in, and 4 queued codes check exactly 1 |
 | H14 | Global code-check budget, 10 a minute and 60 an hour; a right code gives its slot back | with the budget at 3, 5 parallel wrong codes on 5 accounts give exactly 3 INVALID_CODE and 2 429s |
-| H15 | Cookie signatures are checked before any database read; on both code routes the `two_factor` check comes before the per-IP limit | an unsigned `session_token` on sign-out, get-session or `/api/me` makes zero database calls (a counting data source); on verify-totp and verify-backup-code, no `two_factor` cookie and a forged one each give 401 INVALID_TWO_FACTOR_COOKIE with zero database calls |
+| H15 | Cookie signatures are checked before any database read; on both code routes the `two_factor` check comes before the per-IP limit | an unsigned `session_token` on sign-out, get-session, `/api/me` or a well-formed, same-origin request to either account route makes zero database calls (a counting data source); on verify-totp and verify-backup-code, no `two_factor` cookie and a forged one each give 401 INVALID_TWO_FACTOR_COOKIE with zero database calls |
 | H16 | Code checks need the pending sign-in and ignore any session cookie; a password alone never makes a session | verify with only a valid session cookie gives 401 INVALID_TWO_FACTOR_COOKIE; sign-in for an account with `twoFactorEnabled` false sets no session cookie |
 | H17 | A failed sign-out answers 503 | with session deletes failing, sign-out gives 503 SIGN_OUT_FAILED and get-session still returns the session |
 | H18 | The session token is no longer in JSON bodies | the get-session and verify answers have no `token` key |
@@ -809,9 +830,10 @@ It all lives in the `http` and `validation` packages. Routes declare a schema; t
 | H31 | HOST_ONLY: token and revoke need an allowed Host, with no Origin needed, refused in OAuth's shape | `PipelineTest`: a wrong Host gets 400 `invalid_request` and no handler, with no Origin needed; `TokenTest`: the refusal is a counted row |
 | H32 | A code works once, for its own client: one conditional `update … returning`; a second use revokes what the first issued; a wrong `redirect_uri` or verifier uses it up | `OidcRowsTest`: of parallel exchanges of one code exactly one issues and the others revoke it, and a second use after a prune still revokes; `TokenTest`: a replay revokes the first exchange's tokens, and another client's code changes nothing |
 | H33 | PKCE S256 only: `code_challenge_method=S256` required, the verifier's SHA-256 compared in constant time | `AuthorizeTest`: `plain` or no method goes back with `invalid_request` and makes no code; `TokenTest`: a wrong verifier is `invalid_grant`; `OidcPartsTest`: RFC 7636's own example |
-| H34 | Refresh tokens rotate by the newest-used-token rule (D4), with the family locked: a token whose later generation was used revokes the family; one whose later ones went unused (a lost answer) still rotates | `OidcRowsTest` and `TokenTest`: true reuse revokes every refresh and access token of the family; a lost answer gets a new token and the next refresh works; parallel refreshes of one token each get their own generation; a revoke during a refresh also revokes the token it issues; a sign-out or member removal during a refresh or a code exchange waits, then deletes what it issued; a grant or a revoke that starts during a delete of its user or session, or during `owner:reset`'s delete, waits for it and finds nothing |
+| H34 | Refresh tokens rotate by the newest-used-token rule (D4), with the family locked: a token whose later generation was used revokes the family; one whose later ones went unused (a lost answer) still rotates | `OidcRowsTest` and `TokenTest`: true reuse revokes every refresh and access token of the family; a lost answer gets a new token and the next refresh works; parallel refreshes of one token each get their own generation; a revoke during a refresh also revokes the token it issues; a sign-out, a member removal or an account's own deletion during a refresh or a code exchange waits, then deletes what it issued; a grant or a revoke that starts during a delete of its user or session, during `owner:reset`'s delete, or during an account's own deletion, waits for it and finds nothing |
 | H35 | Client authentication first, Basic only; failures count per IP, a client's calls per client, with no shared budget | `TokenTest`: a flood of bad secrets from one address gets 429 after 10 and leaves a good client's refresh from that address working; one client at its limit leaves the other's calls working, each route's count is its own, and the next clock minute starts it over; a Basic challenge only to a Basic caller |
 | H36 | OpenID Connect off is absent: its routes answer the unknown-path 404 before any body, Host or database | `OidcContextTest`: with no settings, one setting, a bad one, or sign-in off, every route is the JSON 404 with zero database calls |
+| H37 | The account routes write only for the checked session: each write is keyed to that session as well as the user, and the delete's SQL takes only `member` and `premium` rows | a session that ends between the check and the write leaves the names and the account as they were and gets 401; the delete statement run with the owner's own id and session deletes nothing |
 
 Check each test by turning its rule off, seeing the test fail, then turning the rule back on.
 
@@ -904,9 +926,15 @@ OpenID Connect (new; section 5.6):
 
 42. **Six routes under `/api/oauth2`**, on the app host only. There they used to get Vercel's own 404, as any `/api` path no rule sends to the api does; now the api service answers them, with its JSON 404 until `OIDC_SIGNING_KEY` and `OIDC_CLIENTS` are set.
 43. **`/sign-in#continue=<request>`:** with a request authorize wrote, a sign-in on the app host, or a session found when the page loads, goes back to authorize, and so to the app, in place of the landing. Any other `#continue=` value shows a fixed text in place of the landing.
-44. **Ending a session ends the app grants made from it.** Sign-out, `owner:sign-out`, `owner:reset`, removing a member and a session's own end delete or end its codes and tokens with it. An app that reads the account again within 5 minutes, as the Archive does, signs the person out by then.
+44. **Ending a session ends the app grants made from it.** Sign-out, `owner:sign-out`, `owner:reset`, removing a member, a member or premium account deleting itself (47), and a session's own end delete or end its codes and tokens with it. An app that reads the account again within 5 minutes, as the Archive does, signs the person out by then.
 45. **The start line** ends with `OpenID Connect on` or `off`, and `settings:check` lists `OIDC_SIGNING_KEY` and `OIDC_CLIENTS`.
 46. **Two CLI commands:** `oidc:key` and `oidc:client` (section 13).
+
+Account settings (5.3, 5.4):
+
+47. **Two new routes**, `POST /api/auth/account/name` and `POST /api/auth/account/delete`: a signed-in account sets its first and last name, and a member or premium account deletes itself, with sign-in log rows and a warning line for the delete, and no mail to the owner. Better Auth's `update-user` and `delete-user` paths still get 404.
+48. **`/api/me`** also sends `firstName` and `lastName`, each null until set, before `menu`.
+49. **Registration** needs `firstName` and `lastName` at start and finish, stores them on the new account, and puts them in its alert.
 
 ## 10. Database
 
@@ -927,7 +955,14 @@ OpenID Connect (new; section 5.6):
   -- The last TOTP time step accepted for this account, so a code works once. Nullable: older code ignores it.
   alter table "twoFactor" add column "lastAcceptedStep" bigint;
   ```
-- **0006**: `db/migrations/0006_oidc.sql` adds `"oidcCode"`, `"oidcRefreshToken"` and `"oidcAccessToken"` (5.6) and changes no other table, so the TypeScript backend and the release before never read them, and an Instant Rollback past it is safe. Each row holds a hash of its code or token, never the value, and references `"user"` and `"session"` with `on delete cascade`, so a grant goes with its session or its user. A refresh token's `expiresAt` is its session's. Through those keys, deleting a session or a user now also deletes its grants' rows, and so waits for a grant or a revoke that holds them; both lock the user and the session first (5.6), so neither deadlocks with a delete. Each table has indexes on `userId`, `sessionId` and `expiresAt`, and the two token tables on `familyId` too. `MigrationCheck` doesn't list their columns, which only Better Auth's tables need; the ledger covers 0006 as it covers 0005.
+- **0006_oidc**: `db/migrations/0006_oidc.sql` adds `"oidcCode"`, `"oidcRefreshToken"` and `"oidcAccessToken"` (5.6) and changes no other table, so the TypeScript backend and the release before never read them, and an Instant Rollback past it is safe. Each row holds a hash of its code or token, never the value, and references `"user"` and `"session"` with `on delete cascade`, so a grant goes with its session or its user. A refresh token's `expiresAt` is its session's. Through those keys, deleting a session or a user now also deletes its grants' rows, and so waits for a grant or a revoke that holds them; both lock the user and the session first (5.6), so neither deadlocks with a delete. Each table has indexes on `userId`, `sessionId` and `expiresAt`, and the two token tables on `familyId` too. `MigrationCheck` doesn't list their columns, which only Better Auth's tables need; the ledger covers 0006 as it covers 0005.
+- **0007_user_names**: `db/migrations/0007_user_names.sql`:
+  ```sql
+  -- An account's first and last name, which registration asks for and Settings changes; never unique, never an identifier. Nullable: older code ignores them, and the owner and earlier accounts have none until they set one.
+  alter table "user" add column "firstName" text, add column "lastName" text;
+  ```
+  - The columns aren't in `MigrationCheck.EXPECTED_COLUMNS` or the snapshot, which hold Better Auth's schema; the snapshot test's rule for columns outside it covers them.
+  - `AccountCheck`, which the gate shares, doesn't read them, so on a database without it the gate still opens its pages. `/api/me`, registration and the account routes need them, and only the scripts check migrations, so `npm run db:migrate` runs before the deploy (docs/owner-sign-in.md, Set up step 4).
 - **Rule for later migrations:** new tables are free. A new column on `user`, `session`, `account`, `verification`, `twoFactor`, `rateLimit` or `authEvent` must be nullable or have a default, because Better Auth's runtime schema check refuses required columns it doesn't write. Never drop, rename or retype a column.
   - A test compares the migrated schema with a committed snapshot of Better Auth 1.7.30's schema (tables, columns, types, nullability, defaults). It also asserts that every column outside the snapshot is nullable or has a default.
   - The snapshot was written once from Better Auth's `getSchema`, before the TypeScript tree was removed.
@@ -1098,7 +1133,7 @@ Vercel reuses the image's layers from the last build on the same branch, as far 
 - Ctrl-C is a SIGINT in the terminal's line mode: at a prompt or at the live check's wait, it ends the script through its closing lines, then `Stopped.` and exit 1; anywhere else it prints `Stopped.` and exits 1 at once. TypeScript was killed by the signal.
 - The QR code comes from ZXing: the same 4-module border, two rows per line, the same ANSI cells. It must decode back to the URI and fit 80 columns (level M, or L when M doesn't fit, or none).
 - New:
-  - Enrollment stores the accepted step (H12), in direct SQL with no temporary session, and the owner is created, or reset, in one transaction.
+  - Enrollment stores the accepted step (H12), in direct SQL with no temporary session, and the owner is created, or reset, in one transaction. owner:reset's new owner row keeps the old one's first and last name.
   - The live check reads the last accepted step right after the password step and sends a code from a later step, printing `Waiting for the next code (up to 30 s).` when it waits. The wait can reach 60 s on owner:check and 180 s after setup if this computer's clock was ahead, and the message names it. It refuses longer waits, saying how long until a code works: a stored step more than 300 s ahead of this computer's clock sends nothing, and one more than 180 s ahead of production's sends the password but no code.
   - The live check loads `/` and its first `/assets/` script (7 requests, was 5). A sign-in answer whose `twoFactorMethods` lacks `"totp"` stops it before any code is sent.
   - The live check also refuses the JDK setting `jdk.internal.httpclient.disableHostnameVerification` (from `JAVA_TOOL_OPTIONS` or `JDK_JAVA_OPTIONS`), which turns off the certificate's host check. Its 'Can't reach' reasons use Java's words (`host not found`, `connection refused`, `no answer in 30 s`).
@@ -1146,13 +1181,13 @@ Tests change wherever section 9 changes behaviour. Each one notes the hardening 
   - starts the real app in its JVM on 127.0.0.1:3002, with test beans for budgets (10000) and a GitHub upstream that always fails;
   - creates the owner and enrolls TOTP with the code for step T−1;
   - writes `test-results/app-host-owner.json` (0600, create-new);
-  - serves `POST /test-only/member`, `/test-only/invite` and `/test-only/premium-invite` on 127.0.0.1:3003. Members register through the real HTTP steps with the step T−1 code, `x-forwarded-for: 10.255.x.y` and `origin: APP`. `POST /test-only/role` with `{"email","role"}` moves a member or premium account to the other role, as `owner:role` does.
+  - serves `POST /test-only/member`, `/test-only/invite` and `/test-only/premium-invite` on 127.0.0.1:3003. Members register through the real HTTP steps with the step T−1 code, `x-forwarded-for: 10.255.x.y`, `origin: APP` and the names `Test` and `Member`, which `/test-only/member` also returns; the landing shows them as "Test Member", which no spec's exact text (an email, Member, Premium, Owner) matches. `POST /test-only/role` with `{"email","role"}` moves a member or premium account to the other role, as `owner:role` does.
   - turns OpenID Connect on: with `OIDC_SIGNING_KEY` and `OIDC_CLIENTS` from its environment when either is set (as a run of the Archive through TheWeb sets them), else with a new key and one client, `test-app`, whose secret and redirect URI it writes to `test-results/app-host-test-app.json` (0600). That redirect URI is its own `GET /test-only/callback`, which answers 200, so the browser stays on the URL that holds the code, `state` and `iss`. `ui-tests/app-host/oidc.spec.ts` takes a member through the detour and back to it, signed out and signed in (by authorize, and by a `/sign-in#continue=` page that loads signed in), shows the page while it leaves and a kept page coming back as the landing, a refused `#continue=` value, and an invite added to authorize's `#continue=` value, which goes unread: the sign-in form, then the refusal.
   - has its own tests, `fixture.AppHostFixtureTest`, which Gradle's `testServerTest` runs in `check`: OpenID Connect settings from the environment are passed on as they are, the test app is made only when neither is set, and `POST /test-only/role` moves a member or premium account to the other role and changes nothing else.
 - **Spec changes** replay refusal needs: one shared `nextCode(key, send)` in `ui-tests/app-host/appHost.ts` keeps the last step used per key in a file under `test-results/`, which every worker, repeat and retry shares (the owner is one account for all of them), and hands `send` a code for the earliest step the server will still accept, waiting for the next step when needed and adding that wait to the test's timeout. It holds a lock on the key (a directory only one process can make) until `send` returns, since the server refuses a step at or before the last one it took, so codes must reach it in order. The `signIn` and `register` helpers use it, and so does `register.spec.ts`'s first test through `verifyCode`, which types its own code a few seconds after registering; with codes single-use, that sign-in would get 401 INVALID_CODE on most runs. A ledger per worker isn't enough, since the owner is one account for every worker: with one, `--repeat-each 3 --workers 3` on the owner's test failed 2 of 3.
 - **Other spec changes:** `ui-tests/helpers.ts` reads the CSPs from `services.web.headers`; `signIn.spec.ts` imports the sandbox CSP from `contract/app.json`; `accounts.ts` adds the fixture's port for the invite makers.
 - **Startup order:** Playwright starts its web servers one after another, and the fixture starts before the app-host preview builds `build/ui-app-host`. The gate loads a build on first use and again when it changes (5.5), so the order doesn't matter.
-- **Native run:** in CI, the fixture's `smoke` mode prepares a database and runs against the native binary (or the image) with default budgets and with sign-in configured: register, sign-in, code, `/api/me`, the gate's `/` and `/sandbox`, OpenID Connect (discovery, the keys, authorize while signed in, its 302 read and not followed, the code at the token endpoint with client_secret_basic, the ID token's RS256 signature checked in the fixture's JVM, userinfo, a refresh and revoke, after which the refresh token and the access token are refused), health, contact 415 and 403, and a contact send to a 127.0.0.1 SMTP stub that offers STARTTLS with a throwaway certificate, which must answer 202 and arrive with `CONTACT_FROM`'s non-ASCII name intact. No `LANG` is passed, so the image's own decoding is what runs (7.6); the docker job also checks the image's `User` and `Env` with `docker image inspect`. The binary trusts that certificate through `-Djavax.net.ssl.trustStore`. This catches a bean the AOT build left out (section 3.1) and missing native metadata for Angus Mail and pgjdbc. It runs as `AppHostFixtureKt smoke -- <command that serves the app>`: the fixture makes the database, the owner, an invite, the stub, an OpenID Connect key and a client secret (never printed), starts the command with the app's settings in its environment (`SMOKE_PORT`, default 3002; the stub's trust store in `SMOKE_DIR`), runs the steps, and stops it. CI's command is `docker run --network host` on the image with each setting passed by name; `tests/config/workflows.test.ts` checks that it passes every setting `Smoke.kt` sets. CI's native-smoke job runs it, OpenID Connect steps included, so the key's parsing and the ID token's RS256 signing are checked in the native image.
+- **Native run:** in CI, the fixture's `smoke` mode prepares a database and runs against the native binary (or the image) with default budgets and with sign-in configured: register (with names), sign-in, code, `/api/me` (with the names), the gate's `/` and `/sandbox`, OpenID Connect (discovery, the keys, authorize while signed in, its 302 read and not followed, the code at the token endpoint with client_secret_basic, the ID token's RS256 signature checked in the fixture's JVM, userinfo, a refresh and revoke, after which the refresh token and the access token are refused), health, contact 415 and 403, a contact send to a 127.0.0.1 SMTP stub that offers STARTTLS with a throwaway certificate, which must answer 202 and arrive with `CONTACT_FROM`'s non-ASCII name intact, and last, a first name with a non-ASCII letter saved and read back, then the account's deletion, after which `/api/me` answers 401. No `LANG` is passed, so the image's own decoding is what runs (7.6); the docker job also checks the image's `User` and `Env` with `docker image inspect`. The binary trusts that certificate through `-Djavax.net.ssl.trustStore`. This catches a bean the AOT build left out (section 3.1) and missing native metadata for Angus Mail and pgjdbc. It runs as `AppHostFixtureKt smoke -- <command that serves the app>`: the fixture makes the database, the owner, an invite, the stub, an OpenID Connect key and a client secret (never printed), starts the command with the app's settings in its environment (`SMOKE_PORT`, default 3002; the stub's trust store in `SMOKE_DIR`), runs the steps, and stops it. CI's command is `docker run --network host` on the image with each setting passed by name; `tests/config/workflows.test.ts` checks that it passes every setting `Smoke.kt` sets. CI's native-smoke job runs it, OpenID Connect steps included, so the key's parsing and the ID token's RS256 signing are checked in the native image.
 
 ## 15. CI
 

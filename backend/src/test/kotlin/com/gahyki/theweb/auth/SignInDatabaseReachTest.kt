@@ -66,9 +66,27 @@ class SignInDatabaseReachTest {
                 assertThat(answer.text).`as`("$label $path").isEqualTo("""{"message":"Invalid two factor cookie","code":"INVALID_TWO_FACTOR_COOKIE"}""")
                 assertThat(answer.status).isEqualTo(401)
             }
+            for ((path, body) in listOf("/account/name" to mapOf("firstName" to "Ada", "lastName" to "Lovelace"), "/account/delete" to mapOf("confirm" to "delete"))) {
+                val answer = post(path, body, cookie)
+                assertThat(answer.status to answer.text).`as`("$label $path").isEqualTo(401 to """{"error":"Sign in to continue.","code":"signed_out"}""")
+            }
         }
         assertThat(db.connections).isZero()
         assertThat(limitRows()).isEqualTo(rows)
+    }
+
+    @Test
+    fun `a self-deletion clears the Secure-prefixed cookies, as sign-out does`() {
+        val member = harness.fixtures.person("secure-delete@example.com", "member")
+        val cookie = "$session=${harness.fixtures.signer.sign(harness.fixtures.session(member.id, createdAt = harness.clock.instant()))}"
+        val answer = post("/account/delete", mapOf("confirm" to "delete"), cookie)
+        assertThat(answer.text).isEqualTo("""{"success":true}""")
+        assertThat(answer.setCookies).containsExactly(
+            "$session=; Max-Age=0; Path=/; HttpOnly; Secure; SameSite=Lax",
+            "__Secure-better-auth.session_data=; Max-Age=0; Path=/; HttpOnly; Secure; SameSite=Lax",
+            "__Secure-better-auth.dont_remember=; Max-Age=0; Path=/; HttpOnly; Secure; SameSite=Lax",
+        )
+        assertThat(harness.jdbc.sql("""select count(*) from "user" where "id" = ?""").param(member.id).query(Int::class.java).single()).isZero()
     }
 
     @Test

@@ -96,9 +96,10 @@ class OidcEndToEndTest {
         val password = "a premium account's long passphrase"
         val browser = Visitor(app.client())
         browser.post("/api/auth/register/check", mapOf("token" to invite.token))
-        val totpURI = browser.post("/api/auth/register/start", mapOf("token" to invite.token)).text("totpURI")
+        val names = mapOf("firstName" to "Premium", "lastName" to "Person")
+        val totpURI = browser.post("/api/auth/register/start", mapOf("token" to invite.token) + names).text("totpURI")
         val step = Totp.step(clock.millis())
-        val finished = browser.post("/api/auth/register/finish", mapOf("token" to invite.token, "password" to password, "code" to codeAt(totpURI, step)))
+        val finished = browser.post("/api/auth/register/finish", mapOf("token" to invite.token, "password" to password, "code" to codeAt(totpURI, step)) + names)
         assertThat(finished.status).`as`(finished.text).isEqualTo(200)
         secrets += listOf(invite.token, password, totpURI.substringAfter("secret=").substringBefore('&')) + finished.texts("backupCodes")
 

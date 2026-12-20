@@ -17,6 +17,7 @@ import com.gahyki.theweb.support.LogCapture
 import com.gahyki.theweb.support.TestDatabase
 import com.gahyki.theweb.support.TestEnv
 import com.gahyki.theweb.support.WithOpenBudgets
+import com.gahyki.theweb.validation.PersonName
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.BeforeEach
@@ -46,8 +47,11 @@ class RegistrationTest {
         harness.clock.set(start)
     }
 
-    private fun stepBody(path: String, token: Any?): Map<String, Any?> =
-        if (path == "/register/finish") mapOf("token" to token, "password" to MEMBER_PASSWORD, "code" to "123456") else mapOf("token" to token)
+    private fun stepBody(path: String, token: Any?): Map<String, Any?> = when (path) {
+        "/register/finish" -> mapOf("token" to token, "password" to MEMBER_PASSWORD, "code" to "123456") + NAMES
+        "/register/start" -> mapOf("token" to token) + NAMES
+        else -> mapOf("token" to token)
+    }
 
     private fun assertRefused(answer: Answer, code: String, status: Int? = null) {
         val expected = contract.errors[code]
@@ -118,7 +122,7 @@ class RegistrationTest {
             MEMBER_PASSWORD to "12345a", MEMBER_PASSWORD to 123456, MEMBER_PASSWORD to MISSING, MEMBER_PASSWORD to "١٢٣٤٥٦",
             MEMBER_PASSWORD to " 123456", MEMBER_PASSWORD to "123456\n",
         )) {
-            val body = linkedMapOf<String, Any?>("token" to token, "password" to password, "code" to code).filterValues { it !== MISSING }
+            val body = linkedMapOf<String, Any?>("token" to token, "password" to password, "code" to code).filterValues { it !== MISSING } + NAMES
             val answer = harness.post("/register/finish", body)
             assertThat(answer.status).`as`("$password $code").isEqualTo(400)
             assertThat(field(answer, "code")).isEqualTo("VALIDATION_ERROR")
@@ -127,6 +131,57 @@ class RegistrationTest {
         assertThat(array.text).isEqualTo("""{"message":"[body] Invalid input: expected object, received array","code":"VALIDATION_ERROR"}""")
         assertThat(harness.stored()).isEqualTo(before)
         assertThat(harness.rateLimitRows()).isEqualTo(limits)
+    }
+
+    @Test
+    fun `start and finish need a first and a last name by the contact form's rule, refused before any setup, limit or budget, naming the field but not the value`() {
+        val token = harness.invite("names@example.com").token
+        val before = harness.stored()
+        val limits = harness.rateLimitRows()
+        val refused = listOf<Pair<Any?, String>>(
+            MISSING to "Invalid input: expected string, received undefined",
+            null to "Invalid input: expected string, received null",
+            42 to "Invalid input: expected string, received number",
+            "" to PersonName.EMPTY_REASON,
+            " \u00a0\t " to PersonName.EMPTY_REASON,
+            "\uae40\uc9c0\uc218" to PersonName.FORMAT_REASON,
+            "\u0395\u03bb\u03ad\u03bd\u03b7" to PersonName.FORMAT_REASON,
+            "Kelvin\u212a" to PersonName.FORMAT_REASON,
+            "Zero\u200bwidth" to PersonName.FORMAT_REASON,
+            "Line\nbreak" to PersonName.FORMAT_REASON,
+            "x".repeat(101) to "Too big: expected string to have <=100 characters",
+            "x".repeat(PersonName.CAP + 1) to "Too big: expected string to have <=1024 characters",
+        )
+        for (path in listOf("/register/start", "/register/finish")) {
+            for (field in listOf("firstName", "lastName")) {
+                for ((value, reason) in refused) {
+                    val body = stepBody(path, token).let { if (value === MISSING) it - field else it + (field to value) }
+                    val answer = harness.post(path, body)
+                    assertThat(answer.text).`as`("$path $field $value").isEqualTo(JsonWriter.write(mapOf("message" to "[body.$field] $reason", "code" to "VALIDATION_ERROR")))
+                }
+            }
+        }
+        assertThat(harness.stored()).isEqualTo(before)
+        assertThat(harness.rateLimitRows()).isEqualTo(limits)
+        assertThat(harness.store.read(token, harness.clock.instant())?.record?.setup).isNull()
+    }
+
+    @Test
+    fun `finish stores the names it was sent, trimmed, in NFC and with typographic punctuation mapped, and name stays the role's label`() {
+        val email = "stored-names@example.com"
+        // Start checks its own names; finish's are the ones kept.
+        val token = harness.invite(email).token
+        val uri = harness.startSetup(token)
+        val names = mapOf("firstName" to "  Zoe\u0308\u00a0Ann ", "lastName" to "O\u2019Bri\u0301en\u2013Smith")
+        assertThat(harness.finish(token, MEMBER_PASSWORD, harness.code(uri), names = names).status).isEqualTo(200)
+        val row = database.jdbc.sql("""select "name", "firstName", "lastName" from "user" where "email" = ?""").param(email)
+            .query { r, _ -> listOf(r.getString(1), r.getString(2), r.getString(3)) }.single()
+        assertThat(row).containsExactly("Member", "Zo\u00eb Ann", "O'Br\u00eden-Smith")
+        // The longest name the rule takes, in both fields.
+        val longest = "\u00e9".repeat(100)
+        harness.register("longest-names@example.com", names = mapOf("firstName" to longest, "lastName" to "e\u0301".repeat(100)))
+        assertThat(database.jdbc.sql("""select "firstName" || '|' || "lastName" from "user" where "email" = 'longest-names@example.com'""").query(String::class.java).single())
+            .isEqualTo("$longest|$longest")
     }
 
     @Test
@@ -300,13 +355,13 @@ class RegistrationTest {
         val token = harness.invite(email).token
         val extra = mapOf("role" to "owner", "email" to "other@example.com", "twoFactorEnabled" to false, "emailVerified" to true, "name" to "x", "id" to "fixed-id")
         val before = harness.stored()
-        val started = harness.post("/register/start", extra + ("token" to token))
+        val started = harness.post("/register/start", extra + ("token" to token) + NAMES)
         assertThat(started.text).isEqualTo("""{"message":"[body] Unrecognized key","code":"VALIDATION_ERROR"}""")
         assertThat(started.status).isEqualTo(400)
         assertThat(harness.stored()).isEqualTo(before)
         val uri = harness.startSetup(token)
         val afterStart = harness.stored()
-        val finished = harness.post("/register/finish", extra + mapOf("token" to token, "password" to MEMBER_PASSWORD, "code" to harness.code(uri)))
+        val finished = harness.post("/register/finish", extra + mapOf("token" to token, "password" to MEMBER_PASSWORD, "code" to harness.code(uri)) + NAMES)
         assertThat(finished.status).isEqualTo(400)
         assertThat(field(finished, "code")).isEqualTo("VALIDATION_ERROR")
         assertThat(harness.stored()).isEqualTo(afterStart)

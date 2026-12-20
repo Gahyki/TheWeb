@@ -23,6 +23,7 @@ import com.gahyki.theweb.support.MutableClock
 import com.gahyki.theweb.support.TestApp
 import com.gahyki.theweb.support.TestDatabase
 import com.gahyki.theweb.support.TestEnv
+import com.gahyki.theweb.validation.ContactText
 import com.gahyki.theweb.validation.Passwords
 import com.gahyki.theweb.validation.Patterns
 import org.assertj.core.api.Assertions.assertThat
@@ -259,7 +260,7 @@ class AccountCheckTest {
     }
 
     @Test
-    fun `the Kotlin patterns, issuer and password lengths are contract registration json's`() {
+    fun `the Kotlin patterns, issuer, password lengths and name length are contract registration json's`() {
         val json = Contracts.read("contract/registration.json") as JsonObject
         fun text(name: String) = (json[name] as JsonString).value
         fun number(name: String) = (json[name] as JsonNumber).text.toInt()
@@ -269,5 +270,15 @@ class AccountCheckTest {
         assertThat(Totp.ISSUER).isEqualTo(text("totpIssuer"))
         assertThat(Passwords.MIN_LENGTH).isEqualTo(number("passwordMinLength"))
         assertThat(Passwords.MAX_LENGTH).isEqualTo(number("passwordMaxLength"))
+        // The SPA's name limit is the contact form's, which the server applies.
+        assertThat(ContactText.NAME_MAX).isEqualTo(number("nameMaxLength"))
+        assertThat(RegistrationContract.current.nameMaxLength).isEqualTo(ContactText.NAME_MAX)
+    }
+
+    @Test
+    fun `the account's own routes and the delete word come from contract registration json`() {
+        val registration = RegistrationContract.current
+        assertThat(listOf(registration.accountNamePath, registration.accountDeletePath, registration.deleteConfirm))
+            .containsExactly("/account/name", "/account/delete", "delete")
     }
 }

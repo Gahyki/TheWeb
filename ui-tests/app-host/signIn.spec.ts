@@ -3,7 +3,7 @@ import { expect, type Page } from "@playwright/test";
 import app from "../../contract/app.json" with { type: "json" };
 import { deployedCsp, waitForSunPhase, watchCsp } from "../helpers";
 import { APP, newMember, PREVIEW_PORT, readOwner, SITE } from "./accounts";
-import { card, documentLoads, expectLanding, expectSandbox, signIn, test } from "./appHost";
+import { card, documentLoads, expectLanding, expectSandbox, NO_NAMES, signIn, test } from "./appHost";
 
 const DEPLOYED_CSP = deployedCsp(APP);
 
@@ -46,7 +46,7 @@ for (const [who, role] of [
   test(`the ${who} signs in at /sign-in, lands on the landing, opens the sandbox from its card, and Sign out ends it`, async ({
     page,
   }) => {
-    const account = who === "owner" ? readOwner() : await newMember();
+    const account = who === "owner" ? { ...readOwner(), ...NO_NAMES } : await newMember();
     const { violations, origins } = await watch(page);
     const signInResponse = await openSignIn(page);
     expect(signInResponse?.headers()["content-security-policy"]).toBe(DEPLOYED_CSP);

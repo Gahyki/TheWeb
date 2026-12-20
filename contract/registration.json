@@ -13,6 +13,9 @@
   "totpIssuer": "Gahyki",
   "inviteFragment": "invite",
   "paths": { "check": "/register/check", "start": "/register/start", "finish": "/register/finish" },
+  "nameMaxLength": 100,
+  "accountPaths": { "name": "/account/name", "delete": "/account/delete" },
+  "deleteConfirm": "delete",
   "errors": {
     "INVALID_INVITE": {
       "status": 401,

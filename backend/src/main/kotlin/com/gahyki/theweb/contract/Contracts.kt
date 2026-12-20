@@ -72,9 +72,9 @@ class AppContract(
 data class RegisterError(val code: String, val status: Int, val message: String)
 
 /**
- * contract/registration.json: the register steps' codes, statuses, messages and limits. Its
- * patterns, issuer and password lengths are Patterns', Totp's and Passwords' constants; a test
- * holds the two to the same values.
+ * contract/registration.json: the register steps' codes, statuses, messages and limits, and the
+ * signed-in account's own routes. Its patterns, issuer, password lengths and name length are
+ * Patterns', Totp's, Passwords' and ContactText's constants; a test holds the two to the same values.
  */
 class RegistrationContract(
     val inviteDays: Int,
@@ -84,6 +84,12 @@ class RegistrationContract(
     val checkPath: String,
     val startPath: String,
     val finishPath: String,
+    val nameMaxLength: Int,
+    /** Under /api/auth, as the register steps are. */
+    val accountNamePath: String,
+    val accountDeletePath: String,
+    /** The word the delete route's `confirm` must be. */
+    val deleteConfirm: String,
     val errors: Map<String, RegisterError>,
 ) {
     fun error(code: String): RegisterError = errors[code] ?: error("No register error $code.")
@@ -94,6 +100,7 @@ class RegistrationContract(
         fun parse(json: JsonValue): RegistrationContract {
             val root = json as JsonObject
             val paths = root["paths"] as JsonObject
+            val accountPaths = root["accountPaths"] as JsonObject
             val errors = (root["errors"] as JsonObject).fields.mapValues { (code, value) ->
                 val error = value as JsonObject
                 RegisterError(code, error.number("status").toInt(), error.text("message"))
@@ -106,6 +113,10 @@ class RegistrationContract(
                 checkPath = paths.text("check"),
                 startPath = paths.text("start"),
                 finishPath = paths.text("finish"),
+                nameMaxLength = root.number("nameMaxLength").toInt(),
+                accountNamePath = accountPaths.text("name"),
+                accountDeletePath = accountPaths.text("delete"),
+                deleteConfirm = root.text("deleteConfirm"),
                 errors = errors,
             )
         }

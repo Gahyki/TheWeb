@@ -10,13 +10,23 @@ import java.time.Instant
 class AccountRows(private val db: Db, private val ids: Ids) {
     data class NewUser(val id: String, val email: String)
 
-    fun insertUser(email: String, name: String, emailVerified: Boolean, twoFactorEnabled: Boolean, role: Role, now: Instant): NewUser {
+    /** `name` is Better Auth's, which holds the role's label; the first and last name are the account's own. */
+    fun insertUser(
+        email: String,
+        name: String,
+        emailVerified: Boolean,
+        twoFactorEnabled: Boolean,
+        role: Role,
+        now: Instant,
+        firstName: String? = null,
+        lastName: String? = null,
+    ): NewUser {
         val id = ids.next()
         val at = now.toTimestamp()
         db.jdbc.sql(
-            """insert into "user" ("id", "name", "email", "emailVerified", "createdAt", "updatedAt", "twoFactorEnabled", "role")
-               values (?, ?, ?, ?, ?, ?, ?, ?)""",
-        ).params(id, name, email, emailVerified, at, at, twoFactorEnabled, role.wire).update()
+            """insert into "user" ("id", "name", "email", "emailVerified", "createdAt", "updatedAt", "twoFactorEnabled", "role", "firstName", "lastName")
+               values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+        ).params(listOf(id, name, email, emailVerified, at, at, twoFactorEnabled, role.wire, firstName, lastName)).update()
         return NewUser(id, email)
     }
 

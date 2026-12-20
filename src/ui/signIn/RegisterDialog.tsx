@@ -1,4 +1,5 @@
 import { type FormEvent, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { NAME_MAX_LENGTH } from "../../contract/registration.js";
 import { REGISTER_TITLE, ROUTE_TITLES, routeOf } from "../../router";
 import { signInBeside, useSiteStore } from "../../state/store";
 import { fieldClasses, labelClasses, submitClasses } from "../fields";
@@ -38,7 +39,7 @@ function withoutMessages(state: RegistrationState): RegistrationState {
   }
 }
 
-/** Where a step starts: Password, Code, the backup codes, or the step's button. */
+/** Where a step starts: the first empty name, else Password; Code; the backup codes; or the step's button. */
 function firstControl(root: HTMLElement | null) {
   return root?.querySelector<HTMLElement>("[data-first]");
 }
@@ -47,7 +48,7 @@ function firstControl(root: HTMLElement | null) {
 const grouped = (key: string) => key.match(/.{1,4}/g)?.join(" ") ?? key;
 
 /**
- * Registration `id`, from an invite link: the password twice, then the authenticator app, then the
+ * Registration `id`, from an invite link: the names and the password twice, then the authenticator app, then the
  * backup codes. `onSignIn` leaves for the sign-in, with the account's email when there may be one.
  */
 export default function RegisterDialog({
@@ -85,6 +86,9 @@ export default function RegisterDialog({
   const { progress, busy, run, activitySinceRun, noteActivity } = runner;
   const state = done ?? runner.state;
   const [copied, setCopied] = useState<{ key: string; says: string }>();
+  // Kept while the dialog is open, so a code step that sends it back to the password step keeps them. Opened again, it
+  // starts with the ones sent, so a refusal of one marks what was sent.
+  const [names, setNames] = useState(() => ({ firstName: "", lastName: "", ...flow.names }));
   const error = state.step === "done" ? undefined : state.error;
   const invalid = state.step === "password" || state.step === "code" ? state.invalid : undefined;
 
@@ -135,7 +139,7 @@ export default function RegisterDialog({
     state !== unfollowed
       ? undefined
       : state.step === "password"
-        ? "Choose a password."
+        ? "Enter your name and choose a password."
         : state.step === "code"
           ? REGISTER_MESSAGES.CODE_SHAPE
           : state.step === "done"
@@ -151,7 +155,13 @@ export default function RegisterDialog({
     const password = form.get("password");
     const repeat = form.get("repeat");
     void run(
-      () => flow.setPassword(typeof password === "string" ? password : "", typeof repeat === "string" ? repeat : ""),
+      () =>
+        flow.setPassword(
+          typeof password === "string" ? password : "",
+          typeof repeat === "string" ? repeat : "",
+          names.firstName,
+          names.lastName,
+        ),
       SETTING_UP,
     );
   };
@@ -179,6 +189,27 @@ export default function RegisterDialog({
   // A field reads the error, its notes, then its hint, once even when the error is the hint.
   const describe = (hint: string, ...notes: string[]) =>
     [described, ...notes, error === hint ? undefined : hintId].filter(Boolean).join(" ");
+
+  // The step starts on the first field still empty.
+  const startsAt = names.firstName === "" ? "firstName" : names.lastName === "" ? "lastName" : "password";
+  const nameInput = (name: "firstName" | "lastName", label: string, autoComplete: string) => (
+    <label className={labelClasses(large)}>
+      {label}
+      <input
+        name={name}
+        data-first={startsAt === name || undefined}
+        autoComplete={autoComplete}
+        type="text"
+        required
+        maxLength={NAME_MAX_LENGTH}
+        value={names[name]}
+        onChange={(event) => setNames((was) => ({ ...was, [name]: event.target.value }))}
+        aria-invalid={invalid === name || undefined}
+        aria-describedby={described}
+        className={field}
+      />
+    </label>
+  );
 
   const copyKey = (key: string) => {
     // Without the spaces, which some apps refuse.
@@ -220,10 +251,12 @@ export default function RegisterDialog({
                 className={`${field} read-only:text-white/60`}
               />
             </label>
+            {nameInput("firstName", "First name", "given-name")}
+            {nameInput("lastName", "Last name", "family-name")}
             <PasswordField
               label="Password"
               name="password"
-              first
+              first={startsAt === "password"}
               autoComplete="new-password"
               large={large}
               field={field}

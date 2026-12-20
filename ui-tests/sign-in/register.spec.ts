@@ -30,12 +30,33 @@ const REGISTER_TITLE = "Create account — Jason Kim";
 const INVALID_INVITE =
   "This invite isn't valid. It may have expired, been used or been cancelled. If you haven't registered, ask for a new invite.";
 const QR_LABEL = "QR code for your authenticator app";
+/** The names the password step sends with the token to start and to finish. */
+const NAMES = { firstName: "Ada", lastName: "Lovelace" };
+const CHARACTERS = "Names can only use letters (accents are fine), numbers, and basic punctuation.";
+/** The fill hints of the password step, the names between the email and the passwords. */
+const PASSWORD_STEP_HINTS = (type: "password" | "text") => [
+  {},
+  { name: "email", type: "text", autocomplete: "username" },
+  { name: "firstName", type: "text", autocomplete: "given-name" },
+  { name: "lastName", type: "text", autocomplete: "family-name" },
+  { name: "password", type, autocomplete: "new-password" },
+  { name: "repeat", type, autocomplete: "new-password" },
+];
 
 type Reply = { status: number; json?: unknown; headers?: Record<string, string> };
 type Sent = { method: string; path: string; type: string | undefined; body: unknown };
 
 /** Better Auth's error body; the page never shows its message. */
 const refused = (status: number, code: string): Reply => ({ status, json: { message: "Server words.", code } });
+
+/** The schema's refusal of a name, which names the field but never the value. */
+const nameRefused = (field: "firstName" | "lastName"): Reply => ({
+  status: 400,
+  json: {
+    message: `[body.${field}] Invalid string: must hold only Latin letters, numbers and basic punctuation`,
+    code: "VALIDATION_ERROR",
+  },
+});
 
 const fulfill = (route: Route, reply: Reply) =>
   route.fulfill({ status: reply.status, headers: reply.headers, json: reply.json });
@@ -86,7 +107,14 @@ async function openLink(page: Page, link = LINK) {
   return page.getByRole("dialog", { name: "Create account" });
 }
 
+/** Fills the password step's names, which come before the passwords. */
+async function fillNames(dialog: Locator, names = NAMES) {
+  await dialog.getByLabel("First name", { exact: true }).fill(names.firstName);
+  await dialog.getByLabel("Last name", { exact: true }).fill(names.lastName);
+}
+
 async function toCodeStep(dialog: Locator) {
+  await fillNames(dialog);
   await dialog.getByLabel("Password", { exact: true }).fill(PASSWORD);
   await dialog.getByLabel("Repeat password").fill(PASSWORD);
   await dialog.getByRole("button", { name: "Continue" }).click();
@@ -129,12 +157,7 @@ test("an invite link leaves the address bar, and the token goes only in register
   await expect(email).toHaveAttribute("readonly");
   await email.press("x");
   await expect(email, "typing changes nothing").toHaveValue(EMAIL);
-  expect(await fillHints(dialog)).toEqual([
-    {},
-    { name: "email", type: "text", autocomplete: "username" },
-    { name: "password", type: "password", autocomplete: "new-password" },
-    { name: "repeat", type: "password", autocomplete: "new-password" },
-  ]);
+  expect(await fillHints(dialog)).toEqual(PASSWORD_STEP_HINTS("password"));
   await expect(page).toHaveURL("/sign-in");
   await expect(page, "the tab names the registration").toHaveTitle(REGISTER_TITLE);
   await expect(dialog.getByText(LENGTH), "the length rule shows before any error").toBeVisible();
@@ -142,6 +165,7 @@ test("an invite link leaves the address bar, and the token goes only in register
   expect(await page.evaluate(() => [location.hash, history.length])).toEqual(["", 2]);
   expect(await pageHolds(page, TOKEN), "the token is kept in memory only").toBe(false);
 
+  await fillNames(dialog);
   await dialog.getByLabel("Password", { exact: true }).fill(PASSWORD);
   await dialog.getByLabel("Repeat password").fill(PASSWORD);
   expect(await pageHolds(page, PASSWORD), "typed passwords stay out of the markup").toBe(false);
@@ -155,8 +179,13 @@ test("an invite link leaves the address bar, and the token goes only in register
 
   expect(api.sent).toEqual([
     { method: "POST", path: CHECK, type: "application/json", body: { token: TOKEN } },
-    { method: "POST", path: START, type: "application/json", body: { token: TOKEN } },
-    { method: "POST", path: FINISH, type: "application/json", body: { token: TOKEN, password: PASSWORD, code: "123456" } },
+    { method: "POST", path: START, type: "application/json", body: { token: TOKEN, ...NAMES } },
+    {
+      method: "POST",
+      path: FINISH,
+      type: "application/json",
+      body: { token: TOKEN, password: PASSWORD, code: "123456", ...NAMES },
+    },
   ]);
   const carriers = api.requests.filter(
     (request) => request.url.includes(TOKEN) || Object.values(request.headers).some((value) => value.includes(TOKEN)),
@@ -169,12 +198,17 @@ test("an invite link leaves the address bar, and the token goes only in register
     api.requests.filter((request) => request.body?.includes(PASSWORD)).map((request) => new URL(request.url).pathname),
     "the password goes to finish only",
   ).toEqual([FINISH]);
+  expect(
+    api.requests.filter((request) => request.body?.includes(NAMES.lastName)).map((request) => new URL(request.url).pathname),
+    "the names go to start, then to finish",
+  ).toEqual([START, FINISH]);
   expect(logged.filter((line) => line.includes(TOKEN) || line.includes(PASSWORD)), "the console").toEqual([]);
 });
 
 test("a short, long or mismatched password sends nothing, says why, and selects the field to fix", async ({ page }) => {
   const api = await stubApi(page);
   const dialog = await openLink(page);
+  await fillNames(dialog);
   const password = dialog.getByLabel("Password", { exact: true });
   const repeat = dialog.getByLabel("Repeat password");
   for (const typed of ["x".repeat(11), "x".repeat(129)]) {
@@ -196,7 +230,79 @@ test("a short, long or mismatched password sends nothing, says why, and selects 
   expect(paths(api.sent)).toEqual([`POST ${CHECK}`]);
 });
 
-test("each password field has its own show button, named for it, that shows only its field; Tab goes Password, its button, Repeat password, its button, Continue", async ({
+test("both names are required: empty, the browser's own check holds the form; spaces alone send nothing and say which; they go to start trimmed", async ({
+  page,
+}) => {
+  const api = await stubApi(page);
+  const dialog = await openLink(page);
+  const first = dialog.getByLabel("First name", { exact: true });
+  const last = dialog.getByLabel("Last name", { exact: true });
+  for (const field of [first, last]) {
+    await expect(field).toHaveAttribute("required");
+    await expect(field).toHaveAttribute("maxlength", "100");
+  }
+  const fillPasswords = async () => {
+    await dialog.getByLabel("Password", { exact: true }).fill(PASSWORD);
+    await dialog.getByLabel("Repeat password").fill(PASSWORD);
+  };
+  await fillPasswords();
+  await dialog.getByRole("button", { name: "Continue" }).click();
+  expect(await first.evaluate((input: HTMLInputElement) => input.validity.valueMissing), "held by the browser").toBe(true);
+  await expect(first).toBeFocused();
+
+  for (const [field, other, message] of [
+    [first, last, "Enter your first name."],
+    [last, first, "Enter your last name."],
+  ] as const) {
+    await fillNames(dialog);
+    await field.fill("   ");
+    await fillPasswords();
+    await dialog.getByRole("button", { name: "Continue" }).click();
+    await expect(dialog.getByRole("alert")).toHaveText(message);
+    await expect(field).toHaveAttribute("aria-invalid", "true");
+    await expect(field).toHaveAccessibleDescription(message);
+    await expect(field).toBeFocused();
+    await expect(other).not.toHaveAttribute("aria-invalid", "true");
+  }
+  expect(paths(api.sent), "nothing sent").toEqual([`POST ${CHECK}`]);
+
+  await fillNames(dialog, { firstName: "  Ada ", lastName: " Lovelace  " });
+  await fillPasswords();
+  await dialog.getByRole("button", { name: "Continue" }).click();
+  await expect(dialog.getByLabel("Code", { exact: true })).toBeFocused();
+  expect(api.sent.find((request) => request.path === START)?.body).toEqual({ token: TOKEN, ...NAMES });
+});
+
+test("a name the server's rule refuses, at start or at finish, comes back on its own field at the password step", async ({
+  page,
+}) => {
+  const api = await stubApi(page, { [START]: nameRefused("lastName") });
+  const dialog = await openLink(page);
+  const first = dialog.getByLabel("First name", { exact: true });
+  const last = dialog.getByLabel("Last name", { exact: true });
+  await fillNames(dialog, { firstName: "Ada", lastName: "Ωmega" });
+  await dialog.getByLabel("Password", { exact: true }).fill(PASSWORD);
+  await dialog.getByLabel("Repeat password").fill(PASSWORD);
+  await dialog.getByRole("button", { name: "Continue" }).click();
+  await expect(dialog.getByRole("alert")).toHaveText(CHARACTERS);
+  await expect(last).toHaveAttribute("aria-invalid", "true");
+  await expect(last).toBeFocused();
+  await expect(first).not.toHaveAttribute("aria-invalid", "true");
+  await expect(dialog.getByLabel("Code", { exact: true })).toHaveCount(0);
+
+  // Start took them, so only a rule that changed since refuses them at finish.
+  api.replies[START] = { status: 200, json: { totpURI: TOTP_URI } };
+  api.replies[FINISH] = nameRefused("firstName");
+  await toCodeStep(dialog);
+  await submitCode(dialog, "123456");
+  await expect(dialog.getByRole("alert")).toHaveText(CHARACTERS);
+  await expect(first).toHaveAttribute("aria-invalid", "true");
+  await expect(first).toBeFocused();
+  await expect(last).not.toHaveAttribute("aria-invalid", "true");
+  expect(paths(api.sent)).toEqual([`POST ${CHECK}`, `POST ${START}`, `POST ${START}`, `POST ${FINISH}`]);
+});
+
+test("each password field has its own show button, named for it, that shows only its field; Tab goes First name, Last name, Password, its button, Repeat password, its button, Continue", async ({
   page,
 }) => {
   await stubApi(page);
@@ -205,6 +311,10 @@ test("each password field has its own show button, named for it, that shows only
   const repeat = dialog.getByLabel("Repeat password");
   const showPassword = dialog.getByRole("button", { name: "Show password", exact: true });
   const showRepeat = dialog.getByRole("button", { name: "Show repeat password", exact: true });
+  await expect(dialog.getByLabel("First name", { exact: true }), "the step starts on the first name").toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(dialog.getByLabel("Last name", { exact: true })).toBeFocused();
+  await page.keyboard.press("Tab");
   await expect(password).toBeFocused();
   for (const [show, field] of [
     [showPassword, password],
@@ -229,12 +339,7 @@ test("each password field has its own show button, named for it, that shows only
   await expect(showPassword).toBeFocused();
   await expect(password).toHaveValue(PASSWORD);
   await expect(repeat).toHaveValue(`${PASSWORD}!`);
-  expect(await fillHints(dialog), "the fill hints, but for the type").toEqual([
-    {},
-    { name: "email", type: "text", autocomplete: "username" },
-    { name: "password", type: "text", autocomplete: "new-password" },
-    { name: "repeat", type: "text", autocomplete: "new-password" },
-  ]);
+  expect(await fillHints(dialog), "the fill hints, but for the type").toEqual(PASSWORD_STEP_HINTS("text"));
   for (const field of [password, repeat]) {
     await expect(field).toHaveAttribute("spellcheck", "false");
     await expect(field).toHaveAttribute("autocorrect", "off");
@@ -249,6 +354,7 @@ test("Continue hides both passwords again; a mismatch still marks, focuses and s
 }) => {
   const api = await stubApi(page, { [FINISH]: refused(400, "SETUP_NOT_STARTED") });
   const dialog = await openLink(page);
+  await fillNames(dialog);
   const password = dialog.getByLabel("Password", { exact: true });
   const repeat = dialog.getByLabel("Repeat password");
   const showBoth = async () => {
@@ -276,10 +382,17 @@ test("Continue hides both passwords again; a mismatch still marks, focuses and s
   await expect(dialog.getByLabel("Code", { exact: true })).toBeFocused();
   await submitCode(dialog, "123456");
   await expect(dialog.getByRole("alert")).toHaveText("Start the setup again.");
+  // The names it kept are filled in, so the step starts on Password.
   await expect(password).toBeFocused();
+  await expect(dialog.getByLabel("First name", { exact: true })).toHaveValue(NAMES.firstName);
   await expectPasswordShown(dialog, "Password", false);
   await expectPasswordShown(dialog, "Repeat password", false);
-  expect(api.sent.find((request) => request.path === FINISH)?.body).toEqual({ token: TOKEN, password: PASSWORD, code: "123456" });
+  expect(api.sent.find((request) => request.path === FINISH)?.body).toEqual({
+    token: TOKEN,
+    password: PASSWORD,
+    code: "123456",
+    ...NAMES,
+  });
 });
 
 test("closed with the passwords shown, the registration reopens with them hidden, and so does a new link opened over it", async ({
@@ -294,7 +407,7 @@ test("closed with the passwords shown, the registration reopens with them hidden
   await expect(page).toHaveURL("/system");
   await page.goBack();
   await waitForSunPhase(page, "formed");
-  await expect(dialog.getByLabel("Password", { exact: true })).toBeFocused();
+  await expect(dialog.getByLabel("First name", { exact: true })).toBeFocused();
   await expectPasswordShown(dialog, "Password", false);
   await expectPasswordShown(dialog, "Repeat password", false);
 
@@ -384,6 +497,7 @@ test("a malformed code sends nothing; a wrong code, a 429, a busy invite and a f
       token: TOKEN,
       password: PASSWORD,
       code: sentCode,
+      ...NAMES,
     })),
   );
 });
@@ -501,7 +615,7 @@ test("closed at the code step, /sign-in opens there again with the same key and 
   await submitCode(dialog, "654321");
   await expect(dialog.getByRole("list", { name: "Backup codes" })).toBeFocused();
   expect(api.sent.slice(2).map((request) => request.body)).toEqual(
-    ["123456", "654321"].map((sentCode) => ({ token: TOKEN, password: PASSWORD, code: sentCode })),
+    ["123456", "654321"].map((sentCode) => ({ token: TOKEN, password: PASSWORD, code: sentCode, ...NAMES })),
   );
 });
 
@@ -612,12 +726,13 @@ test("reopened while Create account is still out, the dialog shows its answer, n
   expect(finishes.map((request) => JSON.parse(request.body ?? "{}").code)).toEqual(["111111", "222222"]);
 });
 
-test("reopened while Continue is still out, the dialog shows it setting up, then the code step, with the password sent before", async ({
+test("reopened while Continue is still out, the dialog shows it setting up, then the code step, with the names and password sent before", async ({
   page,
 }) => {
   const api = await stubApi(page);
   const dialog = await openLink(page);
   const start = await hold(page, `**${START}`, { status: 200, json: { totpURI: TOTP_URI } });
+  await fillNames(dialog);
   await dialog.getByLabel("Password", { exact: true }).fill(PASSWORD);
   await dialog.getByLabel("Repeat password").fill(PASSWORD);
   await dialog.getByRole("button", { name: "Continue" }).click();
@@ -626,10 +741,15 @@ test("reopened while Continue is still out, the dialog shows it setting up, then
   await expect(page).toHaveURL("/system");
   await page.goBack();
   await waitForSunPhase(page, "formed");
+  // Reopened, the step shows the names it sent, so it starts on the password, which it doesn't keep.
   await expect(dialog.getByLabel("Password", { exact: true })).toBeFocused();
+  await expect(dialog.getByLabel("Password", { exact: true })).toHaveValue("");
+  await expect(dialog.getByLabel("First name", { exact: true })).toHaveValue(NAMES.firstName);
+  await expect(dialog.getByLabel("Last name", { exact: true })).toHaveValue(NAMES.lastName);
   await expect(dialog.getByRole("status")).toHaveText("Setting up…");
   await expect(dialog.getByRole("button", { name: "Continue" })).toHaveAttribute("aria-disabled", "true");
   // Typed while the first Continue is out, so it goes nowhere.
+  await fillNames(dialog, { firstName: "Second", lastName: "Try" });
   await dialog.getByLabel("Password", { exact: true }).fill("second password 5678");
   await dialog.getByLabel("Repeat password").fill("second password 5678");
   await dialog.getByLabel("Repeat password").press("Enter");
@@ -642,8 +762,41 @@ test("reopened while Continue is still out, the dialog shows it setting up, then
   await expect(dialog.getByRole("list", { name: "Backup codes" })).toBeFocused();
   expect(api.requests.filter((request) => request.url.endsWith(START))).toHaveLength(1);
   expect(api.sent.filter((request) => request.path === FINISH).map((request) => request.body)).toEqual([
-    { token: TOKEN, password: PASSWORD, code: "123456" },
+    { token: TOKEN, password: PASSWORD, code: "123456", ...NAMES },
   ]);
+});
+
+test("reopened while Continue is still out, a name the server refuses marks its field, which holds the name sent", async ({
+  page,
+}) => {
+  const api = await stubApi(page);
+  const dialog = await openLink(page);
+  const first = dialog.getByLabel("First name", { exact: true });
+  const last = dialog.getByLabel("Last name", { exact: true });
+  const start = await hold(page, `**${START}`, nameRefused("lastName"));
+  const sent = { firstName: "Ada", lastName: "Ωmega" };
+  await fillNames(dialog, sent);
+  await dialog.getByLabel("Password", { exact: true }).fill(PASSWORD);
+  await dialog.getByLabel("Repeat password").fill(PASSWORD);
+  await dialog.getByRole("button", { name: "Continue" }).click();
+  await expect(dialog.getByRole("status")).toHaveText("Setting up…");
+  await page.keyboard.press("Escape");
+  await expect(page).toHaveURL("/system");
+  await page.goBack();
+  await waitForSunPhase(page, "formed");
+  await expect(dialog.getByRole("status")).toHaveText("Setting up…");
+  await expect(last).toHaveValue(sent.lastName);
+
+  start.release();
+  await expect(dialog.getByRole("alert")).toHaveText(CHARACTERS);
+  await expect(last).toHaveAttribute("aria-invalid", "true");
+  await expect(last, "the name the refusal was for").toHaveValue(sent.lastName);
+  await expect(last).toHaveAccessibleDescription(CHARACTERS);
+  await expect(first).not.toHaveAttribute("aria-invalid", "true");
+  await expect(first).toHaveValue(sent.firstName);
+  await expect(dialog.getByLabel("Code", { exact: true })).toHaveCount(0);
+  const starts = api.requests.filter((request) => request.url.endsWith(START));
+  expect(starts.map((request) => JSON.parse(request.body ?? "{}"))).toEqual([{ token: TOKEN, ...sent }]);
 });
 
 test("reopened while Try again is still out, the dialog shows it checking, then its answer", async ({ page }) => {
@@ -664,7 +817,7 @@ test("reopened while Try again is still out, the dialog shows it checking, then 
   await expect(dialog.getByRole("alert")).toHaveCount(0);
 
   retry.release();
-  await expect(dialog.getByLabel("Password", { exact: true })).toBeFocused();
+  await expect(dialog.getByLabel("First name", { exact: true })).toBeFocused();
   const checks = api.requests.filter((request) => request.url.endsWith(CHECK));
   expect(checks, "reopened, it checks nothing more").toHaveLength(2);
 });
@@ -682,7 +835,7 @@ test("after a Create account with no answer, a used-up invite says the account m
   await submitCode(dialog, "123456");
   await expect(dialog.getByRole("alert")).toHaveText(
     "Your last try may have created your account. Try signing in. " +
-      "Its backup codes weren't shown, so ask for a new invite to get new ones.",
+      "Its backup codes weren't shown: to get new ones, delete the account in Settings, then ask for a new invite.",
   );
   await expect(dialog.getByRole("button")).toHaveText(["Sign in"]);
   await expect(dialog.getByRole("button", { name: "Sign in" })).toBeFocused();
@@ -762,7 +915,7 @@ test("a check that fails says registration is unavailable and offers Try again, 
   await page.unroute(`**${CHECK}`);
   api.replies[CHECK] = { status: 200, json: { email: EMAIL } };
   await page.keyboard.press("Enter");
-  await expect(dialog.getByLabel("Password", { exact: true })).toBeFocused();
+  await expect(dialog.getByLabel("First name", { exact: true })).toBeFocused();
   expect(api.requests.filter((request) => request.url.endsWith(CHECK))).toHaveLength(3);
 });
 
@@ -779,7 +932,7 @@ test("a check that fails after the dialog shows puts focus on Try again", async 
 test("a reload drops the token and shows the sign-in form; opening the link again works", async ({ page }) => {
   const api = await stubApi(page);
   let dialog = await openLink(page);
-  await expect(dialog.getByLabel("Password", { exact: true })).toBeFocused();
+  await expect(dialog.getByLabel("First name", { exact: true })).toBeFocused();
   await page.reload();
   await waitForSunPhase(page, "formed");
   await expect(page.getByRole("dialog", { name: "Sign in" }).getByLabel("Email")).toBeFocused();
@@ -787,7 +940,7 @@ test("a reload drops the token and shows the sign-in form; opening the link agai
   expect(paths(api.sent)).toEqual([`POST ${CHECK}`]);
 
   dialog = await openLink(page);
-  await expect(dialog.getByLabel("Password", { exact: true })).toBeFocused();
+  await expect(dialog.getByLabel("First name", { exact: true })).toBeFocused();
   expect(paths(api.sent)).toEqual([`POST ${CHECK}`, `POST ${CHECK}`]);
 });
 
@@ -812,7 +965,7 @@ test("a new link opened over an open or an ended registration starts again with 
   const OTHER = "zY9xW7vU5tS3rQ1pO9nM7lK5jI3hG1fE";
   const api = await stubApi(page);
   const dialog = await openLink(page);
-  await expect(dialog.getByLabel("Password", { exact: true })).toBeFocused();
+  await expect(dialog.getByLabel("First name", { exact: true })).toBeFocused();
   const openOver = async (token: string) => {
     await page.evaluate((link) => {
       location.hash = `#invite=${link}`;
@@ -822,10 +975,11 @@ test("a new link opened over an open or an ended registration starts again with 
   api.replies[CHECK] = { status: 200, json: { email: "second@example.com" } };
   await openOver(OTHER);
   await expect(dialog.getByLabel("Email")).toHaveValue("second@example.com");
-  await expect(dialog.getByLabel("Password", { exact: true })).toBeFocused();
+  await expect(dialog.getByLabel("First name", { exact: true })).toBeFocused();
   await expect(page).toHaveURL("/sign-in");
 
   api.replies[START] = refused(401, "INVALID_INVITE");
+  await fillNames(dialog);
   await dialog.getByLabel("Password", { exact: true }).fill(PASSWORD);
   await dialog.getByLabel("Repeat password").fill(PASSWORD);
   await dialog.getByRole("button", { name: "Continue" }).click();
@@ -890,7 +1044,7 @@ test.describe("phone", () => {
   test("each step stacks across the bottom with touch-sized fields, and the QR fits", async ({ page }) => {
     await stubApi(page);
     const dialog = await openLink(page);
-    await expect(dialog.getByLabel("Password", { exact: true })).toBeFocused();
+    await expect(dialog.getByLabel("First name", { exact: true })).toBeFocused();
     await expectStacked(page, dialog);
     await expectTouchSized(dialog);
     await expectNormalLetterSpacing(dialog);

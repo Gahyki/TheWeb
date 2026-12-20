@@ -1,6 +1,6 @@
 /**
  * Registration with an invite against the same-origin API: check the invite, start the
- * TOTP setup, then finish with the password and a code. One instance per invite link opened.
+ * TOTP setup with the names, then finish with them, the password and a code. One instance per invite link opened.
  */
 
 import {
@@ -14,6 +14,7 @@ import {
   setupKeyOf,
   TOTP_CODE,
 } from "../../contract/registration.js";
+import { checkNames, NAME_MESSAGES, type NameField, type Names, refusedName } from "./names.js";
 import { oneAtATime, post, type Reply, type Send, tooMany } from "./requests.js";
 
 export type RegistrationState =
@@ -21,7 +22,7 @@ export type RegistrationState =
   | { step: "checking"; error?: string; failed?: true }
   // `email`: the Sign in's, when the account may exist.
   | { step: "ended"; error: string; email?: string }
-  | { step: "password"; email: string; error?: string; invalid?: "password" | "repeat" }
+  | { step: "password"; email: string; error?: string; invalid?: NameField | "password" | "repeat" }
   | { step: "code"; email: string; totpURI: string; setupKey: string; error?: string; invalid?: "code" }
   | { step: "done"; email: string; backupCodes: string[] };
 
@@ -29,8 +30,11 @@ export type MemberRegistration = {
   readonly state: RegistrationState;
   /** The request out, if any, which answers with the next state; a dialog opened again shows it. */
   readonly pending: Promise<RegistrationState> | null;
+  /** The names a start out sent, or a started setup holds; a dialog opened again shows them, so a refusal marks them. */
+  readonly names: Readonly<Names> | null;
   check(signal?: AbortSignal): Promise<RegistrationState>;
-  setPassword(password: string, repeat: string): Promise<RegistrationState>;
+  /** Checks the names and the password, then starts the setup with the names; finish sends both. */
+  setPassword(password: string, repeat: string, firstName: string, lastName: string): Promise<RegistrationState>;
   confirm(code: string): Promise<RegistrationState>;
 };
 
@@ -52,7 +56,7 @@ export const REGISTER_MESSAGES = {
   FAILED: "Registration failed. Try again. If it fails again, open the invite link again.",
   MAYBE_REGISTERED:
     "Your last try may have created your account. Try signing in. " +
-    "Its backup codes weren't shown, so ask for a new invite to get new ones.",
+    "Its backup codes weren't shown: to get new ones, delete the account in Settings, then ask for a new invite.",
 } as const;
 
 /** The backend's rule for a new password: no C0 or C1 control, no unpaired surrogate and no U+FFFD. */
@@ -84,13 +88,17 @@ const API = "/api/auth";
 const text = (value: unknown) => (typeof value === "string" && value !== "" ? value : null);
 
 /** Only what the flow reads from a reply. */
-type Fields = { email: string | null; totpURI: string | null; backupCodes: string[] };
+type Fields = { email: string | null; totpURI: string | null; backupCodes: string[]; refusedName: NameField | null };
 
-const pick = ({ email, totpURI, backupCodes }: Record<string, unknown>): Fields => ({
+const pick = ({ email, totpURI, backupCodes, message }: Record<string, unknown>): Fields => ({
   email: text(email),
   totpURI: text(totpURI),
   backupCodes: Array.isArray(backupCodes) ? backupCodes.filter((code): code is string => typeof code === "string") : [],
+  refusedName: refusedName(message),
 });
+
+/** The name field a VALIDATION_ERROR refused, if any. */
+const nameRefusal = (reply: Reply<Fields> | null) => (reply?.key === "400 VALIDATION_ERROR" ? reply.refusedName : null);
 
 /** `token` null: the link's invite was damaged, so the flow starts ended and sends nothing. */
 export function createMemberRegistration(
@@ -102,6 +110,8 @@ export function createMemberRegistration(
   let invite = token;
   // Sent only to finish; set by a started setup.
   let password: string | null = null;
+  // Sent to start, then again to finish; set while start is out.
+  let names: Names | null = null;
   // A finish with no answer, or a fault other than a rolled-back write, may have made the account.
   let finishUnanswered = false;
 
@@ -112,6 +122,7 @@ export function createMemberRegistration(
       if (next.step === "done" || next.step === "ended") {
         invite = null;
         password = null;
+        names = null;
       }
     },
   );
@@ -143,6 +154,10 @@ export function createMemberRegistration(
       return pending();
     },
 
+    get names() {
+      return names;
+    },
+
     check: (signal) =>
       from("checking", async (current) => {
         const reply = await postToken(REGISTER_CHECK_PATH, {}, signal);
@@ -160,8 +175,13 @@ export function createMemberRegistration(
         return { step: "checking", error: answer?.error ?? REGISTER_MESSAGES.UNAVAILABLE };
       }),
 
-    setPassword: (typed, repeat) =>
+    setPassword: (typed, repeat, first, last) =>
       from("password", async ({ email }) => {
+        // In the form's order: the names come above the password.
+        const checked = checkNames(first, last);
+        if (!("names" in checked)) {
+          return { step: "password", email, ...checked };
+        }
         if (typed.length < PASSWORD_MIN_LENGTH || typed.length > PASSWORD_MAX_LENGTH) {
           return { step: "password", email, error: REGISTER_MESSAGES.PASSWORD_LENGTH, invalid: "password" };
         }
@@ -172,16 +192,22 @@ export function createMemberRegistration(
         if (typed !== repeat) {
           return { step: "password", email, error: REGISTER_MESSAGES.PASSWORDS_DIFFER, invalid: "repeat" };
         }
-        const reply = await postToken(REGISTER_START_PATH, {});
+        names = checked.names;
+        const reply = await postToken(REGISTER_START_PATH, checked.names);
         const totpURI = reply?.status === 200 ? reply.totpURI : null;
         const setupKey = totpURI?.startsWith("otpauth://totp/") ? setupKeyOf(totpURI) : null;
         if (totpURI !== null && setupKey) {
           password = typed;
           return { step: "code", email, totpURI, setupKey };
         }
+        names = null;
         const answer = common(reply);
         if (answer && "ended" in answer) {
           return { step: "ended", error: answer.ended };
+        }
+        const refused = nameRefusal(reply);
+        if (refused) {
+          return { step: "password", email, error: NAME_MESSAGES.CHARACTERS, invalid: refused };
         }
         return { step: "password", email, error: answer?.error ?? REGISTER_MESSAGES.UNAVAILABLE };
       }),
@@ -194,7 +220,7 @@ export function createMemberRegistration(
         if (!TOTP_CODE.test(code)) {
           return { ...current, error: REGISTER_MESSAGES.CODE_SHAPE, invalid: "code" };
         }
-        const reply = await postToken(REGISTER_FINISH_PATH, { password, code });
+        const reply = await postToken(REGISTER_FINISH_PATH, { password, code, ...names });
         if (reply?.status === 200) {
           // The account exists now, so this is done even if the reply is odd.
           return { step: "done", email: reply.email ?? email, backupCodes: reply.backupCodes };
@@ -211,15 +237,24 @@ export function createMemberRegistration(
         if (answer) {
           return { step: "code", email, totpURI, setupKey, error: answer.error };
         }
+        // Start took the same names, so only a rule changed in between refuses them here.
+        const refused = nameRefusal(reply);
+        if (refused) {
+          password = null;
+          names = null;
+          return { step: "password", email, error: NAME_MESSAGES.CHARACTERS, invalid: refused };
+        }
         switch (reply?.key) {
           case "401 INVALID_SETUP_CODE":
             return { step: "code", email, totpURI, setupKey, error: REGISTER_MESSAGES.WRONG_CODE, invalid: "code" };
           case "400 PASSWORD_TOO_SHORT":
           case "400 PASSWORD_TOO_LONG":
             password = null;
+            names = null;
             return { step: "password", email, error: REGISTER_MESSAGES.PASSWORD_LENGTH, invalid: "password" };
           case "400 SETUP_NOT_STARTED":
             password = null;
+            names = null;
             return { step: "password", email, error: REGISTER_MESSAGES.SETUP_NOT_STARTED };
           // Rolled back, so a retry can work; after a secret change, only a new start does.
           case "500 REGISTRATION_FAILED":

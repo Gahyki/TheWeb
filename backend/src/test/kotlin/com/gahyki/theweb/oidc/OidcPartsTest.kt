@@ -80,6 +80,15 @@ class OidcPartsTest {
     }
 
     @Test
+    fun `a stored code or token is base64url SHA-256 over its kind's prefix and the token`() {
+        // Worked out with sha256sum and base64, not with this code.
+        val token = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"
+        assertThat(OidcRows.hash(OidcRows.CODE, token)).isEqualTo("uL9hsc5skWyPeKQK58PxjX1bTBlEnefNoWAZDF4w_tA")
+        assertThat(OidcRows.hash(OidcRows.REFRESH, token)).isEqualTo("MkS_b6JJhrYYCRuGR5lj7FS1OQrDMUI9LQS1JKjYsmA")
+        assertThat(OidcRows.hash(OidcRows.ACCESS, token)).isEqualTo("eaCSLQGWx61mD6sW5bCA2nWT3Gbpz_rPnKUBmj77ZHY")
+    }
+
+    @Test
     fun `scopes are tokens one space apart, and state and nonce are 1 to 512 visible characters`() {
         assertThat(Scopes.parse("openid email")).containsExactly("openid", "email")
         for (bad in listOf("", " openid", "openid ", "openid  email", "openid\temail", "openid \"x\"")) assertThat(Scopes.parse(bad)).`as`(bad).isNull()

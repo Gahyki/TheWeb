@@ -231,16 +231,16 @@ fun writePrivateFile(path: Path, text: String) {
 }
 
 /**
- * OIDC_SIGNING_KEY and OIDC_CLIENTS from the environment when either is set, as a run of the Archive
- * through TheWeb sets them; otherwise a new key and one client, the test app, whose secret goes in
- * TEST_APP_FILE and whose redirect URI is the fixture's own callback.
+ * OIDC_SIGNING_KEY and OIDC_CLIENTS from `env` when either is set, as a run of the Archive through
+ * TheWeb sets them; otherwise a new key and one client, the test app, whose secret goes in
+ * `testAppFile` and whose redirect URI is the fixture's own callback.
  */
-private fun oidcSettings(): Map<String, String> {
-    val given = OidcSettings.NAMES.mapNotNull { name -> System.getenv(name)?.let { name to it } }.toMap()
+fun oidcSettings(env: Map<String, String>, testAppFile: Path): Map<String, String> {
+    val given = OidcSettings.NAMES.mapNotNull { name -> env[name]?.let { name to it } }.toMap()
     if (given.isNotEmpty()) return given
     val secret = SigningKey.base64Url(ByteArray(32).also(SecureRandom()::nextBytes))
     val redirect = "http://127.0.0.1:$FIXTURE_PORT$CALLBACK_PATH"
-    writePrivateFile(Path.of(TEST_APP_FILE), JsonWriter.write(obj("clientId" to TEST_APP, "secret" to secret, "redirectUri" to redirect)))
+    writePrivateFile(testAppFile, JsonWriter.write(obj("clientId" to TEST_APP, "secret" to secret, "redirectUri" to redirect)))
     return mapOf(
         "OIDC_SIGNING_KEY" to SigningKey.generate().pem(),
         "OIDC_CLIENTS" to JsonWriter.write(listOf(obj("id" to TEST_APP, "redirectUris" to listOf(redirect), "secretSha256" to listOf(OidcSettings.secretHash(secret))))),
@@ -277,7 +277,7 @@ private fun appHost() {
             "ALLOWED_HOSTS" to "127.0.0.1",
             // Each test sends its own X-Forwarded-For, so the per-IP limits don't share one bucket.
             "TRUST_PROXY_HOPS" to "1",
-        ) + oidcSettings(),
+        ) + oidcSettings(System.getenv(), Path.of(TEST_APP_FILE)),
     )
     val context = startApp(settings, AppHostBeans::class.java)
     val book = inviteBook(database.db)
@@ -299,23 +299,37 @@ private fun appHost() {
         return obj("email" to email, "password" to password, "totpURI" to totpURI)
     }
 
-    // {"email","role"}: moves a member or premium account to the other role, as owner:role does.
-    fun role(body: ByteArray): Map<String, Any?> {
-        val asked = StrictJson.parse(body.toString(Charsets.UTF_8)) as? JsonObject ?: throw FixtureError("Send {\"email\",\"role\"}.")
-        val email = (asked["email"] as? JsonString)?.value ?: throw FixtureError("No email.")
-        val role = Role.parse((asked["role"] as? JsonString)?.value)?.takeIf { it in Role.INVITABLE } ?: throw FixtureError("The role must be member or premium.")
-        val store = OwnerStore(database.db)
-        val user = store.findUserByEmail(email) ?: throw FixtureError("No account for that email.")
-        if (!store.changeRole(user.id, role, Clock.systemUTC().instant())) throw FixtureError("Only a member or premium account changes role.")
-        return obj("email" to user.email, "role" to role.wire)
-    }
-
     val makers = mapOf<String, () -> Map<String, Any?>>(
         "/test-only/member" to ::member,
         "/test-only/invite" to { invite(Role.MEMBER) },
         "/test-only/premium-invite" to { invite(Role.PREMIUM) },
     )
-    val server = HttpServer.create(InetSocketAddress(InetAddress.getByName("127.0.0.1"), FIXTURE_PORT), 0)
+    val server = testOnlyServer(database.db, makers, FIXTURE_PORT)
+    server.start()
+    Runtime.getRuntime().addShutdownHook(
+        Thread {
+            server.stop(0)
+            context.close()
+            database.close()
+        },
+    )
+    println("App-host fixture: the app on 127.0.0.1:$API_PORT, its test-only paths on 127.0.0.1:$FIXTURE_PORT.")
+}
+
+/** {"email","role"}: moves a member or premium account to the other role, as owner:role does. */
+fun changeRole(db: Db, body: ByteArray): Map<String, Any?> {
+    val asked = StrictJson.parse(body.toString(Charsets.UTF_8)) as? JsonObject ?: throw FixtureError("Send {\"email\",\"role\"}.")
+    val email = (asked["email"] as? JsonString)?.value ?: throw FixtureError("No email.")
+    val role = Role.parse((asked["role"] as? JsonString)?.value)?.takeIf { it in Role.INVITABLE } ?: throw FixtureError("The role must be member or premium.")
+    val store = OwnerStore(db)
+    val user = store.findUserByEmail(email) ?: throw FixtureError("No account for that email.")
+    if (!store.changeRole(user.id, role, Clock.systemUTC().instant())) throw FixtureError("Only a member or premium account changes role.")
+    return obj("email" to user.email, "role" to role.wire)
+}
+
+/** The fixture's own paths on 127.0.0.1:`port`, not started: the test app's callback, ROLE_PATH, and each of `makers` by its path. */
+fun testOnlyServer(db: Db, makers: Map<String, () -> Map<String, Any?>>, port: Int): HttpServer {
+    val server = HttpServer.create(InetSocketAddress(InetAddress.getByName("127.0.0.1"), port), 0)
     server.executor = Executors.newVirtualThreadPerTaskExecutor()
     server.createContext("/") { exchange ->
         exchange.use {
@@ -328,7 +342,7 @@ private fun appHost() {
                 exchange.requestMethod != "POST" || exchange.requestURI.rawQuery != null -> null
                 path == ROLE_PATH -> {
                     val body = exchange.requestBody.readAllBytes()
-                    ({ role(body) })
+                    ({ changeRole(db, body) })
                 }
                 else -> makers[path]
             }
@@ -345,15 +359,7 @@ private fun appHost() {
             if (body == null) exchange.sendResponseHeaders(500, -1) else respond(exchange, 200, "application/json", body)
         }
     }
-    server.start()
-    Runtime.getRuntime().addShutdownHook(
-        Thread {
-            server.stop(0)
-            context.close()
-            database.close()
-        },
-    )
-    println("App-host fixture: the app on 127.0.0.1:$API_PORT, its test-only paths on 127.0.0.1:$FIXTURE_PORT.")
+    return server
 }
 
 private fun respond(exchange: HttpExchange, status: Int, type: String, body: ByteArray) {

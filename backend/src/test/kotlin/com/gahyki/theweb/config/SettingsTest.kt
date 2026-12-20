@@ -304,9 +304,17 @@ class SettingsTest {
         val unset = load(valid)
         assertThat(listOf(unset.oidc, unset.oidcRefusal)).containsOnlyNulls()
         assertThat(read(valid).verdicts.filter { it.name in OidcSettings.NAMES }.map { it.state }).containsOnly(Verdict.State.UNSET)
+        // Empty or only whitespace is unset too, as when a paste didn't take.
+        val blanks = listOf("", " ", "\n", " \t\r\n")
+        for (blank in blanks) {
+            val env = valid + OidcSettings.NAMES.associateWith { blank }
+            val settings = load(env)
+            assertThat(listOf(settings.oidc, settings.oidcRefusal)).`as`(blank).containsOnlyNulls()
+            assertThat(read(env).verdicts.filter { it.name in OidcSettings.NAMES }.map { it.state }).`as`(blank).containsOnly(Verdict.State.UNSET)
+        }
         for (name in OidcSettings.NAMES) {
             val other = OidcSettings.NAMES.first { it != name }
-            for (env in listOf(valid + (name to oidc[name]!!), valid + (name to oidc[name]!!) + (other to ""))) {
+            for (env in listOf(valid + (name to oidc[name]!!)) + blanks.map { valid + (name to oidc[name]!!) + (other to it) }) {
                 val settings = load(env)
                 assertThat(settings.oidc).isNull()
                 assertThat(settings.signIn).isNotNull()
@@ -332,7 +340,7 @@ class SettingsTest {
             "[1]",
             clients(client(), client(id = "notes")) + " x",
             """[{"id":"archive","id":"notes","redirectUris":["https://a.example/cb"],"secretSha256":["$hash"]}]""",
-            clients(*Array(11) { client(id = "c$it") }),
+            clients(*Array(11) { client(id = "app-$it") }),
             clients(client() + ("extra" to true)),
             clients(obj("id" to "archive", "redirectUris" to listOf("https://a.example/cb"))),
             clients(client(id = "Archive")),
@@ -368,6 +376,11 @@ class SettingsTest {
             clients(client(hashes = listOf(7))),
         )
         val cases = keyCases.map { "OIDC_SIGNING_KEY" to it } + clientCases.map { "OIDC_CLIENTS" to it }
+        // No piece of any value: no client id, redirect URI, hash or key.
+        val pieces = listOf(
+            "archive", "Archive", "notes", "a".repeat(33), "a.example", "callback", TestEnv.ORIGIN,
+            hash.dropLast(1), OidcSettings.secretHash("b"), "PRIVATE KEY-----\nMII", "MIIEpAIBAAKCAQEA", TestKeys.signing.pem().lines()[1],
+        ) + (0..10).map { "app-$it" }
         for ((name, value) in cases) {
             val env = valid + oidc + (name to value)
             val settings = load(env)
@@ -377,9 +390,7 @@ class SettingsTest {
             val verdict = refusal(env, name)
             assertThat(verdict.effect).`as`(value).isEqualTo(Verdict.Effect.OIDC_OFF)
             assertThat(verdict.reason).`as`(value).isEqualTo(settings.oidcRefusal)
-            for (piece in listOf(value, hash, "a.example", "Archive", "PRIVATE KEY-----\nMII")) {
-                assertThat(verdict.toString()).`as`(value).doesNotContain(piece)
-            }
+            for (piece in pieces + value) assertThat(verdict.toString()).`as`(value).doesNotContain(piece)
         }
         // The longest redirect URI allowed is 512 characters.
         assertThat(load(valid + oidc + ("OIDC_CLIENTS" to clients(client(uris = listOf("https://a.example/" + "x".repeat(494)))))).oidc).isNotNull()

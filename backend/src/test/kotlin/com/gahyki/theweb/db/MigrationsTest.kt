@@ -52,7 +52,7 @@ class MigrationsTest {
     }
 
     @Test
-    fun `0006 adds three tables, changes no existing one, and ties each row to its user and session with cascades`() {
+    fun `0006 adds three tables, changes no existing one, ties each row to its user and session with cascades, and has the plan's indexes, unique hashes and createdAt default`() {
         val database = TestDatabase.fresh(5).also { databases.add(it) }
         fun columns() = database.jdbc.sql(
             """select "table_name", "column_name", "data_type", "is_nullable", "column_default" from information_schema.columns where "table_schema" = 'public' order by 1, 2""",
@@ -71,6 +71,24 @@ class MigrationsTest {
             Triple("\"oidcCode\"", "session", "c"), Triple("\"oidcCode\"", "\"user\"", "c"),
             Triple("\"oidcRefreshToken\"", "session", "c"), Triple("\"oidcRefreshToken\"", "\"user\"", "c"),
         )
+        val tables = listOf("oidcCode", "oidcRefreshToken", "oidcAccessToken")
+        val indexes = database.jdbc.sql("""select "indexname", "indexdef" from pg_indexes where "schemaname" = 'public' and "tablename" like 'oidc%'""")
+            .query { rows, _ -> rows.getString(1) to rows.getString(2) }.list().toMap()
+        fun index(table: String, column: String, name: String = "${table}_${column}_idx", kind: String = "INDEX") =
+            name to """CREATE $kind "$name" ON public."$table" USING btree ("$column")"""
+        val indexed = mapOf("oidcCode" to listOf("userId", "sessionId", "expiresAt")) +
+            listOf("oidcRefreshToken", "oidcAccessToken").associateWith { listOf("familyId", "userId", "sessionId", "expiresAt") }
+        val hashes = mapOf("oidcCode" to "codeHash", "oidcRefreshToken" to "tokenHash", "oidcAccessToken" to "tokenHash")
+        assertThat(indexes).isEqualTo(
+            indexed.flatMap { (table, columns) -> columns.map { index(table, it) } }.toMap() +
+                hashes.map { (table, column) -> index(table, column, "${table}_${column}_key", "UNIQUE INDEX") } +
+                tables.associate { "${it}_pkey" to """CREATE UNIQUE INDEX "${it}_pkey" ON public."$it" USING btree (id)""" },
+        )
+        val uniques = database.jdbc.sql(
+            """select conrelid::regclass::text, pg_get_constraintdef(oid) from pg_constraint where contype = 'u' and conrelid::regclass::text like '"oidc%'""",
+        ).query { rows, _ -> rows.getString(1) to rows.getString(2) }.list()
+        assertThat(uniques).containsExactlyInAnyOrderElementsOf(hashes.map { (table, column) -> "\"$table\"" to """UNIQUE ("$column")""" })
+        assertThat(after.filter { it[0] in tables && it[1] == "createdAt" }.map { it[4] }).containsExactly("CURRENT_TIMESTAMP", "CURRENT_TIMESTAMP", "CURRENT_TIMESTAMP")
         val text = Files.readString(Repo.root.resolve("db/migrations/0006_oidc.sql"))
         assertThat(text).startsWith("-- OpenID Connect").contains("Instant Rollback")
         assertThat(Regex("alter table").containsMatchIn(text)).isFalse()

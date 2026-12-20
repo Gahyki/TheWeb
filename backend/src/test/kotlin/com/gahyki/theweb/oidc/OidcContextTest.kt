@@ -88,7 +88,7 @@ class OidcContextTest {
     }
 
     @Test
-    fun `with OpenID Connect on, discovery holds exactly what a client library reads, and it and the keys answer with no database call, and HEAD on authorize is 404`() {
+    fun `with OpenID Connect on, discovery holds exactly what a client library reads, and it and the keys answer with no database call and no limit, and HEAD on authorize is 404`() {
         TestDatabase.fresh().use { database ->
             TestApp.start(TestEnv.signIn(database, OidcHarness.oidcEnv())).use { app ->
                 app.database.reset()
@@ -107,6 +107,10 @@ class OidcContextTest {
                 )
                 assertThat(app.client().get("/api/oauth2/jwks").status).isEqualTo(200)
                 assertThat(app.client().head("/api/oauth2/jwks").status).isEqualTo(200)
+                // From one address, many more calls than any limit takes.
+                val client = app.client()
+                val many = (1..150).flatMap { listOf(client.get("/api/oauth2/.well-known/openid-configuration"), client.get("/api/oauth2/jwks")) }
+                assertThat(many.map { it.status }).hasSize(300).containsOnly(200)
                 val head = app.client().head("/api/oauth2/authorize?" + "client_id=archive")
                 assertThat(head.status).isEqualTo(404)
                 assertThat(app.database.connections).isZero()

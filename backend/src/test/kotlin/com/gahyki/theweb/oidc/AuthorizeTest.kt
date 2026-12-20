@@ -76,6 +76,15 @@ class AuthorizeTest {
     }
 
     @Test
+    fun `response_mode=query, the one mode there is, still gives a code`() {
+        val who = harness.signedIn()
+        val answer = harness.authorize(harness.params() + ("response_mode" to "query"), who.cookie)
+        assertThat(answer.status).isEqualTo(302)
+        assertThat(harness.redirected(answer).keys).containsExactly("code", "state", "iss")
+        assertThat(codes(who.sessionId)).isEqualTo(1)
+    }
+
+    @Test
     fun `an unknown client, a redirect that isn't exactly the client's, or a query that can't be read is a fixed 400 page and never a redirect`() {
         val who = harness.signedIn()
         val good = harness.params()

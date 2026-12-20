@@ -368,7 +368,8 @@ object SettingsReader {
 
         /**
          * Both OpenID Connect settings or neither, like sign-in's, but a bad one turns only OpenID
-         * Connect off. It also needs sign-in on, since its routes read sessions.
+         * Connect off. It also needs sign-in on, since its routes read sessions. A value of only
+         * whitespace counts as unset, as an empty one does: a paste that didn't take.
          */
         fun readOidc(signIn: SignInSettings?): Pair<OidcSettings?, String?> {
             val names = OidcSettings.NAMES
@@ -377,10 +378,10 @@ object SettingsReader {
                 for (name in names) ok(name)
                 return null to garbledReason(garbledName)
             }
-            val present = names.filter { !env[it].isNullOrEmpty() }
-            val missing = names.filter { env[it].isNullOrEmpty() }
+            val present = names.filter { !env[it]?.jsTrim().isNullOrEmpty() }
+            val missing = names - present.toSet()
             if (present.isEmpty()) {
-                for (name in names) ok(name)
+                for (name in names) verdicts[name] = Verdict(name, Verdict.State.UNSET)
                 return null to null
             }
             if (missing.isNotEmpty()) {

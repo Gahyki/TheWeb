@@ -135,6 +135,20 @@ class SettingsCheckTest {
     }
 
     @Test
+    fun `an OpenID Connect setting exported empty or as only whitespace shows as unset, exactly as one not exported, never as ok`() {
+        val unset = run(production() - "OIDC_SIGNING_KEY" - "OIDC_CLIENTS")
+        val missingKey = run(production() - "OIDC_SIGNING_KEY")
+        listOf("", " ", "\n", " \t\r\n").forEachIndexed { index, blank ->
+            val both = run(production() + ("OIDC_SIGNING_KEY" to blank) + ("OIDC_CLIENTS" to blank))
+            assertThat(both.said).`as`("both blank $index").isEqualTo(unset.said).contains("  OIDC_SIGNING_KEY: unset", "  OIDC_CLIENTS: unset")
+            assertThat(both.code).isZero()
+            val key = run(production() + ("OIDC_SIGNING_KEY" to blank))
+            assertThat(key.said).`as`("key blank $index").isEqualTo(missingKey.said)
+            assertThat(key.code).isEqualTo(1)
+        }
+    }
+
+    @Test
     fun `counts values in the BETTER_AUTH_SECRETS form in each of the three places, and exits 1 on each`() {
         val envelope = SecretBox.ENVELOPE + "1$" + "ab".repeat(40)
         val box = SecretBox(site.secret)

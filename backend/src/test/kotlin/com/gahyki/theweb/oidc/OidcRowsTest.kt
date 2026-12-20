@@ -463,6 +463,33 @@ class OidcRowsTest {
     }
 
     @Test
+    fun `a code, an exchange, a refresh and a revoke each prune on their own, once the minute since the last prune is over`() {
+        val ownClock = MutableClock()
+        val pruning = rowsOn(database.dataSource, ownClock)
+        // Its clock never moves, so after this one prune it makes rows and prunes nothing.
+        val seeding = rowsOn(database.dataSource, MutableClock()).also { it.prune(ownClock.instant()) }
+        val who = signedIn()
+        fun stale() = seeding.createCode(grant(who), ownClock.instant().minus(Duration.ofHours(2)))
+        fun kept(code: String) =
+            database.jdbc.sql("""select count(*) from "oidcCode" where "codeHash" = ?""").param(OidcRows.hash(OidcRows.CODE, code)).query(Int::class.java).single() == 1
+        fun admit(row: Any) = Admission(row, who.expiresAt)
+        fun seeded() = (seeding.redeemCode(seeding.createCode(grant(who), ownClock.instant()), "archive", ownClock.instant(), ::admit) as Redeemed.Issued).tokens
+        val writes = listOf<Pair<String, () -> Unit>>(
+            "createCode" to { pruning.createCode(grant(who), ownClock.instant()) },
+            "redeemCode" to { pruning.redeemCode(seeding.createCode(grant(who), ownClock.instant()), "archive", ownClock.instant(), ::admit) as Redeemed.Issued },
+            "refresh" to { pruning.refresh(seeded().refreshToken, "archive", ownClock.instant(), ::admit) as Refreshed.Rotated },
+            "revoke" to { assertThat(pruning.revoke(seeded().accessToken, "archive", ownClock.instant())).isEqualTo(Revoked.FAMILY) },
+        )
+        for ((name, write) in writes) {
+            val old = stale()
+            assertThat(kept(old)).`as`(name).isTrue()
+            write()
+            assertThat(kept(old)).`as`(name).isFalse()
+            ownClock.advance(Duration.ofSeconds(60))
+        }
+    }
+
+    @Test
     fun `a used code outlives its 60 s by an hour, so a second use after a prune still revokes what the first issued`() {
         val ownClock = MutableClock()
         val pruning = rowsOn(database.dataSource, ownClock)

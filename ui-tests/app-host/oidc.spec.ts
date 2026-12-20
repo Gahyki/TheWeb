@@ -2,7 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { type APIRequestContext, expect, type Page } from "@playwright/test";
 import { CONTINUE_MESSAGES } from "../../src/ui/signIn/continue";
 import { waitForSunPhase } from "../helpers";
-import { API_PORT, APP, type Account, newMember, readTestApp, type TestApp } from "./accounts";
+import { API_PORT, APP, type Account, newInvite, newMember, readTestApp, type TestApp } from "./accounts";
 import { AFTER_TRANSITION, card, cards, expectLanding, keep, signIn, test } from "./appHost";
 
 const ISSUER = `${APP}/api/oauth2`;
@@ -170,6 +170,26 @@ test("a continue value authorize didn't write is refused: after signing in, its 
   await expect(dialog.getByRole("alert")).toHaveText(CONTINUE_MESSAGES.REFUSED);
   await expect(dialog.getByText(member.email, { exact: true })).toBeVisible();
   await expect(dialog.getByRole("button", { name: "Sign out" })).toBeVisible();
+  await expect(cards(page)).toHaveCount(0);
+  await expect(page).toHaveURL(`${APP}/sign-in`);
+});
+
+test("an invite inside an app's request goes with it unread: the sign-in form, not the invite's, then after signing in the refusal", async ({
+  page,
+  request,
+}) => {
+  const member = await newMember();
+  const invite = await newInvite();
+  const location = await detour(request, start(readTestApp()));
+  await page.goto(`${APP}${location}&invite=${invite.token}`);
+  await expect(page).toHaveURL(`${APP}/sign-in`);
+  await waitForSunPhase(page, "formed");
+  const dialog = page.getByRole("dialog", { name: "Sign in" });
+  await expect(dialog.getByLabel("Email")).toBeVisible();
+  await expect(page.getByRole("dialog", { name: "Create account" })).toHaveCount(0);
+  await signIn(page, member);
+
+  await expect(dialog.getByRole("alert")).toHaveText(CONTINUE_MESSAGES.REFUSED);
   await expect(cards(page)).toHaveCount(0);
   await expect(page).toHaveURL(`${APP}/sign-in`);
 });

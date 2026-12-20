@@ -266,6 +266,29 @@ class TokenTest {
     }
 
     @Test
+    fun `D4 true reuse revokes the whole family whatever scope it asks for`() {
+        val who = harness.signedIn()
+        val first = harness.issue(who)
+        val child = harness.tokensOf(harness.refresh(first.refresh))
+        val grandchild = harness.tokensOf(harness.refresh(child.refresh))
+        assertRefused(harness.refresh(first.refresh, scope = "openid"), 400, "invalid_grant")
+        assertRefused(harness.refresh(grandchild.refresh), 400, "invalid_grant")
+        assertThat(harness.userinfo(grandchild.access).status).isEqualTo(401)
+    }
+
+    @Test
+    fun `each refresh token, from the code or from a refresh, ends when its session does`() {
+        val who = harness.signedIn(lifetime = Duration.ofHours(5))
+        val sessionEnd = database.jdbc.sql("""select "expiresAt" from "session" where "id" = ?""").param(who.sessionId).query { r, _ -> r.getTimestamp(1).toInstant() }.single()
+        fun end(refreshToken: String) = database.jdbc.sql("""select "expiresAt" from "oidcRefreshToken" where "tokenHash" = ?""")
+            .param(OidcRows.hash(OidcRows.REFRESH, refreshToken)).query { r, _ -> r.getTimestamp(1).toInstant() }.single()
+        val first = harness.issue(who)
+        harness.later(Duration.ofMinutes(10))
+        val second = harness.tokensOf(harness.refresh(first.refresh))
+        assertThat(listOf(end(first.refresh), end(second.refresh))).containsExactly(sessionEnd, sessionEnd)
+    }
+
+    @Test
     fun `another client's refresh token is invalid_grant and changes nothing`() {
         val who = harness.signedIn()
         val tokens = harness.issue(who)

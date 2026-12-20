@@ -34,6 +34,18 @@ kotlin.target.compilations.named("testServer") {
     associateWith(kotlin.target.compilations.getByName("test"))
 }
 
+val testServerTest = tasks.register<Test>("testServerTest") {
+    description = "Runs the Playwright fixture's own tests."
+    group = "verification"
+    testClassesDirs = testServer.output.classesDirs
+    classpath = testServer.runtimeClasspath
+    shouldRunAfter(tasks.test)
+}
+
+tasks.check {
+    dependsOn(testServerTest)
+}
+
 dependencies {
     implementation(platform(libs.spring.boot.bom))
     implementation(libs.spring.boot.starter.webmvc)

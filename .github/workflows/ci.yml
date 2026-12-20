@@ -54,7 +54,7 @@ jobs:
         with:
           path: ~/.gradle/wrapper
           key: gradle-wrapper-${{ runner.os }}-${{ hashFiles('backend/gradle/wrapper/gradle-wrapper.properties') }}
-      # A build-file change restores the newest copy made with the same verification metadata; a metadata change starts empty.
+      # A build-file change restores the newest copy with the same verification metadata, from this branch first, then main; a metadata change starts it empty.
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.gradle/caches
@@ -99,7 +99,7 @@ jobs:
         with:
           path: ~/.gradle/wrapper
           key: gradle-wrapper-${{ runner.os }}-${{ hashFiles('backend/gradle/wrapper/gradle-wrapper.properties') }}
-      # A build-file change restores the newest copy made with the same verification metadata; a metadata change starts empty.
+      # A build-file change restores the newest copy with the same verification metadata, from this branch first, then main; a metadata change starts it empty.
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.gradle/caches

@@ -35,6 +35,8 @@ test("the backend jobs' Gradle cache starts empty when the verification metadata
     assert.ok(start >= 0, `ci.yml has a ${name} job`);
     const job = ci.slice(start, ci.indexOf("\n\n  ", start + 1));
     assert.doesNotMatch(job, /cache: gradle/, name);
+    // setup-java cached the JDK along with Gradle; it still does.
+    assert.match(job, /^\s+cache-jdk: true$/m, name);
     const restore = job.match(/^\s+restore-keys: (.+)$/m)?.[1] ?? "";
     assert.match(restore, /^gradle-\$\{\{ runner\.os \}\}-\$\{\{ hashFiles\('backend\/gradle\/verification-metadata\.xml'\) \}\}-$/, name);
     assert.ok(job.includes(`key: ${restore}$`), name);

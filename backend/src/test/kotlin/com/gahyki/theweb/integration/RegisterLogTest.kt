@@ -5,6 +5,7 @@ import com.gahyki.theweb.crypto.Totp
 import com.gahyki.theweb.db.toTimestamp
 import com.gahyki.theweb.invites.InviteBook
 import com.gahyki.theweb.registration.InviteRecord
+import com.gahyki.theweb.registration.NAMES
 import com.gahyki.theweb.support.Answer
 import com.gahyki.theweb.support.Fixtures
 import com.gahyki.theweb.support.MutableClock
@@ -44,7 +45,7 @@ class RegisterLogTest {
                     n += 1
                     val headers = linkedMapOf("Origin" to origin, "X-Forwarded-For" to (ip ?: "198.51.100.$n"))
                     if (userAgent != null) headers["User-Agent"] = userAgent
-                    return client.post("/api/auth/register/$step", body, headers)
+                    return client.post("/api/auth/register/$step", if (step == "check") body else body + NAMES, headers)
                 }
                 val password = "a member's long passphrase"
                 val step = { Totp.step(clock.millis()) }

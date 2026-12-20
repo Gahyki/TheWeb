@@ -19,6 +19,7 @@ import com.gahyki.theweb.mail.Alerts
 import com.gahyki.theweb.validation.ObjectSchema
 import com.gahyki.theweb.validation.Passwords
 import com.gahyki.theweb.validation.Patterns
+import com.gahyki.theweb.validation.personName
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import java.time.Clock
@@ -57,7 +58,7 @@ class RegistrationConfig {
     fun registerCheckRoute(registration: Registration): RouteSpec = route(registration, RegisterStep.CHECK, TOKEN_ONLY)
 
     @Bean
-    fun registerStartRoute(registration: Registration): RouteSpec = route(registration, RegisterStep.START, TOKEN_ONLY)
+    fun registerStartRoute(registration: Registration): RouteSpec = route(registration, RegisterStep.START, START_BODY)
 
     @Bean
     fun registerFinishRoute(registration: Registration): RouteSpec = route(registration, RegisterStep.FINISH, FINISH_BODY)
@@ -75,11 +76,20 @@ class RegistrationConfig {
     companion object {
         val TOKEN_ONLY: ObjectSchema = ObjectSchema.of { string("token", pattern = Patterns.INVITE_TOKEN) }
 
+        /** The names are checked here as well as at finish, so a bad one is refused before any setup. */
+        val START_BODY: ObjectSchema = ObjectSchema.of {
+            string("token", pattern = Patterns.INVITE_TOKEN)
+            personName("firstName")
+            personName("lastName")
+        }
+
         /** The 12-128 check stays the step's, after the invite's, as today; the cap only bounds what reaches it. */
         val FINISH_BODY: ObjectSchema = ObjectSchema.of {
             string("token", pattern = Patterns.INVITE_TOKEN)
             string("password", maxLength = PASSWORD_CAP) { if (Passwords.isAcceptableNew(it)) null else NEW_PASSWORD_REASON }
             string("code", pattern = Patterns.TOTP_CODE)
+            personName("firstName")
+            personName("lastName")
         }
 
         const val PASSWORD_CAP = 1024

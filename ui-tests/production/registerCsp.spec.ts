@@ -35,6 +35,8 @@ test("the registration draws its QR under the deployed CSP, from the page alone,
   await waitForSunPhase(page, "formed");
   await expect(page).toHaveURL("/sign-in");
   const dialog = page.getByRole("dialog", { name: "Create account" });
+  await dialog.getByLabel("First name", { exact: true }).fill("Ada");
+  await dialog.getByLabel("Last name", { exact: true }).fill("Lovelace");
   await dialog.getByLabel("Password", { exact: true }).fill(PASSWORD);
   await dialog.getByLabel("Repeat password").fill(PASSWORD);
   await dialog.getByRole("button", { name: "Continue" }).click();

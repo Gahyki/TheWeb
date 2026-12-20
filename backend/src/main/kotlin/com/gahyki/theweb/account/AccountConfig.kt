@@ -14,6 +14,9 @@ class AccountConfig {
     fun accountCheck(settings: Settings, db: Db, clock: Clock): AccountCheck = AccountCheck(settings, db, clock)
 
     @Bean
+    fun ownAccountRows(db: Db): OwnAccountRows = OwnAccountRows(db)
+
+    @Bean
     fun appContract(): AppContract = AppContract.current
 
     @Bean

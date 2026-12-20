@@ -10,16 +10,20 @@ import {
   useRef,
   useState,
 } from "react";
-import { type AccountRole, ROLE_LABELS } from "../../contract/registration.js";
+import { type AccountRole, DELETE_CONFIRM, ROLE_LABELS } from "../../contract/registration.js";
 import { signInBeside, useSiteStore } from "../../state/store";
 import { fieldClasses, labelClasses, submitClasses } from "../fields";
 import { AccountDisclosure } from "../landing/AccountDisclosure";
+import { AccountSettings } from "../landing/AccountSettings";
 import { LandingCards } from "../landing/LandingCards";
 import { Reveal } from "../Reveal";
 import { PasswordField } from "./PasswordField";
-import { createSignIn, MESSAGES, type SignInState } from "./signIn";
+import { createSignIn, MESSAGES, type SignInState, signedInAs } from "./signIn";
 
 type Step = { step: string };
+
+/** The landing's Settings refusing a word other than DELETE_CONFIRM. */
+const CONFIRM_REFUSED = `Type ${DELETE_CONFIRM} to confirm.`;
 
 /** The longest the app host holds the form for /api/me; a later answer with an account still goes on to the landing. */
 const CHECK_WAIT_SECONDS = 5;
@@ -110,12 +114,13 @@ export function useStepFocus<S extends Step>({
       }
       return;
     }
-    if (moved || late) {
+    // A step that comes back with a refused field, as a registration's names or password from its code step, starts on it.
+    const refused = invalid ? root.querySelector<HTMLInputElement>(`[name="${invalid}"]`) : null;
+    if ((moved || late) && !(moved && refused)) {
       first?.focus();
-    } else if (invalid && !activitySinceRun.current) {
-      const field = root.querySelector<HTMLInputElement>(`[name="${invalid}"]`);
-      field?.focus();
-      field?.select();
+    } else if (refused && (moved || !activitySinceRun.current)) {
+      refused.focus();
+      refused.select();
     }
   }, [state, invalid, rootRef, firstControl, activitySinceRun, opener]);
 
@@ -275,6 +280,7 @@ export function StatusLines({
   error,
   errorId,
   errorRef,
+  alertKey,
   spacing = "",
 }: {
   shown: boolean;
@@ -282,6 +288,8 @@ export function StatusLines({
   error: string | undefined;
   errorId: string;
   errorRef: RefObject<HTMLParagraphElement | null>;
+  /** A new one mounts the alert again, so the same error is read again. */
+  alertKey?: number;
   spacing?: string;
 }) {
   const large = useSiteStore((state) => state.isMobile);
@@ -292,7 +300,7 @@ export function StatusLines({
         {status}
       </p>
       {error && (
-        <p ref={errorRef} id={errorId} className={`${line} text-red-200/80`} role="alert">
+        <p key={alertKey} ref={errorRef} id={errorId} className={`${line} text-red-200/80`} role="alert">
           {error}
         </p>
       )}
@@ -302,9 +310,7 @@ export function StatusLines({
 
 /** A step's state without its error, invalid field, or notice. */
 function withoutMessages(state: SignInState): SignInState {
-  return state.step === "signedIn"
-    ? { step: state.step, email: state.email, role: state.role, menu: state.menu }
-    : { step: state.step };
+  return state.step === "signedIn" ? signedInAs(state) : { step: state.step };
 }
 
 /** The app host's landing, which takes over once signed in. */
@@ -330,11 +336,12 @@ function firstControl(root: HTMLElement | null) {
   );
 }
 
-/** Who is signed in, then Sign out, which reads the email. */
+/** Who is signed in, then Sign out, which reads the email. Off the landing it says "Signed in"; on the landing's Account tab the name, once set, stands above the email. */
 function SignedIn({
   email,
   role,
   roleShown,
+  name,
   emailId,
   describedBy,
   busy,
@@ -343,20 +350,20 @@ function SignedIn({
   email: string;
   role: AccountRole;
   roleShown: boolean;
+  /** The landing's: "" while unset. */
+  name?: string;
   emailId: string;
   describedBy: string | undefined;
   busy: boolean;
   onSignOut: () => void;
 }) {
   const large = useSiteStore((state) => state.isMobile);
+  const value = `font-light normal-case tracking-normal text-white wrap-anywhere ${large ? "text-base" : "text-sm"}`;
   return (
     <div className={`flex flex-col ${large ? "gap-4" : "gap-3"}`}>
       <div className={labelClasses(large)}>
-        <p>Signed in</p>
-        <p
-          id={emailId}
-          className={`font-light normal-case tracking-normal text-white wrap-anywhere ${large ? "text-base" : "text-sm"}`}
-        >
+        {name === undefined ? <p>Signed in</p> : name !== "" && <p className={value}>{name}</p>}
+        <p id={emailId} className={value}>
           {email}
         </p>
         {roleShown && <p>{ROLE_LABELS[role]}</p>}
@@ -411,6 +418,8 @@ export default function SignInDialog({
   const instead = account ? landing?.instead : undefined;
   const error = state.error ?? (instead && "error" in instead ? instead.error : undefined);
   const wasSignedIn = useRef(false);
+  // Each refusal of the typed word mounts the alert again, so a repeat is read again; a flow's refusal gets that from `run`.
+  const [confirmRefusals, setConfirmRefusals] = useState(0);
 
   useEffect(() => {
     // From a registration, the new account's form shows even over another session, which its sign-in replaces.
@@ -506,32 +515,75 @@ export default function SignInDialog({
   const codeDescribed = error === MESSAGES.CODE_SHAPE ? errorId : described ? `${described} ${hintId}` : hintId;
 
   const signOut = () => void run(() => flow.signOut(), "Signing out…");
+  const saveName = (first: string, last: string) => void run(() => flow.saveName(first, last), "Saving…");
+  const deleteAccount = () =>
+    void run(async () => {
+      const next = await flow.deleteAccount();
+      // The form doesn't offer the email of an account that is gone.
+      if (next.step === "password" && next.notice === MESSAGES.ACCOUNT_DELETED) {
+        setEmail("");
+      }
+      return next;
+    }, "Deleting the account…");
+  // The panel checks the typed word itself; its refusal shows as the flow's do.
+  const refuseConfirm = () => {
+    setConfirmRefusals((count) => count + 1);
+    setState((was) => (was.step === "signedIn" ? { ...signedInAs(was), error: CONFIRM_REFUSED, invalid: "confirm" } : was));
+  };
+  const dropConfirmRefusal = () =>
+    setState((was) => (was.step === "signedIn" && was.invalid === "confirm" ? withoutMessages(was) : was));
+  // With no request out, a close or a tab change drops Settings' fields and confirmation, and so a refusal that marked one.
+  const dropFieldRefusal = useCallback(
+    () => setState((was) => (was.step === "signedIn" && was.invalid ? withoutMessages(was) : was)),
+    [setState],
+  );
   // On the landing, the account sits behind the Account button, and the column holds the cards.
   const onLanding = landing !== undefined && account !== null && instead === undefined;
 
   return (
     <>
       {onLanding && (
-        <AccountDisclosure shown={shown} error={error}>
-          <SignedIn
-            email={account.email}
-            role={account.role}
-            roleShown
-            emailId={emailId}
-            describedBy={described}
-            busy={busy}
-            onSignOut={signOut}
-          />
-          {/* Under Sign out, with no gap while empty. */}
-          <StatusLines
-            shown={shown}
-            status={progress}
-            error={error}
-            errorId={errorId}
-            errorRef={errorRef}
-            spacing="pt-3 empty:pt-0"
-          />
-        </AccountDisclosure>
+        <AccountDisclosure
+          shown={shown}
+          error={error}
+          busy={busy}
+          onSettled={dropFieldRefusal}
+          account={
+            <SignedIn
+              email={account.email}
+              role={account.role}
+              roleShown
+              name={account.firstName && account.lastName ? `${account.firstName} ${account.lastName}` : ""}
+              emailId={emailId}
+              describedBy={described}
+              busy={busy}
+              onSignOut={signOut}
+            />
+          }
+          settings={
+            <AccountSettings
+              account={account}
+              busy={busy}
+              errorId={errorId}
+              onSave={saveName}
+              onDelete={deleteAccount}
+              onRefuse={refuseConfirm}
+              onCancel={dropConfirmRefusal}
+            />
+          }
+          status={
+            // Under both tabs, with no gap while empty.
+            <StatusLines
+              shown={shown}
+              status={progress ?? account.notice}
+              error={error}
+              errorId={errorId}
+              errorRef={errorRef}
+              alertKey={confirmRefusals}
+              spacing="pt-3 empty:pt-0"
+            />
+          }
+        />
       )}
       <DialogColumn
         label={onLanding ? undefined : "Sign in"}

@@ -2,7 +2,11 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import {
+  ACCOUNT_DELETE_PATH,
+  ACCOUNT_NAME_PATH,
   ACCOUNT_ROLES,
+  canDeleteSelf,
+  DELETE_CONFIRM,
   INVITE_DAYS,
   INVITE_FRAGMENT,
   INVITE_ROLES,
@@ -10,6 +14,7 @@ import {
   INVITE_TTL_MS,
   INVITE_WRONG_CODES,
   inviteLink,
+  NAME_MAX_LENGTH,
   PASSWORD_MAX_LENGTH,
   PASSWORD_MIN_LENGTH,
   readInviteFragment,
@@ -37,6 +42,9 @@ type Contract = {
   totpIssuer: string;
   inviteFragment: string;
   paths: { check: string; start: string; finish: string };
+  nameMaxLength: number;
+  accountPaths: { name: string; delete: string };
+  deleteConfirm: string;
   errors: Record<string, { status: number; message: string }>;
 };
 
@@ -65,6 +73,17 @@ test("the page's registration contract holds the backend's values", () => {
     { check: REGISTER_CHECK_PATH, start: REGISTER_START_PATH, finish: REGISTER_FINISH_PATH },
     contract.paths,
   );
+  assert.equal(NAME_MAX_LENGTH, contract.nameMaxLength);
+  assert.deepEqual({ name: ACCOUNT_NAME_PATH, delete: ACCOUNT_DELETE_PATH }, contract.accountPaths);
+  assert.equal(DELETE_CONFIRM, contract.deleteConfirm);
+});
+
+test("only the roles an invite gives may delete themselves", () => {
+  assert.deepEqual(
+    ACCOUNT_ROLES.filter((role) => canDeleteSelf(role)),
+    [...INVITE_ROLES],
+  );
+  assert.equal(canDeleteSelf("owner"), false);
 });
 
 test("every refusal the page names has the backend's status and message", () => {

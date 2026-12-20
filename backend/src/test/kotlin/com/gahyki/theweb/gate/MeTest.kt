@@ -1,6 +1,7 @@
 package com.gahyki.theweb.gate
 
 import com.gahyki.theweb.crypto.CookieSigner
+import com.gahyki.theweb.json.JsonWriter
 import com.gahyki.theweb.support.LogCapture
 import com.gahyki.theweb.support.TestApp
 import com.gahyki.theweb.support.TestDatabase
@@ -34,9 +35,9 @@ class MeTest {
         val member = "member@example.com"
         val premium = "premium@example.com"
         val cases = listOf(
-            Accounts.Case("owner", owner) to """{"email":"$owner","role":"owner","menu":$sandboxMenu}""",
-            Accounts.Case("member", member) to """{"email":"$member","role":"member","menu":$sandboxMenu}""",
-            Accounts.Case("premium", premium) to """{"email":"$premium","role":"premium","menu":$sandboxMenu}""",
+            Accounts.Case("owner", owner) to """{"email":"$owner","role":"owner","firstName":null,"lastName":null,"menu":$sandboxMenu}""",
+            Accounts.Case("member", member) to """{"email":"$member","role":"member","firstName":null,"lastName":null,"menu":$sandboxMenu}""",
+            Accounts.Case("premium", premium) to """{"email":"$premium","role":"premium","firstName":null,"lastName":null,"menu":$sandboxMenu}""",
             Accounts.Case("owner", other) to "not_allowed",
             Accounts.Case("member", owner) to "not_allowed",
             Accounts.Case("premium", owner) to "not_allowed",
@@ -115,6 +116,41 @@ class MeTest {
         }
         val noSuchSession = me("better-auth.session_token=${CookieSigner(TestEnv.SECRET).sign("no-such-token")}")
         assertThat(noSuchSession.status).isEqualTo(401)
+    }
+
+    @Test
+    fun `the names come after the role and before the menu, each a string once set and null until then`() {
+        val email = "named@example.com"
+        val cookie = accounts.signedIn(Accounts.Case("member", email))
+        fun set(first: String?, last: String?) {
+            database.jdbc.sql("""update "user" set "firstName" = ?, "lastName" = ? where "email" = ?""").params(listOf(first, last, email)).update()
+        }
+        for ((first, last) in listOf("Ada" to "Lovelace", "Zo\u00eb \"Z\"" to null, null to "Only")) {
+            set(first, last)
+            val expected = "{\"email\":\"$email\",\"role\":\"member\",\"firstName\":${JsonWriter.write(first)},\"lastName\":${JsonWriter.write(last)},\"menu\":$sandboxMenu}"
+            assertThat(me(cookie).text).`as`("$first $last").isEqualTo(expected)
+        }
+    }
+
+    @Test
+    fun `on a database without 0007_user_names, the gate still opens pages and api me alone is unavailable, logged by the account's id`() {
+        TestDatabase.fresh(6).use { early ->
+            SandboxBuild.create().use { build ->
+                GateSetup.with(build.app, build.sandbox) { TestApp.start(Accounts.env(early), WithGateSetup::class.java) }.use { app ->
+                    val email = "before-names@example.com"
+                    val session = Accounts(early, app).signedIn(Accounts.Case("member", email))
+                    val id = early.jdbc.sql("""select "id" from "user" where "email" = ?""").param(email).query(String::class.java).single()
+                    LogCapture().use { logs ->
+                        val answer = app.client().get("/api/me", mapOf("Cookie" to session))
+                        assertThat(answer.status).isEqualTo(503)
+                        assertThat(answer.text).isEqualTo("""{"error":"Sign-in is temporarily unavailable.","code":"unavailable"}""")
+                        assertThat(get(app, "/", cookie(session)).text).isEqualTo(LANDING)
+                        assertThat(get(app, "/sandbox", cookie(session)).text).isEqualTo(PAGE)
+                        assertThat(logs.lines.filter { it.startsWith("Name read failed.") }).singleElement().matches { id in it && email !in it }
+                    }
+                }
+            }
+        }
     }
 
     @Test

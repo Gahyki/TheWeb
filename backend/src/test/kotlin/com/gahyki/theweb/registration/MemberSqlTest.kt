@@ -54,4 +54,22 @@ class MemberSqlTest {
             assertThat(database.jdbc.sql("""select count(*) from "session" where "token" = ?""").param(ownerSession).query(Int::class.java).single()).isEqualTo(1)
         }
     }
+
+    @Test
+    fun `a member's own deletion leaves nothing for the docs' SQL to remove, and the owner's rows stay`() {
+        val remove = sql("""delete from "user" where [^`]*""")
+        val role = sql("""select "role" from "user" where [^`]*""")
+        for ((email, accountRole) in listOf("self-delete@example.com" to Role.MEMBER, "self-delete-premium@example.com" to Role.PREMIUM)) {
+            harness.register(email, role = accountRole)
+            val id = database.jdbc.sql("""select "id" from "user" where "email" = ?""").param(email).query(String::class.java).single()
+            val cookie = harness.fixtures.sessionCookie(harness.fixtures.session(id, createdAt = harness.clock.instant()))
+            harness.fixtures.session(id, createdAt = harness.clock.instant())
+            val ownerSession = harness.fixtures.session(harness.owner.id, createdAt = harness.clock.instant())
+            assertThat(harness.post("/account/delete", mapOf("confirm" to "delete"), cookie = cookie).status).isEqualTo(200)
+            assertThat(database.jdbc.sql(role.replace("someone@example.com", email)).query(String::class.java).list()).isEmpty()
+            assertThat(run(remove, email)).isZero()
+            for (table in listOf("session", "account", "twoFactor")) assertThat(count(table, id)).`as`(table).isZero()
+            assertThat(database.jdbc.sql("""select count(*) from "session" where "token" = ?""").param(ownerSession).query(Int::class.java).single()).isEqualTo(1)
+        }
+    }
 }

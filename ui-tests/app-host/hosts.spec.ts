@@ -234,5 +234,16 @@ test("as in vercel.json, the app host sends the resume's pages to the site, and 
   expect((await at(SITE, "/api/auth/get-session")).status()).toBe(404);
   expect((await at(SITE, "/api/auth/sign-in/email", "POST")).status()).toBe(404);
   expect((await at(SITE, "/api/me")).status()).toBe(404);
+  // The account's own routes: on the app host, the guard refuses a JSON POST without the page's Origin; the site has none.
+  for (const path of ["/api/auth/account/name", "/api/auth/account/delete"]) {
+    const post = (host: string) =>
+      request.post(`http://127.0.0.1:${PREVIEW_PORT}${path}`, {
+        headers: { host: new URL(host).host, "content-type": "application/json" },
+        data: "{}",
+        maxRedirects: 0,
+      });
+    expect((await post(APP)).status(), path).toBe(403);
+    expect((await post(SITE)).status(), path).toBe(404);
+  }
   expect((await at(SITE, "/api/health")).status()).toBe(200);
 });

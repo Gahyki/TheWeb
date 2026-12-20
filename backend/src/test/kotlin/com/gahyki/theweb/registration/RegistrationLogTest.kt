@@ -44,9 +44,10 @@ class RegistrationLogTest {
 
     private fun row(path: String, status: Int, code: String?, kind: EventKind, account: Role? = null) = listOf(path, status, code, account, kind)
 
-    private fun text(role: Role, at: String, email: String, ip: String, userAgent: String) =
+    private fun text(role: Role, at: String, email: String, ip: String, userAgent: String, name: String = "\"$FIRST_NAME $LAST_NAME\"") =
         "A $role account was registered with an invite at $at. If you didn't send that invite, remove the account:" +
-            " see Members in docs/owner-sign-in.md.\n\nEmail (from the invite): $email\n\nIP: $ip\nUser agent (sent by the client): $userAgent"
+            " see Members in docs/owner-sign-in.md.\n\nEmail (from the invite): $email" +
+            "\n\nName (sent by the client): $name\nIP: $ip\nUser agent (sent by the client): $userAgent"
 
     @Test
     fun `own rows for answers past a valid invite, counted rows for the rest, and the account only on a registration`() {
@@ -130,7 +131,7 @@ class RegistrationLogTest {
             "POST",
             "/api/auth/register/finish",
             listOf("Host: 127.0.0.1", "Content-Type: application/json", "Origin: ${TestEnv.ORIGIN}"),
-            JsonWriter.write(mapOf("token" to three.token, "password" to MEMBER_PASSWORD, "code" to harness.code(threeUri))).toByteArray(),
+            JsonWriter.write(mapOf("token" to three.token, "password" to MEMBER_PASSWORD, "code" to harness.code(threeUri)) + NAMES).toByteArray(),
         )
         assertThat(raw.status).isEqualTo(200)
         val at = "2026-12-15T10:20:00.000Z"
@@ -143,6 +144,18 @@ class RegistrationLogTest {
         assertThat(harness.mailer.sent.map { it.to }).allMatch { it == alerts.recipient }
         assertThat(harness.mailer.sent.map { it.replyTo }).allMatch { it == null }
         assertThat(harness.rateLimitKeys()).noneMatch { it.startsWith("sign-in-log|") }
+    }
+
+    @Test
+    fun `the alert names the account as stored, quoted as the client's text, after the email and before the IP`() {
+        harness.clock.set(Instant.parse("2026-12-15T10:40:00Z"))
+        val created = harness.invite("named@example.com")
+        val uri = harness.startSetup(created.token)
+        val names = mapOf("firstName" to "  Zoe\u0308 ", "lastName" to "\"O\u2019Brien\"\u00a0")
+        assertThat(harness.finish(created.token, MEMBER_PASSWORD, harness.code(uri), ip = "198.51.100.170", userAgent = "ua", names = names).status).isEqualTo(200)
+        assertThat(harness.mailer.sent.map { it.text }).containsExactly(
+            text(Role.MEMBER, "2026-12-15T10:40:00.000Z", "named@example.com", "198.51.100.170", "\"ua\"", name = "\"Zo\u00eb \\\"O'Brien\\\"\""),
+        )
     }
 
     @Test

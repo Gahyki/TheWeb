@@ -38,7 +38,7 @@ class MigrationsTest {
     fun `files are read in code-unit name order, the same as the bundled copy`() {
         assertThat(files.map { it.name }).containsExactly(
             "0001_better_auth.sql", "0002_auth_events.sql", "0003_user_role.sql", "0004_premium_role.sql", "0005_totp_last_step.sql",
-            "0006_oidc.sql",
+            "0006_oidc.sql", "0007_user_names.sql",
         )
         assertThat(Migrations.bundled()).isEqualTo(files)
     }
@@ -92,6 +92,36 @@ class MigrationsTest {
         val text = Files.readString(Repo.root.resolve("db/migrations/0006_oidc.sql"))
         assertThat(text).startsWith("-- OpenID Connect").contains("Instant Rollback")
         assertThat(Regex("alter table").containsMatchIn(text)).isFalse()
+    }
+
+    @Test
+    fun `0007_user_names is exactly the plan's`() {
+        assertThat(Files.readString(Repo.root.resolve("db/migrations/0007_user_names.sql"))).isEqualTo(
+            "-- An account's first and last name, which registration asks for and Settings changes; never unique, never an identifier." +
+                " Nullable: older code ignores them, and the owner and earlier accounts have none until they set one.\n" +
+                "alter table \"user\" add column \"firstName\" text, add column \"lastName\" text;\n",
+        )
+    }
+
+    @Test
+    fun `0007_user_names gives every account, the owner's too, no name until it sets one`() {
+        val database = migratedTo(6)
+        database.jdbc.sql("""insert into "user" ("id", "name", "email", "emailVerified", "role") values ('owner', 'Owner', 'owner@example.com', true, 'owner')""").update()
+        assertThat(connect(database) { Migrator(it).migrate(files) }).containsExactly("0007_user_names.sql")
+        assertThat(database.jdbc.sql("""select "firstName", "lastName" from "user"""").query { rows, _ -> rows.getString(1) to rows.getString(2) }.single())
+            .isEqualTo(null to null)
+    }
+
+    @Test
+    fun `a database with 0007_user_names but not 0006_oidc is told to migrate and then gets 0006_oidc`() {
+        val database = migratedTo(5)
+        val names = files.single { it.name == "0007_user_names.sql" }
+        database.migrate(listOf(names))
+        database.jdbc.sql("""insert into "schemaMigration" ("name") values (?)""").param(names.name).update()
+        assertThat(connect(database) { MigrationCheck.problem(it, files) })
+            .isEqualTo("The database is missing a migration; run npm run db:migrate.\n\nNot applied yet: 0006_oidc.sql.")
+        assertThat(connect(database) { Migrator(it).migrate(files) }).containsExactly("0006_oidc.sql")
+        assertThat(ledger(database)).isEqualTo(files.map { it.name })
     }
 
     @Test
@@ -172,7 +202,7 @@ class MigrationsTest {
     fun `at 0003 the check lists the files not applied yet`() {
         val database = migratedTo(3)
         assertThat(connect(database) { MigrationCheck.problem(it, files) })
-            .isEqualTo("The database is missing a migration; run npm run db:migrate.\n\nNot applied yet: 0004_premium_role.sql, 0005_totp_last_step.sql, 0006_oidc.sql.")
+            .isEqualTo("The database is missing a migration; run npm run db:migrate.\n\nNot applied yet: 0004_premium_role.sql, 0005_totp_last_step.sql, 0006_oidc.sql, 0007_user_names.sql.")
         val bare = TestDatabase.fresh().also { databases.add(it) }
         assertThat(connect(bare) { MigrationCheck.unapplied(it, files) }).isEmpty()
     }

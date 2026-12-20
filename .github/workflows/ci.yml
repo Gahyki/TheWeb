@@ -50,14 +50,16 @@ jobs:
         with:
           distribution: temurin
           java-version: 25
-      # A change to the build files restores the newest older copy; verification still checks every artifact in it.
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: |
-            ~/.gradle/caches
-            ~/.gradle/wrapper
-          key: gradle-${{ runner.os }}-${{ hashFiles('backend/*.gradle.kts', 'backend/gradle/libs.versions.toml', 'backend/gradle/verification-metadata.xml', 'backend/gradle/wrapper/gradle-wrapper.properties') }}
-          restore-keys: gradle-${{ runner.os }}-
+          path: ~/.gradle/wrapper
+          key: gradle-wrapper-${{ runner.os }}-${{ hashFiles('backend/gradle/wrapper/gradle-wrapper.properties') }}
+      # A build-file change restores the newest copy made with the same verification metadata; a metadata change starts empty.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.gradle/caches
+          key: gradle-${{ runner.os }}-${{ hashFiles('backend/gradle/verification-metadata.xml') }}-${{ hashFiles('backend/*.gradle.kts', 'backend/gradle/libs.versions.toml', 'backend/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: gradle-${{ runner.os }}-${{ hashFiles('backend/gradle/verification-metadata.xml') }}-
       # The database tests make their own databases on this server; with CI set they fail rather than skip without it.
       - name: Start Postgres
         timeout-minutes: 3
@@ -93,14 +95,16 @@ jobs:
         with:
           distribution: temurin
           java-version: 25
-      # A change to the build files restores the newest older copy; verification still checks every artifact in it.
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: |
-            ~/.gradle/caches
-            ~/.gradle/wrapper
-          key: gradle-${{ runner.os }}-${{ hashFiles('backend/*.gradle.kts', 'backend/gradle/libs.versions.toml', 'backend/gradle/verification-metadata.xml', 'backend/gradle/wrapper/gradle-wrapper.properties') }}
-          restore-keys: gradle-${{ runner.os }}-
+          path: ~/.gradle/wrapper
+          key: gradle-wrapper-${{ runner.os }}-${{ hashFiles('backend/gradle/wrapper/gradle-wrapper.properties') }}
+      # A build-file change restores the newest copy made with the same verification metadata; a metadata change starts empty.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.gradle/caches
+          key: gradle-${{ runner.os }}-${{ hashFiles('backend/gradle/verification-metadata.xml') }}-${{ hashFiles('backend/*.gradle.kts', 'backend/gradle/libs.versions.toml', 'backend/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: gradle-${{ runner.os }}-${{ hashFiles('backend/gradle/verification-metadata.xml') }}-
       # package.json's build:api, without Node, which this job doesn't set up.
       - run: backend/gradlew -p backend --no-daemon bootJar installDist installTestServer
       - run: tar -cf backend-build.tar backend/build/libs/theweb.jar backend/build/install/theweb backend/build/test-server/lib

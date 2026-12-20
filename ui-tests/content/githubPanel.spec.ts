@@ -7,6 +7,6 @@ test("the repo card and the profile link keep a focus outline under forced color
   await page.goto("/github");
   await expectContentShown(page, "mars");
   const panel = page.locator('[data-section="mars"]');
-  await expectOutlineOnFocus(panel.getByRole("link", { name: /^space\b/ }));
+  await expectOutlineOnFocus(panel.getByRole("link", { name: /^TheWeb\b/ }));
   await expectOutlineOnFocus(panel.getByRole("link", { name: /github\.com\/Gahyki/ }));
 });

@@ -201,6 +201,20 @@
       }
     },
     {
+      "source": "/api/oauth2/(.*)",
+      "has": [
+        {
+          "type": "host",
+          "value": {
+            "eq": "app.gahyki.com"
+          }
+        }
+      ],
+      "destination": {
+        "service": "api"
+      }
+    },
+    {
       "source": "/api/me",
       "has": [
         {

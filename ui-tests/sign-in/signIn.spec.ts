@@ -936,3 +936,9 @@ test.describe("a short, narrow window, like a desktop zoomed to 300-400%", () =>
     });
   }
 });
+
+test("off the app host, /sign-in leaves a #continue= fragment in the address: only the app host's page takes an app's request", async ({ page }) => {
+  await page.goto("/sign-in#continue=response_type=code");
+  await waitForSunPhase(page, "formed");
+  await expect(page).toHaveURL(/\/sign-in#continue=response_type=code$/);
+});

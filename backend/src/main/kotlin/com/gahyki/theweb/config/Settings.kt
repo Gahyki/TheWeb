@@ -42,6 +42,10 @@ data class Settings internal constructor(
     val smtp: Smtp?,
     val contactTo: String,
     val alertTo: String,
+    /** Null while OpenID Connect is off: either variable unset or bad, or sign-in off. */
+    val oidc: OidcSettings?,
+    /** Why OpenID Connect is off when some of its settings were given; null when on or simply unset. */
+    val oidcRefusal: String?,
 ) {
     fun hostAllowed(host: String, port: Int?): Boolean = allowedHosts.any { it.matches(host, port) }
 
@@ -52,12 +56,13 @@ data class Settings internal constructor(
             "contact mail " + if (smtp != null) "on" else "off",
             "age " + if (birthMonth != null) "on" else "off",
             "GitHub token " + if (githubToken != null) "set" else "unset",
+            "OpenID Connect " + if (oidc != null) "on" else "off",
         )
         return "Started: ${parts.joinToString(", ")}."
     }
 
     override fun toString(): String =
-        "Settings(host=$host, port=$port, trustProxyHops=$trustProxyHops, signIn=${signIn != null}, smtp=${smtp != null})"
+        "Settings(host=$host, port=$port, trustProxyHops=$trustProxyHops, signIn=${signIn != null}, smtp=${smtp != null}, oidc=${oidc != null})"
 
     companion object {
         /** Node's default header block, which Tomcat's 8 KiB default would undercut. */
@@ -82,7 +87,7 @@ data class Settings internal constructor(
 data class Verdict(val name: String, val state: State, val reason: String? = null, val effect: Effect? = null) {
     enum class State { OK, UNSET, REFUSED }
 
-    enum class Effect { SIGN_IN_OFF, STOPS_START }
+    enum class Effect { SIGN_IN_OFF, OIDC_OFF, STOPS_START }
 
     override fun toString(): String = when (state) {
         State.OK -> "$name: ok"
@@ -103,6 +108,7 @@ object SettingsReader {
         "SMTP_HOST", "SMTP_PORT", "SMTP_SECURE", "SMTP_USER", "SMTP_PASSWORD", "CONTACT_FROM", "CONTACT_TO", "ALERT_TO",
         "BETTER_AUTH_URL", "BETTER_AUTH_SECRET", "DATABASE_URL", "AUTH_OWNER_EMAIL",
         "BETTER_AUTH_SECRETS", "BETTER_AUTH_TRUSTED_ORIGINS",
+        "OIDC_SIGNING_KEY", "OIDC_CLIENTS",
     )
     private val SIGN_IN_NAMES = AuthSettings.NAMES + listOf("BETTER_AUTH_SECRETS", "BETTER_AUTH_TRUSTED_ORIGINS")
     private val DIGITS = Regex("[0-9]+")
@@ -135,6 +141,10 @@ object SettingsReader {
             verdicts[name] = Verdict(name, Verdict.State.REFUSED, reason, Verdict.Effect.SIGN_IN_OFF)
         }
 
+        fun oidcOff(name: String, reason: String) {
+            verdicts[name] = Verdict(name, Verdict.State.REFUSED, reason, Verdict.Effect.OIDC_OFF)
+        }
+
         /** A value that lost a character on its way in: the JDK reads the environment in the process's locale. */
         fun garbled(name: String): Boolean = env[name]?.contains(REPLACEMENT) == true
 
@@ -154,7 +164,11 @@ object SettingsReader {
         fun read(): Reading {
             for (name in NAMES) {
                 if (garbled(name)) {
-                    if (name in SIGN_IN_NAMES) off(name, garbledReason(name)) else stop(name, garbledReason(name))
+                    when (name) {
+                        in SIGN_IN_NAMES -> off(name, garbledReason(name))
+                        in OidcSettings.NAMES -> oidcOff(name, garbledReason(name))
+                        else -> stop(name, garbledReason(name))
+                    }
                 }
             }
 
@@ -193,6 +207,7 @@ object SettingsReader {
             }
 
             val (signIn, signInRefusal) = readSignIn()
+            val (oidc, oidcRefusal) = readOidc(signIn)
             val allowedHosts = readAllowedHosts(signIn, appOrigins)
 
             val ordered = NAMES.map { verdicts[it] ?: Verdict(it, if (env[it] == null) Verdict.State.UNSET else Verdict.State.OK) }
@@ -214,6 +229,8 @@ object SettingsReader {
                 smtp = smtp,
                 contactTo = contactTo,
                 alertTo = alertTo,
+                oidc = oidc,
+                oidcRefusal = oidcRefusal,
             )
             return Reading(settings, ordered)
         }
@@ -347,6 +364,51 @@ object SettingsReader {
             if (failures.isNotEmpty()) return null to failures.values.first()
             if (extraRefusal != null) return null to extraRefusal
             return SignInSettings(baseUrl!!, secret!!, database!!, owner!!) to null
+        }
+
+        /**
+         * Both OpenID Connect settings or neither, like sign-in's, but a bad one turns only OpenID
+         * Connect off. It also needs sign-in on, since its routes read sessions. A value of only
+         * whitespace counts as unset, as an empty one does: a paste that didn't take.
+         */
+        fun readOidc(signIn: SignInSettings?): Pair<OidcSettings?, String?> {
+            val names = OidcSettings.NAMES
+            val present = names.filter { !env[it]?.jsTrim().isNullOrEmpty() }
+            val missing = names - present.toSet()
+            val garbledName = names.firstOrNull { garbled(it) }
+            if (garbledName != null) {
+                for (name in missing) verdicts[name] = Verdict(name, Verdict.State.UNSET)
+                for (name in present) ok(name)
+                return null to garbledReason(garbledName)
+            }
+            if (present.isEmpty()) {
+                for (name in names) verdicts[name] = Verdict(name, Verdict.State.UNSET)
+                return null to null
+            }
+            if (missing.isNotEmpty()) {
+                val reason = "Missing ${missing.joinToString(", ")}."
+                for (name in missing) oidcOff(name, reason)
+                for (name in present) ok(name)
+                return null to reason
+            }
+            val baseUrl = signIn?.baseUrl ?: try {
+                AuthSettings.parseBaseUrl(env["BETTER_AUTH_URL"].orEmpty())
+            } catch (_: SettingError) {
+                null
+            }
+            val failures = ArrayList<String>()
+            fun <T> attempt(name: String, parse: (String) -> T): T? = try {
+                parse(env[name]!!).also { ok(name) }
+            } catch (error: SettingError) {
+                failures.add(error.message!!)
+                oidcOff(name, error.message!!)
+                null
+            }
+            val key = attempt("OIDC_SIGNING_KEY", OidcSettings::parseSigningKey)
+            val clients = attempt("OIDC_CLIENTS") { OidcSettings.parseClients(it, baseUrl?.startsWith("http://") == true) }
+            if (failures.isNotEmpty()) return null to failures.first()
+            if (signIn == null) return null to "It needs sign-in, which is off."
+            return OidcSettings(signIn.baseUrl + OidcSettings.ISSUER_PATH, key!!, clients!!) to null
         }
 
         fun readAllowedHosts(signIn: SignInSettings?, appOrigins: List<String>): List<HostRule> {

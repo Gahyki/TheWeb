@@ -304,6 +304,108 @@ class PipelineTest {
         assertThat(log.calls).isEmpty()
     }
 
+    private fun form(body: ByteArray, headers: List<String> = listOf("Content-Type: application/x-www-form-urlencoded")) =
+        app.raw().request("POST", "/api/stub/form", listOf("Host: 127.0.0.1") + headers, body)
+
+    private fun assertOAuthError(answer: Answer, status: Int, description: String, label: String) {
+        assertThat(answer.status).`as`(label).isEqualTo(status)
+        assertThat(answer.text).`as`(label).isEqualTo("""{"error":"invalid_request","error_description":"$description"}""")
+        assertThat(answer.header("content-type")).`as`(label).startsWith("application/json").contains("charset=utf-8")
+        assertThat(answer.header("cache-control")).`as`(label).isEqualTo("no-store")
+    }
+
+    @Test
+    fun `form bodies take the form type, at most charset utf-8, and give the handler every parameter, unknown ones too`() {
+        val ok = form("grant_type=refresh_token&refresh_token=a%2Bb&extra=x+y".toByteArray())
+        assertThat(ok.status).isEqualTo(200)
+        assertThat(ok.text).isEqualTo("""{"grant_type":"refresh_token","refresh_token":"a+b","extra":"x y"}""")
+        assertThat(form("a=1".toByteArray(), listOf("Content-Type: Application/X-WWW-Form-Urlencoded; Charset=\"UTF-8\"")).status).isEqualTo(200)
+        val empty = form(ByteArray(0), listOf("Content-Type: application/x-www-form-urlencoded", "Content-Length: 0"))
+        assertThat(listOf(empty.status, empty.text)).containsExactly(200, "{}")
+        val type = "Content-Type must be application/x-www-form-urlencoded."
+        for ((headers, description) in listOf(
+            emptyList<String>() to type,
+            listOf("Content-Type: application/json") to type,
+            listOf("Content-Type: multipart/form-data; boundary=x") to type,
+            listOf("Content-Type: application/x-www-form-urlencoded; foo=bar") to type,
+            listOf("Content-Type: application/x-www-form-urlencoded; charset=latin1") to "The request could not be read.",
+            listOf("Content-Type: application/x-www-form-urlencoded", "Content-Encoding: gzip") to "The request could not be read.",
+        )) {
+            assertOAuthError(form("a=1".toByteArray(), headers), 415, description, headers.toString())
+        }
+        assertOAuthError(app.raw().request("POST", "/api/stub/form", listOf("Host: 127.0.0.1")), 415, type, "no body, no type")
+        assertThat(log.calls).hasSize(3)
+        assertThat(log.refusals).isEmpty()
+    }
+
+    @Test
+    fun `H3 form bodies are capped at 10240 bytes and must be strict UTF-8 with good escapes and no parameter twice`() {
+        val padded = { size: Int -> ("a=" + "x".repeat(size - 2)).toByteArray() }
+        assertThat(form(padded(10240)).status).isEqualTo(200)
+        assertOAuthError(form(padded(10241)), 413, "Request body is too large.", "10241 bytes")
+        val declared = form("a=1".toByteArray(), listOf("Content-Type: application/x-www-form-urlencoded", "Content-Length: 20000"))
+        assertOAuthError(declared, 413, "Request body is too large.", "declared")
+        val chunked = form(chunk(padded(10241)), listOf("Content-Type: application/x-www-form-urlencoded", "Transfer-Encoding: chunked"))
+        assertOAuthError(chunked, 413, "Request body is too large.", "chunked")
+        for (body in listOf(byteArrayOf('a'.code.toByte(), '='.code.toByte(), 0xC3.toByte(), 0x28), "a=%C3".toByteArray(), "a=%zz".toByteArray(), "a=b c".toByteArray())) {
+            assertOAuthError(form(body), 400, FormCodec.MALFORMED, String(body, Charsets.ISO_8859_1))
+        }
+        assertOAuthError(form("code=a&code=b".toByteArray()), 400, FormCodec.REPEATED, "repeated")
+        assertThat(log.refusals).isEmpty()
+    }
+
+    @Test
+    fun `HOST_ONLY needs an allowed Host, whatever the Origin, and refuses in OAuth's shape after the body`() {
+        val body = "a=1".toByteArray()
+        fun raw(headers: List<String>) = app.raw().request("POST", "/api/stub/form", listOf("Content-Type: application/x-www-form-urlencoded") + headers, body)
+        assertThat(raw(listOf("Host: 127.0.0.1")).status).isEqualTo(200)
+        assertThat(raw(listOf("Host: 127.0.0.1:${app.port}", "Origin: https://evil.example", "Sec-Fetch-Site: cross-site", "Sec-Fetch-Mode: navigate")).status).isEqualTo(200)
+        for (host in listOf("evil.example", "127.0.0.1.evil.example", "[::1]")) {
+            assertOAuthError(raw(listOf("Host: $host")), 400, "Request host is not allowed.", host)
+        }
+        assertThat(log.refusals.map { it.status to it.code }).containsOnly(400 to "invalid_request").hasSize(3)
+        // The body is read first, so a bad body and a bad Host give the body's answer, and nothing is reported.
+        log.refusals.clear()
+        val both = app.raw().request("POST", "/api/stub/form", listOf("Host: evil.example", "Content-Type: text/plain"), body)
+        assertThat(both.status).isEqualTo(415)
+        assertThat(log.refusals).isEmpty()
+        assertThat(app.database.connections).isZero()
+    }
+
+    @Test
+    fun `a route that is off answers exactly as an absent one, before its body or guard`() {
+        val absent = app.raw().request("GET", "/api/stub/none")
+        fun same(answer: Answer, label: String) {
+            assertApi404(answer, label)
+            assertThat(answer.header("content-type")).`as`(label).isEqualTo(absent.header("content-type"))
+            assertThat(answer.header("content-length")).`as`(label).isEqualTo(absent.header("content-length"))
+        }
+        log.offRoutesOn = false
+        try {
+            same(app.raw().request("GET", "/api/stub/off"), "GET")
+            val head = app.raw().request("HEAD", "/api/stub/off")
+            assertThat(listOf(head.status, head.header("content-length"))).containsExactly(404, absent.header("content-length"))
+            same(app.raw().request("GET", "/api/stub/off", listOf("Host: 127.0.0.1", "Content-Type: text/plain"), "x".toByteArray()), "GET with a body")
+            same(app.raw().request("POST", "/api/stub/off", listOf("Host: evil.example", "Content-Type: text/plain"), "x".toByteArray()), "POST")
+            assertThat(log.refusals).isEmpty()
+            log.offRoutesOn = true
+            assertThat(app.raw().request("GET", "/api/stub/off").status).isEqualTo(200)
+            assertThat(app.raw().request("POST", "/api/stub/off", listOf("Host: 127.0.0.1", "Content-Type: application/x-www-form-urlencoded"), ByteArray(0)).status).isEqualTo(200)
+        } finally {
+            log.offRoutesOn = false
+        }
+    }
+
+    @Test
+    fun `form bodies and HOST_ONLY are for POST routes only`() {
+        org.assertj.core.api.Assertions.assertThatThrownBy {
+            RouteSpec("GET", "/api/x", ErrorFamily.API, BodyKind.Form, false, Guard.NONE) { Reply.NOT_FOUND_API }
+        }.hasMessage("GET routes take no body.")
+        org.assertj.core.api.Assertions.assertThatThrownBy {
+            RouteSpec("GET", "/api/x", ErrorFamily.API, BodyKind.None, false, Guard.HOST_ONLY) { Reply.NOT_FOUND_API }
+        }.hasMessage("Only POST routes have a guard.")
+    }
+
     @Test
     fun `a refused Host is logged at most once a minute, cut and cleaned`() {
         LogCapture().use { logs ->

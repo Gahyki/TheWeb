@@ -34,6 +34,18 @@ kotlin.target.compilations.named("testServer") {
     associateWith(kotlin.target.compilations.getByName("test"))
 }
 
+val testServerTest = tasks.register<Test>("testServerTest") {
+    description = "Runs the Playwright fixture's own tests."
+    group = "verification"
+    testClassesDirs = testServer.output.classesDirs
+    classpath = testServer.runtimeClasspath
+    shouldRunAfter(tasks.test)
+}
+
+tasks.check {
+    dependsOn(testServerTest)
+}
+
 dependencies {
     implementation(platform(libs.spring.boot.bom))
     implementation(libs.spring.boot.starter.webmvc)
@@ -67,8 +79,8 @@ val repoRoot: File = rootDir.parentFile
 tasks.processResources {
     from(repoRoot.resolve("contract")) {
         include("*.json")
-        // Example answers that GithubTest and the page's contract test check; the app never reads them.
-        exclude("github.json")
+        // Only tests read these: GithubTest's and the page's example answers, and the continue value both sides check.
+        exclude("github.json", "oidc.json")
         into("contract")
     }
     from(repoRoot.resolve("db/migrations")) {

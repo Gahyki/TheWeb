@@ -13,6 +13,10 @@ import java.util.concurrent.CopyOnWriteArrayList
 class StubLog {
     val refusals = CopyOnWriteArrayList<Refusal>()
     val calls = CopyOnWriteArrayList<Call>()
+
+    /** Whether the /api/stub/off routes are on. */
+    @Volatile
+    var offRoutesOn = false
 }
 
 /** Routes under /api/stub, for pipeline tests; no section owns those paths. */
@@ -46,6 +50,22 @@ class StubRoutes {
     fun stubSite(log: StubLog) = RouteSpec("POST", "/api/stub/site", ErrorFamily.API, BodyKind.Json, false, Guard.SITE, { log.refusals.add(it) }) { call ->
         log.calls.add(call)
         Reply.json(202, obj("body" to JsonWriter.write(call.json)))
+    }
+
+    @Bean
+    fun stubForm(log: StubLog) = RouteSpec("POST", "/api/stub/form", ErrorFamily.API, BodyKind.Form, false, Guard.HOST_ONLY, { log.refusals.add(it) }) { call ->
+        log.calls.add(call)
+        Reply.json(200, call.form)
+    }
+
+    @Bean
+    fun stubOffPost(log: StubLog) = RouteSpec("POST", "/api/stub/off", ErrorFamily.API, BodyKind.Form, false, Guard.HOST_ONLY, { log.refusals.add(it) }, { log.offRoutesOn }) {
+        Reply.json(200, obj("on" to true))
+    }
+
+    @Bean
+    fun stubOffGet(log: StubLog) = RouteSpec("GET", "/api/stub/off", ErrorFamily.API, BodyKind.None, false, Guard.NONE, enabled = { log.offRoutesOn }) {
+        Reply.json(200, obj("on" to true))
     }
 
     @Bean

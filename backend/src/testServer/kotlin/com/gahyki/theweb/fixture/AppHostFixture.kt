@@ -1,8 +1,10 @@
 package com.gahyki.theweb.fixture
 
 import com.gahyki.theweb.TheWeb
+import com.gahyki.theweb.cli.OwnerStore
 import com.gahyki.theweb.contract.AppContract
 import com.gahyki.theweb.contract.Role
+import com.gahyki.theweb.config.OidcSettings
 import com.gahyki.theweb.config.Settings
 import com.gahyki.theweb.crypto.Base32Text
 import com.gahyki.theweb.crypto.BackupCodes
@@ -10,6 +12,7 @@ import com.gahyki.theweb.crypto.Hex
 import com.gahyki.theweb.crypto.PasswordHash
 import com.gahyki.theweb.crypto.RandomText
 import com.gahyki.theweb.crypto.SecretBox
+import com.gahyki.theweb.crypto.SigningKey
 import com.gahyki.theweb.crypto.Totp
 import com.gahyki.theweb.db.AccountRows
 import com.gahyki.theweb.db.Db
@@ -31,6 +34,7 @@ import com.gahyki.theweb.registration.InviteStore
 import com.gahyki.theweb.site.GithubUpstream
 import com.gahyki.theweb.support.SkipTestConfigurations
 import com.gahyki.theweb.support.TestDatabase
+import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
 import org.springframework.boot.test.context.TestConfiguration
 import org.springframework.context.ConfigurableApplicationContext
@@ -67,6 +71,14 @@ const val SITE = "http://site.localhost:4176"
 const val APP_BUILD_DIR = "build/ui-app-host"
 const val OWNER_FILE = "test-results/app-host-owner.json"
 const val OWNER_EMAIL = "owner@example.com"
+
+/** The OpenID Connect client the fixture makes when its environment names none: its id, secret and redirect URI, as the specs read them. */
+const val TEST_APP_FILE = "test-results/app-host-test-app.json"
+const val TEST_APP = "test-app"
+
+/** The test app's redirect URI: it answers 200, so the browser stays on the URL that holds the code, state and iss. */
+const val CALLBACK_PATH = "/test-only/callback"
+const val ROLE_PATH = "/test-only/role"
 
 data class Account(val email: String, val password: String, val totpURI: String)
 
@@ -207,11 +219,32 @@ class Registration(private val baseUrl: String, private val origin: String) {
 fun inviteBook(db: Db): InviteBook = InviteStore.open(db, Clock.systemUTC())
 
 /** Writes `account` once, readable only by this user, as the specs' readOwner() reads it. */
-fun writeOwnerFile(path: Path, account: Account) {
+fun writeOwnerFile(path: Path, account: Account) =
+    writePrivateFile(path, JsonWriter.write(obj("email" to account.email, "password" to account.password, "totpURI" to account.totpURI)))
+
+/** A new file readable only by this user. */
+fun writePrivateFile(path: Path, text: String) {
     Files.createDirectories(path.toAbsolutePath().parent)
     Files.deleteIfExists(path)
     Files.createFile(path, PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")))
-    Files.writeString(path, JsonWriter.write(obj("email" to account.email, "password" to account.password, "totpURI" to account.totpURI)))
+    Files.writeString(path, text)
+}
+
+/**
+ * OIDC_SIGNING_KEY and OIDC_CLIENTS from `env` when either is set, as a run of the Archive through
+ * TheWeb sets them; otherwise a new key and one client, the test app, whose secret goes in
+ * `testAppFile` and whose redirect URI is the fixture's own callback.
+ */
+fun oidcSettings(env: Map<String, String>, testAppFile: Path): Map<String, String> {
+    val given = OidcSettings.NAMES.mapNotNull { name -> env[name]?.let { name to it } }.toMap()
+    if (given.isNotEmpty()) return given
+    val secret = SigningKey.base64Url(ByteArray(32).also(SecureRandom()::nextBytes))
+    val redirect = "http://127.0.0.1:$FIXTURE_PORT$CALLBACK_PATH"
+    writePrivateFile(testAppFile, JsonWriter.write(obj("clientId" to TEST_APP, "secret" to secret, "redirectUri" to redirect)))
+    return mapOf(
+        "OIDC_SIGNING_KEY" to SigningKey.generate().pem(),
+        "OIDC_CLIENTS" to JsonWriter.write(listOf(obj("id" to TEST_APP, "redirectUris" to listOf(redirect), "secretSha256" to listOf(OidcSettings.secretHash(secret))))),
+    )
 }
 
 /** The real app in this JVM, with these test beans; the test configurations elsewhere on the class path stay out. */
@@ -244,7 +277,7 @@ private fun appHost() {
             "ALLOWED_HOSTS" to "127.0.0.1",
             // Each test sends its own X-Forwarded-For, so the per-IP limits don't share one bucket.
             "TRUST_PROXY_HOPS" to "1",
-        ),
+        ) + oidcSettings(System.getenv(), Path.of(TEST_APP_FILE)),
     )
     val context = startApp(settings, AppHostBeans::class.java)
     val book = inviteBook(database.db)
@@ -271,30 +304,7 @@ private fun appHost() {
         "/test-only/invite" to { invite(Role.MEMBER) },
         "/test-only/premium-invite" to { invite(Role.PREMIUM) },
     )
-    val server = HttpServer.create(InetSocketAddress(InetAddress.getByName("127.0.0.1"), FIXTURE_PORT), 0)
-    server.executor = Executors.newVirtualThreadPerTaskExecutor()
-    server.createContext("/") { exchange ->
-        exchange.use {
-            val make = if (exchange.requestMethod == "POST" && exchange.requestURI.rawQuery == null) makers[exchange.requestURI.rawPath] else null
-            if (make == null) {
-                exchange.sendResponseHeaders(404, -1)
-                return@use
-            }
-            val body = try {
-                JsonWriter.write(make()).toByteArray(Charsets.UTF_8)
-            } catch (error: Exception) {
-                System.err.println("${exchange.requestURI.rawPath} failed. ${error.message?.lineSequence()?.firstOrNull() ?: error.javaClass.simpleName}")
-                null
-            }
-            if (body == null) {
-                exchange.sendResponseHeaders(500, -1)
-            } else {
-                exchange.responseHeaders.add("Content-Type", "application/json")
-                exchange.sendResponseHeaders(200, body.size.toLong())
-                exchange.responseBody.write(body)
-            }
-        }
-    }
+    val server = testOnlyServer(database.db, makers, FIXTURE_PORT)
     server.start()
     Runtime.getRuntime().addShutdownHook(
         Thread {
@@ -304,4 +314,56 @@ private fun appHost() {
         },
     )
     println("App-host fixture: the app on 127.0.0.1:$API_PORT, its test-only paths on 127.0.0.1:$FIXTURE_PORT.")
+}
+
+/** {"email","role"}: moves a member or premium account to the other role, as owner:role does. */
+fun changeRole(db: Db, body: ByteArray): Map<String, Any?> {
+    val asked = StrictJson.parse(body.toString(Charsets.UTF_8)) as? JsonObject ?: throw FixtureError("Send {\"email\",\"role\"}.")
+    val email = (asked["email"] as? JsonString)?.value ?: throw FixtureError("No email.")
+    val role = Role.parse((asked["role"] as? JsonString)?.value)?.takeIf { it in Role.INVITABLE } ?: throw FixtureError("The role must be member or premium.")
+    val store = OwnerStore(db)
+    val user = store.findUserByEmail(email) ?: throw FixtureError("No account for that email.")
+    if (!store.changeRole(user.id, role, Clock.systemUTC().instant())) throw FixtureError("Only a member or premium account changes role.")
+    return obj("email" to user.email, "role" to role.wire)
+}
+
+/** The fixture's own paths on 127.0.0.1:`port`, not started: the test app's callback, ROLE_PATH, and each of `makers` by its path. */
+fun testOnlyServer(db: Db, makers: Map<String, () -> Map<String, Any?>>, port: Int): HttpServer {
+    val server = HttpServer.create(InetSocketAddress(InetAddress.getByName("127.0.0.1"), port), 0)
+    server.executor = Executors.newVirtualThreadPerTaskExecutor()
+    server.createContext("/") { exchange ->
+        exchange.use {
+            val path = exchange.requestURI.rawPath
+            if (exchange.requestMethod == "GET" && path == CALLBACK_PATH) {
+                respond(exchange, 200, "text/plain; charset=utf-8", "The test app's callback.".toByteArray(Charsets.UTF_8))
+                return@use
+            }
+            val work: (() -> Map<String, Any?>)? = when {
+                exchange.requestMethod != "POST" || exchange.requestURI.rawQuery != null -> null
+                path == ROLE_PATH -> {
+                    val body = exchange.requestBody.readAllBytes()
+                    ({ changeRole(db, body) })
+                }
+                else -> makers[path]
+            }
+            if (work == null) {
+                exchange.sendResponseHeaders(404, -1)
+                return@use
+            }
+            val body = try {
+                JsonWriter.write(work()).toByteArray(Charsets.UTF_8)
+            } catch (error: Exception) {
+                System.err.println("$path failed. ${error.message?.lineSequence()?.firstOrNull() ?: error.javaClass.simpleName}")
+                null
+            }
+            if (body == null) exchange.sendResponseHeaders(500, -1) else respond(exchange, 200, "application/json", body)
+        }
+    }
+    return server
+}
+
+private fun respond(exchange: HttpExchange, status: Int, type: String, body: ByteArray) {
+    exchange.responseHeaders.add("Content-Type", type)
+    exchange.sendResponseHeaders(status, body.size.toLong())
+    exchange.responseBody.write(body)
 }

@@ -95,6 +95,14 @@ const RESUME_PATHS = ["/system", "/experience", "/thinking", "/github", "/contac
 const ANY_OTHER = ["/nope", "/contact/", "/sign-in/", "/SIGN-IN", "/apiary", "/sandbox-assets/index-a1.js", "/index"];
 const PUBLIC_API = ["/api", "/api/contact", "/api/github", "/api/age", "/api/health"];
 const SIGN_IN_API = ["/api/auth/sign-in/email", "/api/auth/get-session", "/api/auth/register/check", "/api/me"];
+const OIDC_API = [
+  "/api/oauth2/.well-known/openid-configuration",
+  "/api/oauth2/jwks",
+  "/api/oauth2/authorize",
+  "/api/oauth2/token",
+  "/api/oauth2/userinfo",
+  "/api/oauth2/revoke",
+];
 const STATIC_FILES = ["/assets/index-a1.js", "/favicon.svg", "/robots.txt"];
 
 /** The keys serve() reads. Vercel acts on others it would skip (trailingSlash, statusCode, methods), so those fail here. */
@@ -215,6 +223,18 @@ test("the public API reaches the api service on every host; the sign-in API only
     assert.notDeepEqual(serve(SITE, path).outcome, API, path);
     assert.notDeepEqual(serve(PREVIEW, path).outcome, API, path);
   }
+});
+
+test("the OpenID Connect provider's paths reach the api service on the app host only, with no vercel.json headers", () => {
+  for (const path of [...OIDC_API, "/api/oauth2/anything"]) {
+    assert.deepEqual(serve(APP, path).outcome, API, path);
+    assert.deepEqual(serve(APP, path).headers, [], path);
+    // web's fallback skips /api, so the site and previews get its 404, as for the sign-in API.
+    assert.deepEqual(serve(SITE, path).outcome, NOT_FOUND, path);
+    assert.deepEqual(serve(PREVIEW, path).outcome, NOT_FOUND, path);
+  }
+  // Like /api/auth, the prefix alone matches no rewrite.
+  assert.deepEqual(serve(APP, "/api/oauth2").outcome, NOT_FOUND);
 });
 
 test("the resume's paths on the app host are exactly the router's, plus the retired /home", () => {

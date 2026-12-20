@@ -27,3 +27,17 @@ test("CI runs the backend's tests, so the Dependabot auto-merge that waits for C
   const merge = await readFile(new URL("dependabot-automerge.yml", dir), "utf8");
   assert.match(merge, /^\s+workflows: \[CI\]$/m);
 });
+
+test("the native smoke run's docker run passes by name every setting the fixture's smoke mode sets", async () => {
+  const ci = await readFile(new URL("ci.yml", dir), "utf8");
+  const step = ci.indexOf("\n      - name: Smoke run against the image\n");
+  assert.ok(step >= 0, "ci.yml has the smoke run step");
+  const run = ci.slice(ci.indexOf("docker run", step));
+  const passed = [...run.matchAll(/(?<=\s)-e ([A-Z][A-Z0-9_]*)(?=\s)/g)].map(([, name]) => name);
+  const smoke = await readFile(new URL("../../backend/src/testServer/kotlin/com/gahyki/theweb/fixture/Smoke.kt", import.meta.url), "utf8");
+  const env = /\n(\s*)val env = mapOf\(\n([\s\S]*?)\n\1\)\n/.exec(smoke);
+  assert.ok(env, "Smoke.kt has its env map");
+  const set = [...env[2].matchAll(/^\s+"([A-Z][A-Z0-9_]*)" to /gm)].map(([, name]) => name);
+  assert.ok(set.includes("OIDC_SIGNING_KEY") && set.includes("OIDC_CLIENTS"), set.join(", "));
+  assert.deepEqual([...passed].sort(), [...set].sort());
+});

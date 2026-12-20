@@ -1,7 +1,7 @@
 #!/bin/sh
 # Runs TheWeb's Kotlin backend from its Gradle build (npm run build:api):
 #   theweb serve | health        the server, or a check of the local one's /api/health
-#   theweb <owner command> ...   db:migrate, settings:check and the owner:* scripts
+#   theweb <owner command> ...   db:migrate, settings:check, the owner:* scripts and oidc:key, oidc:client
 # Uses JAVA_HOME's java, else java on PATH. Paths come from this file's own place, so any working
 # directory works; the server reads .env and the SPA's builds from the working directory.
 set -eu

@@ -30,6 +30,9 @@ enum class Guard {
 
     /** An origin in APP_ORIGIN, refused as `Request origin is not allowed.`. */
     SITE,
+
+    /** The Host allowlist alone, for server-to-server OAuth calls, refused as 400 `invalid_request`. */
+    HOST_ONLY,
 }
 
 /** What a route takes as a body. */
@@ -42,9 +45,12 @@ sealed interface BodyKind {
 
     /** JSON checked against the schema before the handler; no body counts as `{}`. Auth routes only. */
     class Schema(val schema: ObjectSchema) : BodyKind
+
+    /** `application/x-www-form-urlencoded` read by FormCodec; refusals in the OAuth shape. Content-Type is always required. */
+    data object Form : BodyKind
 }
 
-/** A refusal made before the handler ran: a guard's 403 or a schema's 400. */
+/** A refusal made before the handler ran: a guard's (403, or HOST_ONLY's 400) or a schema's 400. */
 data class Refusal(
     val status: Int,
     val code: String?,
@@ -65,6 +71,8 @@ class RouteSpec(
     val guard: Guard,
     /** Told about guard and schema refusals, for example to log them. */
     val onRefused: (Refusal) -> Unit = {},
+    /** Asked on each request; while false the route answers exactly as if it didn't exist. */
+    val enabled: () -> Boolean = { true },
     val handler: (Call) -> Reply,
 ) {
     init {
@@ -89,7 +97,7 @@ class Call(
     val method: String,
     /** The path as sent, never decoded. */
     val path: String,
-    /** The parsed body, or null when the route takes none. */
+    /** The parsed JSON body, or null when the route takes none. */
     val json: JsonValue?,
     /** The schema's fields, for routes with a schema. */
     val fields: Fields?,
@@ -98,6 +106,8 @@ class Call(
     val userAgent: String?,
     val now: Instant,
     private val signer: CookieSigner?,
+    /** The form body's parameters, for form routes. */
+    val form: Map<String, String>? = null,
 ) {
     val isHead: Boolean get() = method == "HEAD"
 
@@ -141,6 +151,10 @@ class Reply(
         /** `{"message":...,"code":...}`; `code` is left out where Better Auth leaves it out. */
         fun authError(status: Int, message: String, code: String?): Reply =
             json(status, if (code == null) obj("message" to message) else obj("message" to message, "code" to code), ErrorFamily.AUTH)
+
+        /** RFC 6749's error answer: `{"error":...,"error_description":...}`. */
+        fun oauthError(status: Int, error: String, description: String): Reply =
+            json(status, obj("error" to error, "error_description" to description))
 
         fun text(status: Int, text: String): Reply = Reply(status, TEXT, text.toByteArray(Charsets.UTF_8))
 

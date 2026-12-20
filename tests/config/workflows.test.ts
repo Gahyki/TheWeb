@@ -27,3 +27,16 @@ test("CI runs the backend's tests, so the Dependabot auto-merge that waits for C
   const merge = await readFile(new URL("dependabot-automerge.yml", dir), "utf8");
   assert.match(merge, /^\s+workflows: \[CI\]$/m);
 });
+
+test("the backend jobs' Gradle cache starts empty when the verification metadata changes", async () => {
+  const ci = await readFile(new URL("ci.yml", dir), "utf8");
+  for (const name of ["backend-tests", "backend-build"]) {
+    const start = ci.indexOf(`\n  ${name}:\n`);
+    assert.ok(start >= 0, `ci.yml has a ${name} job`);
+    const job = ci.slice(start, ci.indexOf("\n\n  ", start + 1));
+    assert.doesNotMatch(job, /cache: gradle/, name);
+    const restore = job.match(/^\s+restore-keys: (.+)$/m)?.[1] ?? "";
+    assert.match(restore, /^gradle-\$\{\{ runner\.os \}\}-\$\{\{ hashFiles\('backend\/gradle\/verification-metadata\.xml'\) \}\}-$/, name);
+    assert.ok(job.includes(`key: ${restore}$`), name);
+  }
+});

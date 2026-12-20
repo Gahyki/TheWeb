@@ -290,6 +290,20 @@ test("native-image runs under a UTF-8 locale, which fixes how the executable dec
   assert.ok(native.lines[build].includes("! -name libawt_xawt.so"), "the X11 part of AWT, which distroless can't load, stays out");
 });
 
+test("the native stage runs Gradle on its own files before it copies the sources, so a source change keeps that layer", async () => {
+  const native = (await dockerStages()).find((stage) => stage.name === "native");
+  assert.ok(native);
+  const help = native.lines.indexOf("RUN backend/gradlew -p backend --no-daemon --console=plain help");
+  const sources = native.lines.indexOf("COPY backend ./backend");
+  assert.ok(help > 0 && sources > help, native.lines.join("\n"));
+  const copies = native.lines.slice(0, help).filter((line) => line.startsWith("COPY "));
+  assert.deepEqual(copies, [
+    "COPY --from=spa /spa-built /tmp/spa-built",
+    "COPY backend/gradlew backend/build.gradle.kts backend/settings.gradle.kts backend/gradle.properties ./backend/",
+    "COPY backend/gradle ./backend/gradle",
+  ]);
+});
+
 test("web's build command writes the files the build directories name", async () => {
   const root = fileURLToPath(new URL("../..", import.meta.url));
   const { scripts } = JSON.parse(await read("package.json"));

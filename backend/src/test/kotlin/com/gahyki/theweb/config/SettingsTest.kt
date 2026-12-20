@@ -1,6 +1,10 @@
 package com.gahyki.theweb.config
 
+import com.gahyki.theweb.json.JsonWriter
+import com.gahyki.theweb.json.obj
+import com.gahyki.theweb.support.LogCapture
 import com.gahyki.theweb.support.TestEnv
+import com.gahyki.theweb.support.TestKeys
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.Test
@@ -264,9 +268,205 @@ class SettingsTest {
         assertThat(verdicts.first { it.name == "ALERT_TO" }.state).isEqualTo(Verdict.State.UNSET)
     }
 
+    private val oidc = TestKeys.env(TestEnv.ORIGIN, "archive", "notes")
+    private val httpsOidc = TestKeys.env("https://archive.example", "archive")
+
+    private fun clients(vararg entries: Map<String, Any?>) = JsonWriter.write(entries.toList())
+
+    private fun client(id: Any? = "archive", uris: Any? = listOf("https://archive.example/api/auth/callback"), hashes: Any? = listOf(OidcSettings.secretHash(TestKeys.secret("archive")))) =
+        obj("id" to id, "redirectUris" to uris, "secretSha256" to hashes)
+
+    @Test
+    fun `OpenID Connect is on with both settings and sign-in on, its issuer from BETTER_AUTH_URL`() {
+        val settings = load(valid + oidc)
+        val on = settings.oidc!!
+        assertThat(settings.oidcRefusal).isNull()
+        assertThat(on.issuer).isEqualTo("${TestEnv.ORIGIN}/api/oauth2")
+        assertThat(on.signingKey.kid).isEqualTo(TestKeys.signing.kid)
+        assertThat(on.clients.map { it.id }).containsExactly("archive", "notes")
+        assertThat(on.client("archive")!!.redirectUris).containsExactly("${TestEnv.ORIGIN}/archive/callback")
+        assertThat(on.client("archive")!!.secretMatches(TestKeys.secret("archive"))).isTrue()
+        assertThat(on.client("archive")!!.secretMatches(TestKeys.secret("notes"))).isFalse()
+        assertThat(on.client("archive")!!.secretMatches("")).isFalse()
+        assertThat(on.client("other")).isNull()
+        assertThat(settings.summary()).isEqualTo("Started: sign-in on, contact mail off, age off, GitHub token unset, OpenID Connect on.")
+        val verdicts = read(valid + oidc).verdicts.filter { it.name in OidcSettings.NAMES }
+        assertThat(verdicts.map { it.toString() }).containsExactly("OIDC_SIGNING_KEY: ok", "OIDC_CLIENTS: ok")
+        val printed = settings.toString() + on.toString() + on.clients.joinToString()
+        assertThat(printed).doesNotContain(TestKeys.signing.n).doesNotContain("PRIVATE").doesNotContain(OidcSettings.secretHash(TestKeys.secret("archive")))
+        // Two hashes let a client's secret change without a gap.
+        val rotating = load(valid + ("OIDC_SIGNING_KEY" to TestKeys.signing.pem()) + ("OIDC_CLIENTS" to clients(client(hashes = listOf("old", "new").map { OidcSettings.secretHash(TestKeys.secret(it)) }))))
+        assertThat(listOf("old", "new", "other").map { rotating.oidc!!.clients.single().secretMatches(TestKeys.secret(it)) }).containsExactly(true, true, false)
+    }
+
+    @Test
+    fun `OpenID Connect unset is off with no refusal, and one setting alone names the other`() {
+        val unset = load(valid)
+        assertThat(listOf(unset.oidc, unset.oidcRefusal)).containsOnlyNulls()
+        assertThat(read(valid).verdicts.filter { it.name in OidcSettings.NAMES }.map { it.state }).containsOnly(Verdict.State.UNSET)
+        // Empty or only whitespace is unset too, as when a paste didn't take.
+        val blanks = listOf("", " ", "\n", " \t\r\n")
+        for (blank in blanks) {
+            val env = valid + OidcSettings.NAMES.associateWith { blank }
+            val settings = load(env)
+            assertThat(listOf(settings.oidc, settings.oidcRefusal)).`as`(blank).containsOnlyNulls()
+            assertThat(read(env).verdicts.filter { it.name in OidcSettings.NAMES }.map { it.state }).`as`(blank).containsOnly(Verdict.State.UNSET)
+        }
+        for (name in OidcSettings.NAMES) {
+            val other = OidcSettings.NAMES.first { it != name }
+            for (env in listOf(valid + (name to oidc[name]!!)) + blanks.map { valid + (name to oidc[name]!!) + (other to it) }) {
+                val settings = load(env)
+                assertThat(settings.oidc).isNull()
+                assertThat(settings.signIn).isNotNull()
+                assertThat(settings.oidcRefusal).isEqualTo("Missing $other.")
+                assertThat(refusal(env, other).effect).isEqualTo(Verdict.Effect.OIDC_OFF)
+                assertThat(refusal(env, name).state).isEqualTo(Verdict.State.OK)
+            }
+        }
+    }
+
+    @Test
+    fun `D8 a bad OpenID Connect value turns only OpenID Connect off, naming the variable, never the value`() {
+        val hash = OidcSettings.secretHash(TestKeys.secret("archive"))
+        val keyCases = listOf(
+            "not a key",
+            "-----BEGIN RSA PRIVATE KEY-----\nMIIEpAIBAAKCAQEA\n-----END RSA PRIVATE KEY-----",
+            TestKeys.signing.pem().replace("A", "Ä"),
+        )
+        val clientCases = listOf(
+            "not json",
+            "{}",
+            "[]",
+            "[1]",
+            clients(client(), client(id = "notes")) + " x",
+            """[{"id":"archive","id":"notes","redirectUris":["https://a.example/cb"],"secretSha256":["$hash"]}]""",
+            clients(*Array(11) { client(id = "app-$it") }),
+            clients(client() + ("extra" to true)),
+            clients(obj("id" to "archive", "redirectUris" to listOf("https://a.example/cb"))),
+            clients(client(id = "Archive")),
+            clients(client(id = "1archive")),
+            clients(client(id = "a".repeat(33))),
+            clients(client(id = 7)),
+            clients(client(), client()),
+            clients(client(uris = emptyList<String>())),
+            clients(client(uris = (1..6).map { "https://a.example/cb$it" })),
+            clients(client(uris = listOf("https://a.example/cb", "https://a.example/cb"))),
+            clients(client(uris = "https://a.example/cb")),
+            clients(client(uris = listOf(1))),
+            clients(client(uris = listOf("/api/auth/callback"))),
+            clients(client(uris = listOf("ftp://a.example/cb"))),
+            clients(client(uris = listOf("https:a.example/cb"))),
+            clients(client(uris = listOf("https://a.example/cb#x"))),
+            clients(client(uris = listOf("https://a.example/cb#"))),
+            clients(client(uris = listOf("https://user@a.example/cb"))),
+            clients(client(uris = listOf("https://A.example/cb"))),
+            clients(client(uris = listOf("HTTPS://a.example/cb"))),
+            clients(client(uris = listOf("https://a.example/c b"))),
+            clients(client(uris = listOf("https://a.example/é"))),
+            clients(client(uris = listOf("https://a_b.example/cb"))),
+            clients(client(uris = listOf("https://a.example/" + "x".repeat(495)))),
+            clients(client(uris = listOf("http://example.com/cb"))),
+            clients(client(hashes = emptyList<String>())),
+            clients(client(hashes = listOf(hash, hash))),
+            clients(client(hashes = listOf(hash, OidcSettings.secretHash("b"), OidcSettings.secretHash("c")))),
+            clients(client(hashes = listOf(hash.dropLast(1)))),
+            clients(client(hashes = listOf(hash + "A"))),
+            clients(client(hashes = listOf(hash.dropLast(1) + "B"))),
+            clients(client(hashes = listOf(hash.replace(hash[3], '+')))),
+            clients(client(hashes = listOf(7))),
+        )
+        val cases = keyCases.map { "OIDC_SIGNING_KEY" to it } + clientCases.map { "OIDC_CLIENTS" to it }
+        // No piece of any value: no client id, redirect URI, hash or key.
+        val pieces = listOf(
+            "archive", "Archive", "notes", "a".repeat(33), "a.example", "callback", TestEnv.ORIGIN,
+            hash.dropLast(1), OidcSettings.secretHash("b"), "PRIVATE KEY-----\nMII", "MIIEpAIBAAKCAQEA", TestKeys.signing.pem().lines()[1],
+        ) + (0..10).map { "app-$it" }
+        for ((name, value) in cases) {
+            val env = valid + oidc + (name to value)
+            val settings = load(env)
+            assertThat(settings.oidc).`as`(value).isNull()
+            assertThat(settings.signIn).`as`(value).isNotNull()
+            assertThat(settings.oidcRefusal).`as`(value).startsWith(name)
+            val verdict = refusal(env, name)
+            assertThat(verdict.effect).`as`(value).isEqualTo(Verdict.Effect.OIDC_OFF)
+            assertThat(verdict.reason).`as`(value).isEqualTo(settings.oidcRefusal)
+            for (piece in pieces + value) assertThat(verdict.toString()).`as`(value).doesNotContain(piece)
+        }
+        // The longest redirect URI allowed is 512 characters.
+        assertThat(load(valid + oidc + ("OIDC_CLIENTS" to clients(client(uris = listOf("https://a.example/" + "x".repeat(494)))))).oidc).isNotNull()
+    }
+
+    @Test
+    fun `http redirect URIs need a loopback or dot-localhost host, and BETTER_AUTH_URL itself http on one`() {
+        fun on(baseUrl: String, uri: String) = load(valid + oidc + ("BETTER_AUTH_URL" to baseUrl) + ("OIDC_CLIENTS" to clients(client(uris = listOf(uri))))).oidc != null
+        for (uri in listOf("http://127.0.0.1:4720/api/auth/callback", "http://localhost/cb", "http://[::1]:4722/cb", "http://app.localhost:4723/cb", "https://archive.example/cb?x=1")) {
+            assertThat(on("http://app.localhost:4705", uri)).`as`(uri).isTrue()
+            assertThat(on(TestEnv.ORIGIN, uri)).`as`(uri).isTrue()
+        }
+        for (uri in listOf("http://127.0.0.1:4720/api/auth/callback", "http://app.localhost:4723/cb")) {
+            assertThat(on("https://app.example.com", uri)).`as`(uri).isFalse()
+        }
+        for (uri in listOf("http://example.com/cb", "http://127.0.0.2/cb", "http://localhost.example.com/cb")) {
+            assertThat(on(TestEnv.ORIGIN, uri)).`as`(uri).isFalse()
+        }
+        assertThat(on("https://app.example.com", "https://archive.example/api/auth/callback")).isTrue()
+        assertThat(load(valid + httpsOidc + ("BETTER_AUTH_URL" to "https://app.example.com")).oidc!!.issuer).isEqualTo("https://app.example.com/api/oauth2")
+    }
+
+    @Test
+    fun `with sign-in off OpenID Connect is off too, and says why only when it was set`() {
+        val off = load(httpsOidc)
+        assertThat(listOf(off.signIn, off.oidc)).containsOnlyNulls()
+        assertThat(off.oidcRefusal).isEqualTo("It needs sign-in, which is off.")
+        assertThat(read(httpsOidc).verdicts.filter { it.name in OidcSettings.NAMES }.map { it.state }).containsOnly(Verdict.State.OK)
+        assertThat(load(httpsOidc + ("OIDC_CLIENTS" to "[]")).oidcRefusal).startsWith("OIDC_CLIENTS")
+        // With no BETTER_AUTH_URL to go by, an http redirect URI is refused.
+        assertThat(load(oidc).oidcRefusal).startsWith("OIDC_CLIENTS client 1: an http redirect URI")
+        assertThat(load(valid + oidc + ("BETTER_AUTH_SECRET" to "short")).oidcRefusal).isEqualTo("It needs sign-in, which is off.")
+        assertThat(load(emptyMap()).oidcRefusal).isNull()
+    }
+
+    @Test
+    fun `H28 an OpenID Connect value holding U+FFFD turns only OpenID Connect off`() {
+        val env = valid + oidc + ("OIDC_CLIENTS" to oidc["OIDC_CLIENTS"]!! + "\ufffd")
+        val settings = load(env)
+        assertThat(settings.signIn).isNotNull()
+        assertThat(settings.oidc).isNull()
+        assertThat(settings.oidcRefusal).contains("OIDC_CLIENTS holds U+FFFD")
+        assertThat(refusal(env, "OIDC_CLIENTS").effect).isEqualTo(Verdict.Effect.OIDC_OFF)
+        assertThat(refusal(env, "OIDC_SIGNING_KEY").state).isEqualTo(Verdict.State.OK)
+        for (name in OidcSettings.NAMES) {
+            val other = OidcSettings.NAMES.first { it != name }
+            for (blank in listOf("", " ", "\n")) {
+                val next = valid + (name to "x\ufffdy") + (other to blank)
+                assertThat(load(next).oidcRefusal).`as`(name).contains("$name holds U+FFFD")
+                assertThat(refusal(next, name).effect).`as`(name).isEqualTo(Verdict.Effect.OIDC_OFF)
+                assertThat(refusal(next, other).state).`as`("$other blank").isEqualTo(Verdict.State.UNSET)
+            }
+        }
+    }
+
+    @Test
+    fun `D8 the start log says why OpenID Connect is off at ERROR, with the variable and never the value`() {
+        val bad = oidc["OIDC_CLIENTS"]!!.replace("archive", "Archive")
+        LogCapture().use { logs ->
+            StartupLog(load(valid + oidc + ("OIDC_CLIENTS" to bad))).started()
+            assertThat(logs.errors).containsExactly("OpenID Connect is not configured. OIDC_CLIENTS client 1: id must match ^[a-z][a-z0-9-]{0,31}$.")
+            assertThat(logs.lines.joinToString("\n")).doesNotContain(bad).doesNotContain("Archive").contains("OpenID Connect off.")
+            logs.clear()
+            StartupLog(load(valid)).started()
+            assertThat(logs.errors).isEmpty()
+            assertThat(logs.lines).containsExactly("Started: sign-in on, contact mail off, age off, GitHub token unset, OpenID Connect off.")
+            logs.clear()
+            StartupLog(load(valid + oidc)).started()
+            assertThat(logs.errors).isEmpty()
+            assertThat(logs.lines.single()).endsWith("OpenID Connect on.")
+        }
+    }
+
     @Test
     fun `the summary names states only`() {
-        assertThat(load(valid + ("GITHUB_TOKEN" to "ghp_x")).summary()).isEqualTo("Started: sign-in on, contact mail off, age off, GitHub token set.")
+        assertThat(load(valid + ("GITHUB_TOKEN" to "ghp_x")).summary()).isEqualTo("Started: sign-in on, contact mail off, age off, GitHub token set, OpenID Connect off.")
     }
 
     @Test

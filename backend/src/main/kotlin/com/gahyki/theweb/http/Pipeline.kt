@@ -30,8 +30,8 @@ class RouteTable(routes: List<RouteSpec>) {
 }
 
 /**
- * The request pipeline, in order: header policy, route table, sign-in on or off, body shape,
- * Host and Origin, then the schema and the handler. The firewall has already refused methods
+ * The request pipeline, in order: header policy, route table (a route that is off counts as
+ * absent), sign-in on or off, body shape, Host and Origin, then the schema and the handler. The firewall has already refused methods
  * other than GET, HEAD and POST and paths that aren't normalized.
  */
 class Pipeline(
@@ -48,7 +48,7 @@ class Pipeline(
         val method = request.method
         val api = HeaderPolicy.isApiPath(path)
         HeaderPolicy.apply(response, api)
-        val route = table.find(method, path)
+        val route = table.find(method, path)?.takeIf { it.enabled() }
         val reply = try {
             when {
                 route != null -> route(route, request, method, path)
@@ -76,14 +76,15 @@ class Pipeline(
 
     private fun route(route: RouteSpec, request: HttpServletRequest, method: String, path: String): Reply {
         if (route.needsSignIn && settings.signIn == null) return Reply.apiError(503, "Sign-in is not configured.")
-        val json = when (val body = BodyReader.read(request, route.body)) {
-            is BodyReader.Result.Refused -> return body.reply
-            is BodyReader.Result.Ok -> body.json
+        val body = when (val read = BodyReader.read(request, route.body)) {
+            is BodyReader.Result.Refused -> return read.reply
+            is BodyReader.Result.Ok -> read
         }
+        val json = body.json
         val ip = clientIp.of(request)
         val userAgent = request.getHeader("User-Agent")
         guard.check(request, route.guard)?.let { refused ->
-            route.onRefused(Refusal(403, refused.code, json, ip, userAgent, clock.instant()))
+            route.onRefused(Refusal(refused.reply.status, refused.code, json, ip, userAgent, clock.instant()))
             return refused.reply
         }
         val kind = route.body
@@ -98,7 +99,7 @@ class Pipeline(
         } else {
             null
         }
-        return route.handler(Call(request, method, path, json, fields, ip, userAgent, clock.instant(), signer))
+        return route.handler(Call(request, method, path, json, fields, ip, userAgent, clock.instant(), signer, body.form))
     }
 
     companion object {

@@ -1,0 +1,7 @@
+{
+  "authorizePath": "/api/oauth2/authorize",
+  "continueFragment": "continue",
+  "continueParameters": ["response_type", "client_id", "redirect_uri", "scope", "state", "nonce", "code_challenge", "code_challenge_method"],
+  "maxContinue": 6144,
+  "continueExample": "response_type=code&client_id=archive&redirect_uri=https%3A%2F%2Frp.example%2Fcb%3Fx%3D1&scope=openid%20email&state=s%2Ft%26a%3Dte~d&nonce=n%2Bo%20n&code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&code_challenge_method=S256"
+}

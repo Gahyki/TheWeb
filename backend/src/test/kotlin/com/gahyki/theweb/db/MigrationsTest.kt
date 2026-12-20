@@ -38,6 +38,7 @@ class MigrationsTest {
     fun `files are read in code-unit name order, the same as the bundled copy`() {
         assertThat(files.map { it.name }).containsExactly(
             "0001_better_auth.sql", "0002_auth_events.sql", "0003_user_role.sql", "0004_premium_role.sql", "0005_totp_last_step.sql",
+            "0006_oidc.sql",
         )
         assertThat(Migrations.bundled()).isEqualTo(files)
     }
@@ -48,6 +49,49 @@ class MigrationsTest {
             "-- The last TOTP time step accepted for this account, so a code works once. Nullable: older code ignores it.\n" +
                 "alter table \"twoFactor\" add column \"lastAcceptedStep\" bigint;\n",
         )
+    }
+
+    @Test
+    fun `0006 adds three tables, changes no existing one, ties each row to its user and session with cascades, and has the plan's indexes, unique hashes and createdAt default`() {
+        val database = TestDatabase.fresh(5).also { databases.add(it) }
+        fun columns() = database.jdbc.sql(
+            """select "table_name", "column_name", "data_type", "is_nullable", "column_default" from information_schema.columns where "table_schema" = 'public' order by 1, 2""",
+        ).query { rows, _ -> (1..5).map { rows.getString(it) } }.list()
+        val before = columns()
+        database.migrate(listOf(files.single { it.name == "0006_oidc.sql" }))
+        val after = columns()
+        val oldTables = before.map { it[0] }.toSet()
+        assertThat(after.filter { it[0] in oldTables }).isEqualTo(before)
+        assertThat(after.map { it[0] }.toSet() - oldTables).containsExactlyInAnyOrder("oidcCode", "oidcRefreshToken", "oidcAccessToken")
+        val links = database.jdbc.sql(
+            """select conrelid::regclass::text, confrelid::regclass::text, confdeltype::text from pg_constraint where contype = 'f' and conrelid::regclass::text like '"oidc%'""",
+        ).query { rows, _ -> Triple(rows.getString(1), rows.getString(2), rows.getString(3)) }.list()
+        assertThat(links).containsExactlyInAnyOrder(
+            Triple("\"oidcAccessToken\"", "session", "c"), Triple("\"oidcAccessToken\"", "\"user\"", "c"),
+            Triple("\"oidcCode\"", "session", "c"), Triple("\"oidcCode\"", "\"user\"", "c"),
+            Triple("\"oidcRefreshToken\"", "session", "c"), Triple("\"oidcRefreshToken\"", "\"user\"", "c"),
+        )
+        val tables = listOf("oidcCode", "oidcRefreshToken", "oidcAccessToken")
+        val indexes = database.jdbc.sql("""select "indexname", "indexdef" from pg_indexes where "schemaname" = 'public' and "tablename" like 'oidc%'""")
+            .query { rows, _ -> rows.getString(1) to rows.getString(2) }.list().toMap()
+        fun index(table: String, column: String, name: String = "${table}_${column}_idx", kind: String = "INDEX") =
+            name to """CREATE $kind "$name" ON public."$table" USING btree ("$column")"""
+        val indexed = mapOf("oidcCode" to listOf("userId", "sessionId", "expiresAt")) +
+            listOf("oidcRefreshToken", "oidcAccessToken").associateWith { listOf("familyId", "userId", "sessionId", "expiresAt") }
+        val hashes = mapOf("oidcCode" to "codeHash", "oidcRefreshToken" to "tokenHash", "oidcAccessToken" to "tokenHash")
+        assertThat(indexes).isEqualTo(
+            indexed.flatMap { (table, columns) -> columns.map { index(table, it) } }.toMap() +
+                hashes.map { (table, column) -> index(table, column, "${table}_${column}_key", "UNIQUE INDEX") } +
+                tables.associate { "${it}_pkey" to """CREATE UNIQUE INDEX "${it}_pkey" ON public."$it" USING btree (id)""" },
+        )
+        val uniques = database.jdbc.sql(
+            """select conrelid::regclass::text, pg_get_constraintdef(oid) from pg_constraint where contype = 'u' and conrelid::regclass::text like '"oidc%'""",
+        ).query { rows, _ -> rows.getString(1) to rows.getString(2) }.list()
+        assertThat(uniques).containsExactlyInAnyOrderElementsOf(hashes.map { (table, column) -> "\"$table\"" to """UNIQUE ("$column")""" })
+        assertThat(after.filter { it[0] in tables && it[1] == "createdAt" }.map { it[4] }).containsExactly("CURRENT_TIMESTAMP", "CURRENT_TIMESTAMP", "CURRENT_TIMESTAMP")
+        val text = Files.readString(Repo.root.resolve("db/migrations/0006_oidc.sql"))
+        assertThat(text).startsWith("-- OpenID Connect").contains("Instant Rollback")
+        assertThat(Regex("alter table").containsMatchIn(text)).isFalse()
     }
 
     @Test
@@ -128,7 +172,7 @@ class MigrationsTest {
     fun `at 0003 the check lists the files not applied yet`() {
         val database = migratedTo(3)
         assertThat(connect(database) { MigrationCheck.problem(it, files) })
-            .isEqualTo("The database is missing a migration; run npm run db:migrate.\n\nNot applied yet: 0004_premium_role.sql, 0005_totp_last_step.sql.")
+            .isEqualTo("The database is missing a migration; run npm run db:migrate.\n\nNot applied yet: 0004_premium_role.sql, 0005_totp_last_step.sql, 0006_oidc.sql.")
         val bare = TestDatabase.fresh().also { databases.add(it) }
         assertThat(connect(bare) { MigrationCheck.unapplied(it, files) }).isEmpty()
     }

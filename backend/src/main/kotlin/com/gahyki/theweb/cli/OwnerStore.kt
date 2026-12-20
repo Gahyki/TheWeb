@@ -84,9 +84,13 @@ open class OwnerStore(private val db: Db, random: RandomText = RandomText()) {
     /** The owner with a password: name Owner, email verified, no TOTP yet, as owner:create made it. */
     fun createOwner(email: String, passwordHash: String, now: Instant): String = db.inTransaction { insertOwner(email, passwordHash, now) }
 
-    /** owner:reset's delete and create, together, so a failed create leaves the old account. */
+    /**
+     * owner:reset's delete and create, together, so a failed create leaves the old account. The
+     * delete names only the user row and its cascades take the rest, so it locks the user before
+     * the sessions, the order OidcRows locks them in.
+     */
     fun replaceOwner(oldId: String, email: String, passwordHash: String, now: Instant): String = db.inTransaction {
-        deleteUser(oldId)
+        db.jdbc.sql("""delete from "user" where "id" = ?""").param(oldId).update()
         insertOwner(email, passwordHash, now)
     }
 
@@ -99,13 +103,6 @@ open class OwnerStore(private val db: Db, random: RandomText = RandomText()) {
         }
         rows.insertCredentialAccount(user.id, passwordHash, now)
         return user.id
-    }
-
-    private fun deleteUser(userId: String) {
-        for (table in listOf("session", "account", "twoFactor")) {
-            db.jdbc.sql("""delete from "$table" where "userId" = ?""").param(userId).update()
-        }
-        db.jdbc.sql("""delete from "user" where "id" = ?""").param(userId).update()
     }
 
     /** Better Auth's enableTwoFactor: the account's twoFactor rows give way to one not yet verified. */

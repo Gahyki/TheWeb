@@ -261,6 +261,7 @@ jobs:
           echo "TEST_DATABASE_URL=postgres://postgres:$POSTGRES_PASSWORD@127.0.0.1:5432/postgres" >> "$GITHUB_ENV"
       # The fixture passes the app's settings in its environment; docker takes each by name. LANG
       # isn't passed, so the image's own decoding of the non-ASCII CONTACT_FROM is what's tested.
+      # The fixture makes the OpenID Connect key and client secret for this run, so neither is printed.
       - name: Smoke run against the image
         env:
           SMOKE_DIR: ${{ runner.temp }}/smoke
@@ -269,5 +270,5 @@ jobs:
             docker run --rm --name smoke-app --network host -v "$SMOKE_DIR:/smoke:ro" \
               -e HOST -e PORT -e BETTER_AUTH_URL -e BETTER_AUTH_SECRET -e DATABASE_URL -e AUTH_OWNER_EMAIL \
               -e APP_ORIGIN -e ALLOWED_HOSTS -e TRUST_PROXY_HOPS -e SMTP_HOST -e SMTP_PORT -e SMTP_USER \
-              -e SMTP_PASSWORD -e SMTP_SECURE -e CONTACT_FROM -e CONTACT_TO \
+              -e SMTP_PASSWORD -e SMTP_SECURE -e CONTACT_FROM -e CONTACT_TO -e OIDC_SIGNING_KEY -e OIDC_CLIENTS \
               theweb-api:ci -Djavax.net.ssl.trustStore=/smoke/trust.p12 -Djavax.net.ssl.trustStorePassword=smoke-run-only serve

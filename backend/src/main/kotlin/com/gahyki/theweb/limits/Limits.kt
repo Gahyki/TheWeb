@@ -94,13 +94,12 @@ class WindowBudget(private val table: SlotTable, private val clock: Clock) {
 
     fun take(name: String, budget: Budget): Result {
         val now = clock.millis()
-        val minuteEnd = (Math.floorDiv(now, MINUTE) + 1) * MINUTE
-        val hourEnd = (Math.floorDiv(now, HOUR) + 1) * HOUR
-        val wait = { end: Long -> Math.ceilDiv(end - now, 1000L) }
+        val minuteEnd = windowEnd(now, MINUTE)
+        val hourEnd = windowEnd(now, HOUR)
         val minuteKey = "global|$name|minute|$minuteEnd"
         val hourKey = "global|$name|hour|$hourEnd"
-        if (!Slots.take(table, minuteKey, budget.perMinute, minuteEnd)) return Result.Refused(wait(minuteEnd))
-        if (!Slots.take(table, hourKey, budget.perHour, hourEnd)) return Result.Refused(wait(hourEnd))
+        if (!Slots.take(table, minuteKey, budget.perMinute, minuteEnd)) return Result.Refused(secondsUntil(minuteEnd, now))
+        if (!Slots.take(table, hourKey, budget.perHour, hourEnd)) return Result.Refused(secondsUntil(hourEnd, now))
         return Result.Taken(listOf(minuteKey, hourKey))
     }
 
@@ -115,6 +114,12 @@ class WindowBudget(private val table: SlotTable, private val clock: Clock) {
         const val SIGN_IN = "/sign-in/email"
         const val REGISTER = "/register"
         const val CODE = "/two-factor"
+
+        /** The end of the clock window of `length` ms that `now` is in. */
+        fun windowEnd(now: Long, length: Long): Long = (Math.floorDiv(now, length) + 1) * length
+
+        /** The whole seconds left until `end`, rounded up, for a Retry-After. */
+        fun secondsUntil(end: Long, now: Long): Long = Math.ceilDiv(end - now, 1000L)
     }
 }
 
@@ -123,7 +128,7 @@ class HourlySlots(private val table: SlotTable, private val clock: Clock) {
     data class Slot(val key: String)
 
     fun take(name: String, max: Int): Slot? {
-        val hourEnd = (Math.floorDiv(clock.millis(), WindowBudget.HOUR) + 1) * WindowBudget.HOUR
+        val hourEnd = WindowBudget.windowEnd(clock.millis(), WindowBudget.HOUR)
         val key = "$name|$hourEnd"
         return if (Slots.take(table, key, max, hourEnd)) Slot(key) else null
     }

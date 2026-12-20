@@ -211,7 +211,7 @@ export const sameDocument = (page: Page) =>
   page.evaluate(() => (window as unknown as { __sameDocument?: boolean }).__sameDocument === true);
 
 /** A 204 for `url` leaves the page in place, as if it went on and the back/forward cache kept it; returns whether it was asked for. */
-export async function keep(page: Page, url: string) {
+export async function keep(page: Page, url: Parameters<Page["route"]>[0]) {
   let asked = false;
   await page.route(url, (route) => {
     if (!route.request().isNavigationRequest()) {

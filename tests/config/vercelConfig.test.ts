@@ -310,6 +310,32 @@ test("native-image runs under a UTF-8 locale, which fixes how the executable dec
   assert.ok(native.lines[build].includes("! -name libawt_xawt.so"), "the X11 part of AWT, which distroless can't load, stays out");
 });
 
+test("the native stage runs Gradle on its own files before it copies the sources, so a source change keeps that layer", async () => {
+  const native = (await dockerStages()).find((stage) => stage.name === "native");
+  assert.ok(native);
+  const help = native.lines.findIndex((line) => /^RUN backend\/gradlew -p backend --no-daemon --console=plain help(?: |$)/.test(line));
+  const sources = native.lines.indexOf("COPY backend ./backend");
+  assert.ok(help > 0 && sources > help, native.lines.join("\n"));
+  // Any step that reads the checkout (ADD, a bind mount) before help would tie that layer to the sources.
+  const steps = native.lines.slice(0, help).filter((line) => /^(?:ADD|COPY|RUN) /.test(line));
+  assert.deepEqual(steps, [
+    "COPY --from=spa /spa-built /tmp/spa-built",
+    "COPY backend/gradlew backend/build.gradle.kts backend/settings.gradle.kts backend/gradle.properties ./backend/",
+    "COPY backend/gradle ./backend/gradle",
+  ]);
+});
+
+test("nativeCompile starts with no project cache, so it hashes and verifies every cached artifact again, as on main", async () => {
+  const native = (await dockerStages()).find((stage) => stage.name === "native");
+  assert.ok(native);
+  // help's backend/.gradle keeps the hashes it checked, reused for a file whose size and mtime stay; it goes in help's own step.
+  const help = native.lines.filter((line) => /^RUN backend\/gradlew -p backend --no-daemon --console=plain help(?: |$)/.test(line));
+  assert.deepEqual(help, ["RUN backend/gradlew -p backend --no-daemon --console=plain help && rm -rf backend/.gradle backend/build"]);
+  // And COPY backend ./backend can't bring the checkout's in.
+  const ignored = (await read(".dockerignore")).split("\n");
+  assert.ok(ignored.includes("**/.gradle") && ignored.includes("backend/build"), ignored.join("\n"));
+});
+
 test("web's build command writes the files the build directories name", async () => {
   const root = fileURLToPath(new URL("../..", import.meta.url));
   const { scripts } = JSON.parse(await read("package.json"));

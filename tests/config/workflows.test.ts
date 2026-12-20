@@ -28,6 +28,19 @@ test("CI runs the backend's tests, so the Dependabot auto-merge that waits for C
   assert.match(merge, /^\s+workflows: \[CI\]$/m);
 });
 
+test("the backend jobs' Gradle cache starts empty when the verification metadata changes", async () => {
+  const ci = await readFile(new URL("ci.yml", dir), "utf8");
+  for (const name of ["backend-tests", "backend-build"]) {
+    const start = ci.indexOf(`\n  ${name}:\n`);
+    assert.ok(start >= 0, `ci.yml has a ${name} job`);
+    const job = ci.slice(start, ci.indexOf("\n\n  ", start + 1));
+    assert.doesNotMatch(job, /cache: gradle/, name);
+    const restore = job.match(/^\s+restore-keys: (.+)$/m)?.[1] ?? "";
+    assert.match(restore, /^gradle-\$\{\{ runner\.os \}\}-\$\{\{ hashFiles\('backend\/gradle\/verification-metadata\.xml'\) \}\}-$/, name);
+    assert.ok(job.includes(`key: ${restore}$`), name);
+  }
+});
+
 test("the native smoke run's docker run passes by name every setting the fixture's smoke mode sets", async () => {
   const ci = await readFile(new URL("ci.yml", dir), "utf8");
   const step = ci.indexOf("\n      - name: Smoke run against the image\n");

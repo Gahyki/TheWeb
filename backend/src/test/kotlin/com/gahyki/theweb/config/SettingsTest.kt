@@ -435,6 +435,15 @@ class SettingsTest {
         assertThat(settings.oidcRefusal).contains("OIDC_CLIENTS holds U+FFFD")
         assertThat(refusal(env, "OIDC_CLIENTS").effect).isEqualTo(Verdict.Effect.OIDC_OFF)
         assertThat(refusal(env, "OIDC_SIGNING_KEY").state).isEqualTo(Verdict.State.OK)
+        for (name in OidcSettings.NAMES) {
+            val other = OidcSettings.NAMES.first { it != name }
+            for (blank in listOf("", " ", "\n")) {
+                val next = valid + (name to "x\ufffdy") + (other to blank)
+                assertThat(load(next).oidcRefusal).`as`(name).contains("$name holds U+FFFD")
+                assertThat(refusal(next, name).effect).`as`(name).isEqualTo(Verdict.Effect.OIDC_OFF)
+                assertThat(refusal(next, other).state).`as`("$other blank").isEqualTo(Verdict.State.UNSET)
+            }
+        }
     }
 
     @Test

@@ -373,13 +373,14 @@ object SettingsReader {
          */
         fun readOidc(signIn: SignInSettings?): Pair<OidcSettings?, String?> {
             val names = OidcSettings.NAMES
-            val garbledName = names.firstOrNull { garbled(it) }
-            if (garbledName != null) {
-                for (name in names) ok(name)
-                return null to garbledReason(garbledName)
-            }
             val present = names.filter { !env[it]?.jsTrim().isNullOrEmpty() }
             val missing = names - present.toSet()
+            val garbledName = names.firstOrNull { garbled(it) }
+            if (garbledName != null) {
+                for (name in missing) verdicts[name] = Verdict(name, Verdict.State.UNSET)
+                for (name in present) ok(name)
+                return null to garbledReason(garbledName)
+            }
             if (present.isEmpty()) {
                 for (name in names) verdicts[name] = Verdict(name, Verdict.State.UNSET)
                 return null to null

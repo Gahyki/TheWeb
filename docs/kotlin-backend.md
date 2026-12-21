@@ -52,7 +52,7 @@ Left out on purpose:
 - Tink (Bouncy Castle covers XChaCha20-Poly1305);
 - ICU4J (names are Latin-only, see section 7.4).
 
-Dependency verification: `backend/gradle/verification-metadata.xml` records sha256 and PGP for every artifact, plugins included, with `verify-signatures` on. Trusted keys are pinned by full fingerprint. The public keys are exported to `backend/gradle/verification-keyring.keys` (armored), so verification also works in the Docker build without a key server. An artifact with no signature gets sha256 only, with a written reason. Regenerate the metadata from an empty Gradle home: a warm one hides artifacts that only a fresh resolve asks for (the first CI run and the Docker build found four BOMs that compileKotlin's detached configuration needs).
+Dependency verification: `backend/gradle/verification-metadata.xml`, with `verify-signatures` on, has Gradle check each artifact, plugins included: its PGP signature against keys trusted by full fingerprint, and its sha256 where the metadata lists one. An artifact a trusted key signs may have no sha256 (such as the Kotlin 2.5.0 ones today). The public keys are exported to `backend/gradle/verification-keyring.keys` (armored), so verification also works in the Docker build without a key server. An artifact with no signature gets sha256 only, with a written reason. Regenerate the metadata from an empty Gradle home: a warm one hides artifacts that only a fresh resolve asks for (the first CI run and the Docker build found four BOMs that compileKotlin's detached configuration needs).
 
 Checked on 2026-12-17 with these exact jars on Java 25, against values Better Auth 1.7.30 made with a made-up secret:
 - Bouncy Castle `SCrypt` reproduces a stored password hash.

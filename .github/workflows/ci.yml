@@ -73,12 +73,14 @@ jobs:
       - run: backend/gradlew -p backend --no-daemon check
         env:
           CI: "true"
-      - name: Upload test reports on failure
+      - name: Upload test and verification reports on failure
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: backend-test-reports
-          path: backend/build/reports/tests/
+          path: |
+            backend/build/reports/tests/
+            backend/build/reports/dependency-verification/
           retention-days: 7
           if-no-files-found: ignore
 
@@ -114,6 +116,14 @@ jobs:
           path: backend-build.tar
           retention-days: 1
           if-no-files-found: error
+      - name: Upload verification reports on failure
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: backend-build-reports
+          path: backend/build/reports/dependency-verification/
+          retention-days: 7
+          if-no-files-found: ignore
 
   # One job per UI test group (a folder under ui-tests/), each against the
   # Kotlin server; app-host's fixture makes its database on a local Postgres.

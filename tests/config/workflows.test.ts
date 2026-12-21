@@ -63,6 +63,27 @@ test("the backend jobs' Gradle cache starts empty when the verification metadata
   }
 });
 
+test("the backend jobs keep Gradle's dependency-verification report when they fail", async () => {
+  const ci = await readFile(new URL("ci.yml", dir), "utf8");
+  const reports = {
+    "backend-tests": ["backend/build/reports/tests/", "backend/build/reports/dependency-verification/"],
+    "backend-build": ["backend/build/reports/dependency-verification/"],
+  };
+  for (const [name, expected] of Object.entries(reports)) {
+    const steps = stepsOf(jobOf(ci, name));
+    const failures = steps.filter((step) => /^ {8}if: failure\(\)$/m.test(step));
+    assert.equal(failures.length, 1, name);
+    const gradle = steps.findIndex((step) => step.startsWith("run: backend/gradlew "));
+    assert.ok(gradle >= 0 && steps.indexOf(failures[0]) > gradle, `${name} uploads after its Gradle step`);
+    assert.equal(usesOf(failures[0]), "actions/upload-artifact", name);
+    const inputs = withOf(failures[0]) ?? "";
+    const list = inputs.match(/^ {10}path: (?:\|\n((?: {12}.*\n)+)|(.+)\n)/m);
+    assert.deepEqual((list?.[1] ?? list?.[2] ?? "").trim().split(/\s+/), expected, name);
+    assert.match(inputs, /^ {10}if-no-files-found: ignore$/m, name);
+    assert.ok(Number(inputs.match(/^ {10}retention-days: (\d+)$/m)?.[1]) <= 7, name);
+  }
+});
+
 test("the native smoke run's docker run passes by name every setting the fixture's smoke mode sets", async () => {
   const ci = await readFile(new URL("ci.yml", dir), "utf8");
   const step = ci.indexOf("\n      - name: Smoke run against the image\n");

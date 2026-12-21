@@ -16,7 +16,8 @@ function jobOf(ci: string, name: string) {
 /** A job's steps, each as its text after the `- `. */
 const stepsOf = (job: string) => job.split(/^ {6}- /m).slice(1);
 const usesOf = (step: string) => step.match(/^(?: {8})?uses: ([^@\s]+)@/m)?.[1];
-const withOf = (step: string) => step.match(/^ {8}with:\n((?: {10}.*\n)*)/m)?.[1];
+// Blank and comment lines don't end a YAML mapping, so they go first.
+const withOf = (step: string) => step.replace(/^[ \t]*(?:#.*)?\n/gm, "").match(/^ {8}with:\n((?: {10}.*\n)*)/m)?.[1];
 
 test("every workflow step pins its action to a commit, with the release it is in a comment", async () => {
   const files = (await readdir(dir)).filter((name) => name.endsWith(".yml"));
@@ -80,7 +81,8 @@ test("the backend jobs keep Gradle's dependency-verification report when they fa
     const list = inputs.match(/^ {10}path: (?:\|\n((?: {12}.*\n)+)|(.+)\n)/m);
     assert.deepEqual((list?.[1] ?? list?.[2] ?? "").trim().split(/\s+/), expected, name);
     assert.match(inputs, /^ {10}if-no-files-found: ignore$/m, name);
-    assert.ok(Number(inputs.match(/^ {10}retention-days: (\d+)$/m)?.[1]) <= 7, name);
+    // 0 means the repository's default, up to 90 days.
+    assert.match(inputs, /^ {10}retention-days: [1-7]$/m, name);
   }
 });
 

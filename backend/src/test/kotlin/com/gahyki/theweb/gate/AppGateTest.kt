@@ -4,7 +4,6 @@ import com.gahyki.theweb.contract.AppContract
 import com.gahyki.theweb.contract.AppPage
 import com.gahyki.theweb.contract.Role
 import com.gahyki.theweb.crypto.CookieSigner
-import com.gahyki.theweb.support.Answer
 import com.gahyki.theweb.support.LogCapture
 import com.gahyki.theweb.support.TestApp
 import com.gahyki.theweb.support.TestDatabase

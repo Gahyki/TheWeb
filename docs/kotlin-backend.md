@@ -501,7 +501,7 @@ The Host and `X-Forwarded-Host` headers never change the gate's decision (a pinn
 
 **App pages** (`appPages` in `contract/app.json`) are the landing's cards, which `/api/me` sends by role (5.4); the gate serves none of them. Each has a title of at most 16 characters, a line of at most 32, its lowest role and an `href`, which is one of:
 - a path on the app host, `/[a-z][a-z0-9-]*`, not one of the site's paths. There is none today, and one needs its page served first: a test opens each such path as the owner.
-- another app's address on its own host: `https://`, one name (letters, digits and inner `-`) that isn't `app` or `www`, then `.gahyki.com`, then a path of `/`-separated parts of letters, digits, `.`, `_`, `~` and `-`, none empty and none starting with `.`, with at most a closing `/`, and no user, port, query or fragment.
+- another app's address on its own host: `https://`, one name (lowercase letters, digits and inner `-`) that isn't `app` or `www`, then `.gahyki.com`, then a path of `/`-separated parts of letters, digits, `.`, `_`, `~` and `-`, none empty and none starting with `.`, with at most a closing `/`, and no user, port, query or fragment.
 
 The server won't start with any other `href`, and the SPA drops a menu item with one, by the same two rules. `contract/hrefs.json` lists the ones both sides' tests take and refuse. Today the one page is the Archive's sign-in start, `https://archive.gahyki.com/api/auth/sign-in`, for premium accounts and the owner. Every card is a plain link in the same tab, with `rel="noopener"`, and with no card the Apps show one line, "No apps for your account yet.".
 

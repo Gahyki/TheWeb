@@ -339,7 +339,7 @@ test("nativeCompile starts with no project cache, so it hashes and verifies ever
   assert.ok(ignored.includes("**/.gradle") && ignored.includes("backend/build"), ignored.join("\n"));
 });
 
-test("web's build command writes the files the build directories name", async () => {
+test("web's build command writes the files the build directory names", async () => {
   const root = fileURLToPath(new URL("../..", import.meta.url));
   const { scripts } = JSON.parse(await read("package.json"));
   assert.equal(web.buildCommand, "npm run build");

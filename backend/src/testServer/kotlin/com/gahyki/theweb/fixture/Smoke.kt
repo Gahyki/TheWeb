@@ -171,12 +171,10 @@ object Smoke {
                 expect(me.json()["role"] == JsonString("member"), "role")
                 expect(me.json()["firstName"] == JsonString(MEMBER_FIRST_NAME) && me.json()["lastName"] == JsonString(MEMBER_LAST_NAME), "names")
             }
-            step("the gate's / and /sandbox") {
-                for (path in listOf("/", "/sandbox")) {
-                    val page = get(path)
-                    expect(page.statusCode() == 200, "$path answered ${page.statusCode()}")
-                    expect(page.headers().firstValue("content-type").orElse("").startsWith("text/html"), "$path type")
-                }
+            step("the gate's /") {
+                val page = get("/")
+                expect(page.statusCode() == 200, "answered ${page.statusCode()}")
+                expect(page.headers().firstValue("content-type").orElse("").startsWith("text/html"), "type")
             }
             openIdConnect()
             step("contact 415 and 403") {

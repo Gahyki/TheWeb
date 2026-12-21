@@ -1,9 +1,7 @@
-import { readdirSync } from "node:fs";
 import { expect, type Page } from "@playwright/test";
-import app from "../../contract/app.json" with { type: "json" };
 import { deployedCsp, waitForSunPhase, watchCsp } from "../helpers";
 import { APP, newMember, PREVIEW_PORT, readOwner, SITE } from "./accounts";
-import { card, documentLoads, expectLanding, expectSandbox, NO_NAMES, signIn, test } from "./appHost";
+import { documentLoads, expectLanding, NO_NAMES, openAccount, signIn, test } from "./appHost";
 
 const DEPLOYED_CSP = deployedCsp(APP);
 
@@ -20,15 +18,16 @@ async function openSignIn(page: Page) {
   return response;
 }
 
-test("signed out, the landing and every sandbox path end at /sign-in, and none of their files is sent", async ({ page, request }) => {
+/** Where the sandbox was: on the app host now, paths like any other. */
+const SANDBOX_PATHS = ["/sandbox", "/sandbox-assets/index-a1.js"];
+
+test("signed out, the landing and every other path, where the sandbox was too, end at /sign-in, and no page is sent", async ({ page, request }) => {
   await page.goto(`${APP}/`);
   await expect(page).toHaveURL(`${APP}/sign-in`);
   await expect(page.getByRole("dialog", { name: "Sign in" }).getByLabel("Email")).toBeVisible();
 
   // Node may not resolve *.localhost, so these go to the preview's address with the app host named.
-  const assets = readdirSync(new URL("../../build/sandbox/sandbox-assets/", import.meta.url));
-  expect(assets.length).toBeGreaterThan(0);
-  for (const path of ["/", "/index.html", "/sandbox", "/nope", ...assets.map((name) => `/sandbox-assets/${name}`)]) {
+  for (const path of ["/", "/index.html", "/nope", ...SANDBOX_PATHS]) {
     const response = await request.get(`http://127.0.0.1:${PREVIEW_PORT}${path}`, {
       headers: { host: `app.localhost:${PREVIEW_PORT}` },
       maxRedirects: 0,
@@ -43,7 +42,7 @@ for (const [who, role] of [
   ["owner", "Owner"],
   ["member", "Member"],
 ] as const) {
-  test(`the ${who} signs in at /sign-in, lands on the landing, opens the sandbox from its card, and Sign out ends it`, async ({
+  test(`the ${who} signs in at /sign-in and lands on the landing; signed in, where the sandbox was is not found, as any other path; and Sign out ends it`, async ({
     page,
   }) => {
     const account = who === "owner" ? { ...readOwner(), ...NO_NAMES } : await newMember();
@@ -63,16 +62,22 @@ for (const [who, role] of [
     expect(landing?.headers()["x-robots-tag"]).toBe("noindex");
     await expectLanding(page, account, role);
 
-    const sandbox = page.waitForResponse(`${APP}/sandbox`);
-    await card(page, "Sandbox").click();
-    await expectSandbox(page, account, role);
-    expect((await sandbox).headers()["content-security-policy"]).toBe(app.sandboxCsp);
+    const answerOf = (path: string) =>
+      page.evaluate(async (url) => {
+        const answer = await fetch(url, { redirect: "manual" });
+        return { status: answer.status, text: await answer.text(), type: answer.headers.get("content-type") };
+      }, path);
+    const unknown = await answerOf("/nope");
+    expect(unknown.status).toBe(404);
+    for (const path of SANDBOX_PATHS) {
+      expect(await answerOf(path), path).toEqual(unknown);
+    }
 
-    await page.getByRole("button", { name: "Sign out" }).click();
+    await (await openAccount(page)).getByRole("button", { name: "Sign out" }).click();
     await expect(page).toHaveURL(`${APP}/sign-in`);
     await waitForSunPhase(page, "formed");
     await expect(page.getByRole("dialog", { name: "Sign in" }).getByLabel("Email")).toBeVisible();
-    for (const path of ["/", "/sandbox"]) {
+    for (const path of ["/", ...SANDBOX_PATHS]) {
       await page.goto(`${APP}${path}`);
       await expect(page, path).toHaveURL(`${APP}/sign-in`);
     }

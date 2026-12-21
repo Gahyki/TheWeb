@@ -1,7 +1,8 @@
 import { expect, type Locator, type Page } from "@playwright/test";
 import { expectOutlineOnFocus, expectTouchSized, outlinesOffScreen, systemColor, waitForSunPhase } from "../helpers";
-import { APP, type Member, type Names, newMember, newPremiumInvite, readOwner } from "./accounts";
+import { APP, type Member, type Names, newMember, newPremium, newPremiumInvite, readOwner } from "./accounts";
 import {
+  ARCHIVE,
   accountButton,
   accountPanel,
   accountPanelOf,
@@ -29,14 +30,14 @@ const NOTE = "This deletes the account and signs you out. It can't be undone.";
 const signInForm = (page: Page) => page.getByRole("dialog", { name: "Sign in" });
 const expanded = (page: Page, open: boolean) => expect(accountButton(page)).toHaveAttribute("aria-expanded", `${open}`);
 
-/** A new member on the landing. */
-async function land(page: Page): Promise<Member> {
-  const member = await newMember();
+/** A new member on the landing, or a premium account, which has a card to Tab on to. */
+async function land(page: Page, role: "Member" | "Premium" = "Member"): Promise<Member> {
+  const account = await (role === "Premium" ? newPremium() : newMember());
   await page.goto(`${APP}/sign-in`);
   await waitForSunPhase(page, "formed");
-  await signIn(page, member);
-  await expectLanding(page, member, "Member");
-  return member;
+  await signIn(page, account);
+  await expectLanding(page, account, role);
+  return account;
 }
 
 /** The JSON bodies the page sends to `path` from now on. */
@@ -112,7 +113,7 @@ async function deleteAccount(page: Page, account: { email: string; password: str
 test("the panel's tabs: it opens on Account; a click, the arrow keys, which wrap, and Home and End select a tab and show only its panel; Tab goes from the button to the selected tab, then its panel's controls, then on out, which closes it; Escape on a tab closes it", async ({
   page,
 }) => {
-  await land(page);
+  await land(page, "Premium");
   const button = accountButton(page);
   const panel = await openAccount(page);
   const tabs = { Account: accountTab(panel, "Account"), Settings: accountTab(panel, "Settings") };
@@ -184,7 +185,7 @@ test("the panel's tabs: it opens on Account; a click, the arrow keys, which wrap
   for (let i = 0; i < 6; i += 1) {
     await page.keyboard.press("Tab");
   }
-  await expect(card(page, "Sandbox")).toBeFocused();
+  await expect(card(page, ARCHIVE.label)).toBeFocused();
   await expanded(page, false);
   await expect(await accountPanelOf(page)).toBeHidden();
 
@@ -344,7 +345,7 @@ test("a move to the other tab drops a refusal that marked a field, a name or the
 test("Delete account asks for the word first: a wrong one sends nothing and says so on the field; Escape cancels the confirmation, back on Delete account, and the next Escape closes the panel; Cancel, a click outside or Tab out cancel it too", async ({
   page,
 }) => {
-  const member = await land(page);
+  const premium = await land(page, "Premium");
   const deletes = bodiesTo(page, DELETE_PATH);
   const panel = await openSettings(page);
   const { remove, word, cancel } = settingsOf(panel);
@@ -411,7 +412,7 @@ test("Delete account asks for the word first: a wrong one sends nothing and says
   await page.keyboard.press("Tab");
   await expect(cancel).toBeFocused();
   await page.keyboard.press("Tab");
-  await expect(card(page, "Sandbox")).toBeFocused();
+  await expect(card(page, ARCHIVE.label)).toBeFocused();
   await expanded(page, false);
   await openSettings(page);
   await expect(remove).toBeVisible();
@@ -420,7 +421,7 @@ test("Delete account asks for the word first: a wrong one sends nothing and says
   expect(deletes, "nothing sent").toEqual([]);
   expect(await meStatus(page), "still signed in").toBe(200);
   await page.keyboard.press("Escape");
-  await expectLanding(page, member, "Member");
+  await expectLanding(page, premium, "Premium");
 });
 
 test("while a delete is out, Escape in its confirmation, which then doesn't cancel it, or a click outside closes the panel; the failure opens it again on Settings with the confirmation and the word kept for a retry", async ({

@@ -248,10 +248,11 @@ class AccountCheckTest {
     @Test
     fun `pages and menus follow contract app json`() {
         val contract = AppContract.current
-        assertThat(contract.pages).containsExactly(AppPage("/sandbox", "Sandbox", "A starter page for experiments.", Role.MEMBER))
-        assertThat(contract.menuFor(Role.MEMBER)).containsExactly(MenuItem("/sandbox", "Sandbox", "A starter page for experiments."))
+        val archive = AppPage("https://archive.gahyki.com/api/auth/sign-in", "Archive", "A small drive for your files.", Role.PREMIUM)
+        assertThat(contract.pages).containsExactly(archive)
+        assertThat(contract.menuFor(Role.MEMBER)).isEmpty()
+        assertThat(contract.menuFor(Role.PREMIUM)).containsExactly(MenuItem(archive.href, archive.label, archive.description))
         assertThat(contract.appDir).isEqualTo("dist")
-        assertThat(contract.sandboxDir).isEqualTo("build/sandbox")
         assertThat(Role.OWNER.rankAtLeast(Role.PREMIUM)).isTrue()
         assertThat(Role.MEMBER.rankAtLeast(Role.PREMIUM)).isFalse()
         val registration = RegistrationContract.current

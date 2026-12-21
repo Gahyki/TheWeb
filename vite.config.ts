@@ -31,7 +31,7 @@ function addressOf(request: IncomingMessage) {
 /**
  * vercel.json's host split, for `vite preview` on the local pair in src/hosts.ts: on an app host, the paths
  * its rewrites send to the api service go to the API's gate, which serves the landing at "/" (this build's
- * index.html, read from the API's appDir) and the sandbox; /sign-in and the files it needs are the web service's.
+ * index.html, read from the API's appDir); /sign-in and the files it needs are the web service's.
  */
 function servedByVite(request: IncomingMessage) {
   const url = addressOf(request);

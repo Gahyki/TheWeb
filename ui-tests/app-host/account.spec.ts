@@ -1,8 +1,10 @@
 import { expect, type Locator, type Page } from "@playwright/test";
 import { NAME_MAX_LENGTH } from "../../src/contract/registration";
 import { expectOutlineOnFocus, outlinesOffScreen, systemColor, waitForSunPhase } from "../helpers";
-import { APP, type Names, newMember } from "./accounts";
+import { APP, type Names, newMember, newPremium } from "./accounts";
 import {
+  ARCHIVE,
+  ARCHIVE_LINK,
   accountButton,
   accountPanel,
   accountPanelOf,
@@ -24,15 +26,15 @@ import {
 const signInForm = (page: Page) => page.getByRole("dialog", { name: "Sign in" });
 const wordmark = (page: Page) => page.getByRole("button", { name: "gahyki" });
 
-/** A new member on the landing; `before` runs on /sign-in first, with the form shown. */
-async function land(page: Page, before?: () => Promise<void>) {
-  const member = await newMember();
+/** A new account on the landing, by default a premium one, which has the Archive card; `before` runs on /sign-in first, with the form shown. */
+async function land(page: Page, before?: () => Promise<void>, role: "Premium" | "Member" = "Premium") {
+  const account = await (role === "Premium" ? newPremium() : newMember());
   await page.goto(`${APP}/sign-in`);
   await waitForSunPhase(page, "formed");
   await before?.();
-  await signIn(page, member);
-  await expectLanding(page, member, "Member");
-  return member;
+  await signIn(page, account);
+  await expectLanding(page, account, role);
+  return account;
 }
 
 /** The text a screen reader can reach, in lower case: the tree has it as drawn, so "Sign out" is "SIGN OUT". */
@@ -59,20 +61,20 @@ const focusIsNowhere = (page: Page) => page.evaluate(() => document.activeElemen
 test("the Account button shows its panel on a click and hides it on the next; closed, the tabs, name, email, role and Sign out are out of sight, screen readers and Tab", async ({
   page,
 }) => {
-  const member = await land(page);
-  const name = fullName(member);
+  const account = await land(page);
+  const name = fullName(account);
   const button = accountButton(page);
   // A person drawn for sight only: the button's name is "Account".
   await expect(button.locator("svg")).toHaveAttribute("aria-hidden", "true");
   await expect(button).toHaveAccessibleName("Account");
   const readable = await heard(page);
-  expect(readable, "the cards, while closed").toContain("sandbox");
-  for (const text of ["settings", name.toLowerCase(), member.email, "member", "sign out"]) {
+  expect(readable, "the cards, while closed").toContain("archive");
+  for (const text of ["settings", name.toLowerCase(), account.email, "premium", "sign out"]) {
     expect(readable, `${text}, while closed`).not.toContain(text);
   }
   await button.focus();
   await page.keyboard.press("Tab");
-  await expect(card(page, "Sandbox"), "Tab passes the closed panel").toBeFocused();
+  await expect(card(page, ARCHIVE.label), "Tab passes the closed panel").toBeFocused();
 
   await button.click();
   await expanded(page, true);
@@ -85,19 +87,19 @@ test("the Account button shows its panel on a click and hides it on the next; cl
   await expect(panel).toHaveAttribute("id", (await button.getAttribute("aria-controls")) ?? "");
   // It opens on the Account tab: the name over the email, the role and Sign out, with no "Signed in" over them.
   await expect(accountTab(panel, "Account")).toHaveAttribute("aria-selected", "true");
-  for (const text of [name, member.email, "Member"]) {
+  for (const text of [name, account.email, "Premium"]) {
     await expect(panel.getByText(text, { exact: true })).toBeVisible();
   }
   await expect(panel.getByText("Signed in", { exact: true })).toHaveCount(0);
   const nameBox = await boxOf(panel.getByText(name, { exact: true }));
-  const emailBox = await boxOf(panel.getByText(member.email, { exact: true }));
+  const emailBox = await boxOf(panel.getByText(account.email, { exact: true }));
   expect(nameBox.y + nameBox.height, "the name on its own line, above the email").toBeLessThanOrEqual(emailBox.y);
   const signOut = panel.getByRole("button", { name: "Sign out" });
   await expect(signOut).toBeVisible();
   // Sign out reads the email alone, not the name.
-  await expect(signOut).toHaveAccessibleDescription(member.email);
+  await expect(signOut).toHaveAccessibleDescription(account.email);
   expect(await heard(page)).toEqual(
-    expect.arrayContaining(["account", "settings", name.toLowerCase(), member.email, "member", "sign out"]),
+    expect.arrayContaining(["account", "settings", name.toLowerCase(), account.email, "premium", "sign out"]),
   );
 
   await button.click();
@@ -131,7 +133,7 @@ test("by keyboard, Enter and Space open and close the panel, Tab goes into it, b
   await page.keyboard.press("Tab");
   await page.keyboard.press("Tab");
   await page.keyboard.press("Tab");
-  await expect(card(page, "Sandbox")).toBeFocused();
+  await expect(card(page, ARCHIVE.label)).toBeFocused();
   await expanded(page, false);
   await expect(await accountPanelOf(page)).toBeHidden();
 
@@ -145,7 +147,7 @@ test("by keyboard, Enter and Space open and close the panel, Tab goes into it, b
 test("Escape closes the panel and puts focus on its button, from inside the panel or with focus nowhere, and the landing stays", async ({
   page,
 }) => {
-  const member = await land(page);
+  const account = await land(page);
   const loads = documentLoads(page);
   const button = accountButton(page);
   const panel = await openAccount(page);
@@ -158,11 +160,11 @@ test("Escape closes the panel and puts focus on its button, from inside the pane
   await expect(await accountPanelOf(page)).toBeHidden();
 
   // Closed, Escape does what it does on the landing: nothing, and focus stays.
-  await card(page, "Sandbox").focus();
+  await card(page, ARCHIVE.label).focus();
   await page.keyboard.press("Escape");
   await page.waitForTimeout(1_000);
-  await expect(card(page, "Sandbox")).toBeFocused();
-  await expectLanding(page, member, "Member");
+  await expect(card(page, ARCHIVE.label)).toBeFocused();
+  await expectLanding(page, account, "Premium");
 
   await openAccount(page);
   // As after a click on nothing that takes focus: the panel stays open.
@@ -172,16 +174,16 @@ test("Escape closes the panel and puts focus on its button, from inside the pane
   await expanded(page, false);
   await expect(button).toBeFocused();
   await page.waitForTimeout(1_000);
-  await expectLanding(page, member, "Member");
+  await expectLanding(page, account, "Premium");
   expect(loads, "no page load").toEqual([]);
 });
 
 test("a click outside the panel closes it, on the black hole or the wordmark, which keeps the landing; a click inside keeps it open", async ({
   page,
 }) => {
-  const member = await land(page);
+  const account = await land(page);
   const panel = await openAccount(page);
-  await panel.getByText(member.email, { exact: true }).click();
+  await panel.getByText(account.email, { exact: true }).click();
   await expanded(page, true);
   await page.mouse.click(200, 400);
   await expanded(page, false);
@@ -190,13 +192,13 @@ test("a click outside the panel closes it, on the black hole or the wordmark, wh
   await wordmark(page).click();
   await expanded(page, false);
   await page.waitForTimeout(1_000);
-  await expectLanding(page, member, "Member");
+  await expectLanding(page, account, "Premium");
 });
 
 test("Sign out in the panel says it is signing out; a failure says so there, opening the panel again if it was closed, and stays; then Sign out shows /sign-in's form in place, its live line saying so", async ({
   page,
 }) => {
-  const member = await land(page);
+  const account = await land(page);
   await markDocument(page);
   const release = await holdSignOut(page);
   // The column's live line, which screen readers already know: it says Signed in, and later Signed out.
@@ -217,7 +219,7 @@ test("Sign out in the panel says it is signing out; a failure says so there, ope
   await expanded(page, true);
   await expect(panel.getByRole("status")).toHaveText("");
   await expect(signOut).toHaveAttribute("aria-disabled", "false");
-  await expect(signOut).toHaveAccessibleDescription(`${member.email} Sign-out failed. Try again.`);
+  await expect(signOut).toHaveAccessibleDescription(`${account.email} Sign-out failed. Try again.`);
   await expect(page).toHaveURL(`${APP}/`);
 
   await page.unroute(`${APP}/api/auth/sign-out`);
@@ -247,16 +249,11 @@ test("a Sign out that fails after a click on the black hole, with focus nowhere,
   await expanded(page, true);
 });
 
-test("with no cards, Tab past Sign out leaves the page with the panel open, and the next Tab, on the wordmark, closes it", async ({
+test("with no cards, as for a member, Tab past Sign out leaves the page with the panel open, and the next Tab, on the wordmark, closes it", async ({
   page,
 }) => {
-  await land(page);
-  // What an API from before the cards sends, as after a rollback.
-  await page.route(`${APP}/api/me`, async (route) => {
-    const response = await route.fetch();
-    await route.fulfill({ response, json: { ...(await response.json()), menu: [{ path: "/sandbox", label: "Sandbox" }] } });
-  });
-  await page.goto(`${APP}/`);
+  await land(page, undefined, "Member");
+  await page.keyboard.press("Shift+Tab");
   await expect(accountButton(page)).toBeFocused();
   await page.keyboard.press("Enter");
   await page.keyboard.press("Tab");
@@ -281,25 +278,25 @@ for (const [device, viewport, touch] of [
     test("a Sign out that fails after Tab moved on to a card leaves the panel closed, off the card, and screen readers hear it once; the panel shows it in sight when opened", async ({
       page,
     }) => {
-      const member = await land(page);
+      const account = await land(page);
       const release = await holdSignOut(page);
       const panel = await openAccount(page);
       await panel.getByRole("button", { name: "Sign out" }).click();
       await expect(panel.getByRole("status")).toHaveText("Signing out…");
       await page.keyboard.press("Tab");
-      const sandbox = card(page, "Sandbox");
-      await expect(sandbox).toBeFocused();
+      const archive = card(page, ARCHIVE.label);
+      await expect(archive).toBeFocused();
       await expanded(page, false);
       release();
       const alert = page.getByRole("alert");
       await expect(alert).toHaveText("Sign-out failed. Try again.");
       await expect(alert, "said once").toHaveCount(1);
       await expanded(page, false);
-      await expect(sandbox).toBeFocused();
-      const box = await boxOf(sandbox);
+      await expect(archive).toBeFocused();
+      const box = await boxOf(archive);
       const atCenter = await page.evaluate(
-        ([x, y]) => Boolean(document.elementFromPoint(x, y)?.closest('a[href="/sandbox"]')),
-        [box.x + box.width / 2, box.y + box.height / 2],
+        ([x, y, link]) => Boolean(document.elementFromPoint(x, y)?.closest(link)),
+        [box.x + box.width / 2, box.y + box.height / 2, ARCHIVE_LINK] as const,
       );
       expect(atCenter, "the focused card in sight").toBe(true);
 
@@ -309,7 +306,7 @@ for (const [device, viewport, touch] of [
       await expectInside(shownAlert, await boxOf(panel), viewport.height);
       await expect(alert, "said once").toHaveCount(1);
       await expect(panel.getByRole("button", { name: "Sign out" })).toHaveAccessibleDescription(
-        `${member.email} Sign-out failed. Try again.`,
+        `${account.email} Sign-out failed. Try again.`,
       );
     });
   });
@@ -388,7 +385,7 @@ for (const [device, viewport, touch] of [
         await route.fulfill({ response, json: { ...(await response.json()), email: LONG_EMAIL, ...LONGEST_NAMES } });
       });
       await page.goto(`${APP}/`);
-      await expectLanding(page, { email: LONG_EMAIL, ...LONGEST_NAMES }, "Member");
+      await expectLanding(page, { email: LONG_EMAIL, ...LONGEST_NAMES }, "Premium");
       const button = accountButton(page);
       const [box, mark] = [await boxOf(button), await boxOf(wordmark(page))];
       expect(Math.round(viewport.width - box.x - box.width), "as far from the right as the wordmark from the left").toBe(
@@ -484,8 +481,8 @@ for (const [side, viewport, insets] of [
         const cdp = await page.context().newCDPSession(page);
         await cdp.send("Emulation.setSafeAreaInsetsOverride", { insets });
         await land(page);
-        const [heading, sandbox] = [await boxOf(appsHeading(page)), await boxOf(card(page, "Sandbox"))];
-        const middle = (heading.y + sandbox.y + sandbox.height) / 2;
+        const [heading, archive] = [await boxOf(appsHeading(page)), await boxOf(card(page, ARCHIVE.label))];
+        const middle = (heading.y + archive.y + archive.height) / 2;
         const between = (insets.top + viewport.height - insets.bottom) / 2;
         expect(Math.abs(middle - between), "centred between the insets").toBeLessThanOrEqual(1);
       });

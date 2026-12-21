@@ -97,13 +97,16 @@ type Fields = {
 /** A path on this host: one "/", then no "/" or "\", and no space or control character, which a URL may drop. */
 const HOST_PATH = /^\/(?![/\\])[^\s\p{Cc}]*$/u;
 
-/** /api/me's menu items with a label, a description and a link to a path on this host. */
+/** Another app on its own host, as contract/app.json allows: https on one gahyki.com label but app and www, with no user, port, query or fragment. */
+const OTHER_APP = /^https:\/\/(?!(?:app|www)\.)[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.gahyki\.com(?:\/[A-Za-z0-9._~-]*)*$/;
+
+/** /api/me's menu items with a label, a description and a link to a path on this host or to another app. */
 const menuOf = (value: unknown): MenuItem[] =>
   (Array.isArray(value) ? value : []).flatMap((item: Partial<Record<keyof MenuItem, unknown>> | null) =>
     typeof item?.label === "string" &&
     typeof item.description === "string" &&
     typeof item.href === "string" &&
-    HOST_PATH.test(item.href)
+    (HOST_PATH.test(item.href) || OTHER_APP.test(item.href))
       ? [{ href: item.href, label: item.label, description: item.description }]
       : [],
   );

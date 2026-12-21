@@ -64,7 +64,7 @@ class PipelineTest {
     }
 
     private fun assertGateHeaders(answer: Answer, label: String) {
-        assertThat(answer.header("content-security-policy")).`as`(label).isEqualTo(com.gahyki.theweb.contract.AppContract.current.sandboxCsp)
+        assertThat(answer.header("content-security-policy")).`as`(label).isEqualTo(com.gahyki.theweb.contract.AppContract.current.gateCsp)
         assertThat(answer.header("x-robots-tag")).`as`(label).isEqualTo("noindex")
         assertThat(answer.header("cache-control")).`as`(label).isEqualTo("no-store")
         assertPolicy(answer, label)
@@ -86,7 +86,7 @@ class PipelineTest {
         assertThat(api.headers.entries.filter { it.key in SECTION_5_1.map { (name, _) -> name } }.map { it.key to it.value.single() })
             .containsExactlyElementsOf(SECTION_5_1)
         val gate = app.raw().request("GET", "/nope")
-        val gateHeaders = listOf("content-security-policy" to com.gahyki.theweb.contract.AppContract.current.sandboxCsp) + SECTION_5_1.drop(1)
+        val gateHeaders = listOf("content-security-policy" to com.gahyki.theweb.contract.AppContract.current.gateCsp) + SECTION_5_1.drop(1)
         assertThat(gate.headers.entries.filter { it.key in SECTION_5_1.map { (name, _) -> name } }.map { it.key to it.value.single() })
             .containsExactlyElementsOf(gateHeaders)
     }
@@ -115,12 +115,12 @@ class PipelineTest {
     fun `H22 the firewall refuses methods and paths with the right 404`() {
         for (method in listOf("DELETE", "PUT", "PATCH", "OPTIONS", "TRACE")) {
             assertApi404(app.raw().request(method, "/api/health"), "$method /api/health")
-            assertGate404(app.raw().request(method, "/sandbox"), "$method /sandbox")
+            assertGate404(app.raw().request(method, "/void"), "$method /void")
         }
         for (path in listOf("/api//health", "/api/%2Fhealth", "/api/health;x", "/api/./health", "/api/%2e/health")) {
             assertApi404(app.raw().request("GET", path), path)
         }
-        for (path in listOf("/sandbox-assets//index-a1.js", "/a/%2e%2e/b", "/sandbox;x", "//sandbox", "/x%25y")) {
+        for (path in listOf("/assets//index-a1.js", "/a/%2e%2e/b", "/void;x", "//void", "/x%25y")) {
             assertGate404(app.raw().request("GET", path), path)
         }
     }
@@ -241,8 +241,8 @@ class PipelineTest {
 
     @Test
     fun `gate paths take GET and HEAD with no body`() {
-        assertGate404(client.post("/sandbox", emptyMap<String, Any>()), "POST")
-        val body = app.raw().request("GET", "/sandbox", listOf("Host: 127.0.0.1", "Content-Type: application/json"), "{".toByteArray())
+        assertGate404(client.post("/void", emptyMap<String, Any>()), "POST")
+        val body = app.raw().request("GET", "/void", listOf("Host: 127.0.0.1", "Content-Type: application/json"), "{".toByteArray())
         assertThat(body.status).isEqualTo(400)
         assertThat(body.text).isEqualTo("Bad request.")
         assertThat(body.header("x-robots-tag")).isEqualTo("noindex")
@@ -485,8 +485,8 @@ class PipelineTest {
         }
         // Where Tomcat couldn't read the path, its answer takes the gate's headers.
         for ((label, status, request) in listOf(
-            Triple("gate null byte", 400, "GET /sandbox%00 HTTP/1.1\r\nHost: 127.0.0.1\r\n"),
-            Triple("gate unknown transfer coding", 400, "GET /sandbox HTTP/1.1\r\nHost: 127.0.0.1\r\nTransfer-Encoding: gzip\r\n"),
+            Triple("gate null byte", 400, "GET /void%00 HTTP/1.1\r\nHost: 127.0.0.1\r\n"),
+            Triple("gate unknown transfer coding", 400, "GET /void HTTP/1.1\r\nHost: 127.0.0.1\r\nTransfer-Encoding: gzip\r\n"),
             Triple("control byte", 400, "GET /api/he\u0001alth HTTP/1.1\r\nHost: 127.0.0.1\r\n"),
             Triple("byte over 0x7F", 400, "GET /api/he\u00c3\u00a9alth HTTP/1.1\r\nHost: 127.0.0.1\r\n"),
             Triple("unreadable method", 400, "G(T /api/health HTTP/1.1\r\nHost: 127.0.0.1\r\n"),

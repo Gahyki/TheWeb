@@ -1,11 +1,9 @@
 {
-  "sandboxCsp": "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
+  "gateCsp": "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
   "siteCsp": "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' https://www.gahyki.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests",
-  "buildDirs": { "appDir": "dist", "sandboxDir": "build/sandbox" },
-  "sandboxAssets": "/sandbox-assets",
+  "buildDirs": { "appDir": "dist" },
   "landingPath": "/",
-  "sandboxPath": "/sandbox",
   "appPages": [
-    { "path": "/sandbox", "label": "Sandbox", "description": "A starter page for experiments.", "minimumRole": "member" }
+    { "href": "https://archive.gahyki.com/api/auth/sign-in", "label": "Archive", "description": "A small drive for your files.", "minimumRole": "premium" }
   ]
 }

@@ -40,7 +40,7 @@ const OWNER: Reply = {
     role: "owner",
     firstName: "Ada",
     lastName: "Lovelace",
-    menu: [{ href: "/sandbox", label: "Sandbox", description: "A starter page for experiments." }],
+    menu: [{ href: "https://archive.gahyki.com/api/auth/sign-in", label: "Archive", description: "A small drive for your files." }],
   },
 };
 const RATE_LIMITED = { message: "Too many requests. Please try again later." };

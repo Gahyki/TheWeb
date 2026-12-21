@@ -29,7 +29,7 @@ type VercelConfig = {
   redirects: (Conditional & { source: string; destination: string; permanent: boolean })[];
   rewrites: Rewrite<ServiceDestination>[];
 };
-type AppContract = { siteCsp: string; buildDirs: { appDir: string; sandboxDir: string }; appPages: { path: string }[] };
+type AppContract = { siteCsp: string; buildDirs: { appDir: string }; appPages: { href: string }[] };
 
 const read = async (path: string) => readFile(new URL(`../../${path}`, import.meta.url), "utf8");
 const vercel: VercelConfig = JSON.parse(await read("vercel.json"));
@@ -92,7 +92,7 @@ const RESUME = { file: "/index.html" };
 const API = { service: "api" };
 const NOT_FOUND = { status: 404 };
 const RESUME_PATHS = ["/system", "/experience", "/thinking", "/github", "/contact", "/home"];
-const ANY_OTHER = ["/nope", "/contact/", "/sign-in/", "/SIGN-IN", "/apiary", "/sandbox-assets/index-a1.js", "/index"];
+const ANY_OTHER = ["/nope", "/contact/", "/sign-in/", "/SIGN-IN", "/apiary", "/other-assets/index-a1.js", "/index"];
 const PUBLIC_API = ["/api", "/api/contact", "/api/github", "/api/age", "/api/health"];
 const SIGN_IN_API = ["/api/auth/sign-in/email", "/api/auth/get-session", "/api/auth/register/check", "/api/me"];
 const OIDC_API = [
@@ -157,7 +157,7 @@ for (const host of [SITE, PREVIEW]) {
       assert.deepEqual(serve(host, path).outcome, API, path);
     }
     // web's fallback skips /api, so these get its 404, as the static site gave before.
-    for (const path of [...SIGN_IN_API, "/api/x", "/api/sandbox-assets/x.js", "/api/health/"]) {
+    for (const path of [...SIGN_IN_API, "/api/x", "/api/assets/x.js", "/api/health/"]) {
       assert.deepEqual(serve(host, path).outcome, NOT_FOUND, path);
     }
     for (const path of ["/", "/sign-in", "/system", "/assets/index-a1.js", "/nope"]) {
@@ -171,16 +171,19 @@ test(`${SITE} sends /sign-in to the app host's /sign-in; a preview keeps it, as 
   assert.deepEqual(serve(PREVIEW, "/sign-in").outcome, RESUME);
 });
 
-test("/void, where the sign-in used to be, gets what any other path gets on every host", () => {
+test("/void, where the sign-in used to be, and /sandbox and its files, where the sandbox was, get what any other path gets on every host", () => {
   for (const host of [SITE, APP, PREVIEW]) {
-    assert.deepEqual(serve(host, "/void"), serve(host, "/nope"), host);
+    for (const path of ["/void", "/sandbox", "/sandbox/", "/sandbox-assets/index-a1.js"]) {
+      assert.deepEqual(serve(host, path), serve(host, "/nope"), `${host}${path}`);
+    }
   }
   assert.deepEqual(serve(SITE, "/void").outcome, RESUME);
   assert.deepEqual(serve(APP, "/void").outcome, API);
 });
 
 test(`${APP} sends every path but /sign-in, the files /sign-in needs and its unknown /api paths to the api service's gate`, () => {
-  for (const path of ["/", "/index.html", ...app.appPages.map((page) => page.path), ...ANY_OTHER]) {
+  const pagesHere = app.appPages.map((page) => page.href).filter((href) => href.startsWith("/"));
+  for (const path of ["/", "/index.html", ...pagesHere, ...ANY_OTHER]) {
     assert.deepEqual(serve(APP, path).outcome, API, path);
   }
   assert.deepEqual(serve(APP, "/sign-in").outcome, RESUME);
@@ -188,14 +191,14 @@ test(`${APP} sends every path but /sign-in, the files /sign-in needs and its unk
     assert.deepEqual(serve(APP, path).outcome, { file: path }, path);
   }
   for (const path of RESUME_PATHS) {
-    // 307, not 308: a browser may keep a 308, and the sandbox may want these paths one day.
+    // 307, not 308: a browser may keep a 308, and an app may want these paths one day.
     assert.deepEqual(serve(APP, path).outcome, { redirect: 307, location: `https://${SITE}${path}` }, path);
   }
   for (const path of [...SIGN_IN_API, "/api/auth/anything", ...PUBLIC_API]) {
     assert.deepEqual(serve(APP, path).outcome, API, path);
   }
   // No rewrite matches these, so Vercel answers them itself, as before.
-  for (const path of ["/api/x", "/api/sandbox-assets/x.js", "/api/auth"]) {
+  for (const path of ["/api/x", "/api/assets/x.js", "/api/auth"]) {
     assert.deepEqual(serve(APP, path).outcome, NOT_FOUND, path);
   }
   // A missing file under /assets/ is web's 404 now, no longer the gate's.
@@ -206,7 +209,7 @@ test(`${APP} sends every path but /sign-in, the files /sign-in needs and its unk
     assert.ok(serve(APP, path).headers.includes("X-Robots-Tag"), path);
   }
   // The gate sets its own headers; vercel.json adds none to the api service's answers.
-  for (const path of ["/", "/index.html", "/sandbox", "/nope", "/api/me", "/api/health"]) {
+  for (const path of ["/", "/index.html", "/void", "/nope", "/api/me", "/api/health"]) {
     assert.deepEqual(serve(APP, path).headers, [], path);
   }
 });
@@ -261,12 +264,12 @@ test("the api service is the container that backend/Dockerfile builds from the r
   assert.equal(web.root, "./");
 });
 
-test("the image holds the gate's files from the same build directories, and its spa stage builds both", async () => {
+test("the image holds the gate's one file from the same build directory, and its spa stage builds it", async () => {
   const dockerfile = await read("backend/Dockerfile");
-  const { appDir, sandboxDir } = app.buildDirs;
+  const { appDir } = app.buildDirs;
   assert.ok(dockerfile.includes(`COPY --from=spa /src/${appDir}/index.html /app/${appDir}/index.html`), "the landing");
-  assert.ok(dockerfile.includes(`COPY --from=spa /src/${sandboxDir} /app/${sandboxDir}`), "the sandbox");
-  assert.match(dockerfile, /^RUN npx vite build --config vite\.sandbox\.config\.ts && npx vite build$/m);
+  assert.deepEqual(dockerfile.match(/^COPY --from=spa \S+ \/app\/.*$/gm), [`COPY --from=spa /src/${appDir}/index.html /app/${appDir}/index.html`]);
+  assert.match(dockerfile, /^RUN npx vite build$/m);
   assert.match(dockerfile, /^WORKDIR \/app$/m);
   const bases = dockerfile.match(/^FROM .*$/gm) ?? [];
   assert.ok(bases.length > 0);
@@ -342,14 +345,9 @@ test("web's build command writes the files the build directories name", async ()
   assert.equal(web.buildCommand, "npm run build");
   assert.equal(web.installCommand, "npm ci --include=dev");
   assert.equal(web.framework, "vite");
-  const steps: string[] = scripts.build.split(" && ");
-  assert.ok(steps.includes("npm run build:sandbox"), scripts.build);
-  assert.equal(scripts["build:sandbox"], "vite build --config vite.sandbox.config.ts");
-  assert.equal(steps.at(-1), "vite build");
-  const outDir = async (configFile?: string) =>
-    resolve(root, (await resolveConfig({ root, configFile, logLevel: "silent" }, "build")).build.outDir);
-  assert.equal(await outDir("vite.sandbox.config.ts"), resolve(root, app.buildDirs.sandboxDir));
-  assert.equal(await outDir(), resolve(root, app.buildDirs.appDir));
+  assert.deepEqual(scripts.build.split(" && "), ["npm run typecheck", "vite build"]);
+  const outDir = (await resolveConfig({ root, logLevel: "silent" }, "build")).build.outDir;
+  assert.equal(resolve(root, outDir), resolve(root, app.buildDirs.appDir));
   assert.equal(web.outputDirectory, app.buildDirs.appDir);
 });
 
@@ -365,7 +363,7 @@ test("hashed files under /assets/ are kept a year on every host; every other pat
       assert.equal(cacheControl(host, path), undefined, `${host}${path}`);
     }
   }
-  for (const path of ["/", "/index.html", "/nope", "/sandbox-assets/index-a1.js", "/api/me", "/api/auth/get-session"]) {
+  for (const path of ["/", "/index.html", "/nope", "/other-assets/index-a1.js", "/api/me", "/api/auth/get-session"]) {
     assert.equal(cacheControl(APP, path), undefined, path);
   }
 });
@@ -417,12 +415,10 @@ test("every page gets one CSP that keeps code same-origin; only www and app may 
 test("a Vercel build refuses each VITE_ variable the pages read, since the api image builds the landing without them, and takes Vercel's own", async () => {
   const root = fileURLToPath(new URL("../..", import.meta.url));
   const read = new Set<string>();
-  for (const dir of ["src", "sandbox"]) {
-    for (const entry of await readdir(new URL(`../../${dir}/`, import.meta.url), { recursive: true, withFileTypes: true })) {
-      if (entry.isFile()) {
-        for (const [name] of (await readFile(resolve(entry.parentPath, entry.name), "utf8")).matchAll(/\bVITE_[A-Z0-9_]+/g)) {
-          read.add(name);
-        }
+  for (const entry of await readdir(new URL("../../src/", import.meta.url), { recursive: true, withFileTypes: true })) {
+    if (entry.isFile()) {
+      for (const [name] of (await readFile(resolve(entry.parentPath, entry.name), "utf8")).matchAll(/\bVITE_[A-Z0-9_]+/g)) {
+        read.add(name);
       }
     }
   }

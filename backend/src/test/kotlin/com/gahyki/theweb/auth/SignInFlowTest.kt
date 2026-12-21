@@ -108,7 +108,7 @@ class SignInFlowTest {
     @Test
     fun `H1 extra keys are refused on every sign-in body and change nothing`() {
         val count = { harness.jdbc.sql("""select count(*) from "verification"""").query(Int::class.java).single() }
-        for (extra in listOf("rememberMe" to false, "rememberMe" to true, "callbackURL" to "/sandbox")) {
+        for (extra in listOf("rememberMe" to false, "rememberMe" to true, "callbackURL" to "/void")) {
             val before = count()
             val answer = harness.post(SignInPaths.SIGN_IN, credentials() + extra)
             assertThat(answer.text).`as`(extra.first).isEqualTo("""{"message":"[body] Unrecognized key","code":"VALIDATION_ERROR"}""")
@@ -252,7 +252,7 @@ class SignInFlowTest {
             "better-auth.dont_remember=; Max-Age=0; Path=/; HttpOnly; SameSite=Lax",
         )
         assertThat(harness.me(cookie).status).isEqualTo(401)
-        // The sandbox page signs out with an empty JSON object; a request with no body at all works too.
+        // The landing signs out with an empty JSON object; a request with no body at all works too.
         val again = harness.app.raw().request(
             "POST",
             SignInPaths.BASE + SignInPaths.SIGN_OUT,

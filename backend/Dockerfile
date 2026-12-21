@@ -1,16 +1,15 @@
 # The api service's image. Build it from the repository root: docker build -f backend/Dockerfile .
 # Every base is pinned by digest; Dependabot's docker updates move them.
 
-# The gate's files: the landing (dist/index.html, the same page the web service serves at /sign-in) and the sandbox.
-# Only what the landing and the sandbox are built from is copied: Tailwind reads index.html and src/ alone (src/style.css).
+# The gate's file: the landing (dist/index.html, the same page the web service serves at /sign-in).
+# Only what the landing is built from is copied: Tailwind reads index.html and src/ alone (src/style.css).
 FROM node:26-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 AS spa
 WORKDIR /src
 COPY package.json package-lock.json ./
 RUN npm ci --include=dev --no-audit --no-fund
-COPY index.html tsconfig.json vercel.json vite.config.ts vite.sandbox.config.ts ./
-COPY sandbox ./sandbox
+COPY index.html tsconfig.json vercel.json vite.config.ts ./
 COPY src ./src
-RUN npx vite build --config vite.sandbox.config.ts && npx vite build
+RUN npx vite build
 # An empty file the native stage waits for; empty, so it never changes that stage's cache key.
 RUN touch /spa-built
 
@@ -40,7 +39,6 @@ FROM gcr.io/distroless/base-debian12:nonroot@sha256:7f0c72cd138b442ae0deeb69c08b
 WORKDIR /app
 COPY --from=native /out/ /app/
 COPY --from=spa /src/dist/index.html /app/dist/index.html
-COPY --from=spa /src/build/sandbox /app/build/sandbox
 # The container's own interface; a local run publishes it on 127.0.0.1 only. The executable's charset is
 # the native stage's; LANG is for anything else run here.
 ENV HOST=0.0.0.0 PORT=8080 LANG=C.UTF-8

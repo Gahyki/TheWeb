@@ -2,15 +2,17 @@ import { expect } from "@playwright/test";
 import { waitForSunPhase } from "../helpers";
 import { APP, newInvite, newPremiumInvite, SITE } from "./accounts";
 import {
+  ARCHIVE,
   accountButton,
   card,
+  expectArchive,
   expectLanding,
-  expectSandbox,
   fullName,
   openAccount,
   REGISTERED_NAMES,
   register,
   signIn,
+  stubArchive,
   test,
   verifyCode,
 } from "./appHost";
@@ -53,7 +55,7 @@ test("a real invite asks for a first and last name, registers, shows the backup 
   await expect(panel.getByText(fullName(REGISTERED_NAMES), { exact: true })).toBeVisible();
 });
 
-test("a premium invite registers a premium account, which lands with the Sandbox card and Premium in its Account panel, and opens the sandbox from it, which says Premium too", async ({ page }) => {
+test("a premium invite registers a premium account, which lands with the Archive card and Premium in its Account panel, and opens the Archive's sign-in from it", async ({ page }) => {
   const invite = await newPremiumInvite();
   const password = "a long passphrase for the app host";
   await page.goto(`${APP}/sign-in#invite=${invite.token}`);
@@ -68,6 +70,7 @@ test("a premium invite registers a premium account, which lands with the Sandbox
   await expect(panel.getByText("Premium", { exact: true })).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(accountButton(page)).toHaveAttribute("aria-expanded", "false");
-  await card(page, "Sandbox").click();
-  await expectSandbox(page, invite, "Premium");
+  await stubArchive(page);
+  await card(page, ARCHIVE.label).click();
+  await expectArchive(page);
 });

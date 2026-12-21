@@ -34,7 +34,7 @@ cd "$COPY" || exit 1
 
 PORTS="3001 3002 3003 4174 4175 4176"
 # Only text files that name one of the ports; binary files, such as the snapshots, are left alone.
-FILES=$(grep -rlIwE "${PORTS// /|}" playwright.config.ts vite.config.ts vite.sandbox.config.ts package.json ui-tests src backend/src/testServer backend/bin 2>/dev/null)
+FILES=$(grep -rlIwE "${PORTS// /|}" playwright.config.ts vite.config.ts package.json ui-tests src backend/src/testServer backend/bin 2>/dev/null)
 offset=0
 for port in $PORTS; do
   # shellcheck disable=SC2086

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { describe, test } from "node:test";
 import { NAME_MESSAGES } from "../../../../src/ui/signIn/names.js";
 import type { Send } from "../../../../src/ui/signIn/requests.js";
@@ -25,14 +26,15 @@ const refused = (status: number, code: string) => reply(status, { message: "Refu
 
 const CODE_STEP = reply(200, { twoFactorRedirect: true, twoFactorMethods: ["totp"] });
 const SIGNED_IN = reply(200, { token: "session-token", user: { id: "u1", email: EMAIL } });
-const MENU = [{ href: "/sandbox", label: "Sandbox", description: "A starter page for experiments." }];
+const MENU = [{ href: "https://archive.gahyki.com/api/auth/sign-in", label: "Archive", description: "A small drive for your files." }];
 // As the API sends it: the owner has no name until it sets one.
 const OWNER = reply(200, { email: EMAIL, role: "owner", firstName: null, lastName: null, menu: MENU });
 const SIGNED_IN_OWNER = { step: "signedIn", email: EMAIL, role: "owner", firstName: "", lastName: "", menu: MENU };
 const RATE_LIMITED = { message: "Too many requests. Please try again later." };
 const MEMBER_EMAIL = "member@example.com";
-const MEMBER = reply(200, { email: MEMBER_EMAIL, role: "member", firstName: "Ada", lastName: "Lovelace", menu: MENU });
-const SIGNED_IN_MEMBER = { step: "signedIn", email: MEMBER_EMAIL, role: "member", firstName: "Ada", lastName: "Lovelace", menu: MENU };
+// A member's role opens no app yet.
+const MEMBER = reply(200, { email: MEMBER_EMAIL, role: "member", firstName: "Ada", lastName: "Lovelace", menu: [] });
+const SIGNED_IN_MEMBER = { step: "signedIn", email: MEMBER_EMAIL, role: "member", firstName: "Ada", lastName: "Lovelace", menu: [] };
 /** AccountCheck's refusal body, as the account routes send it. */
 const accountRefused = (status: number, code: string) => reply(status, { error: "Refused.", code });
 /** A schema refusal: the field, then a reason that never echoes the value. */
@@ -409,35 +411,70 @@ test("premium accounts and members sign in like the owner, and the signed-in sta
   }
 });
 
-test("the signed-in state carries /api/me's menu in order, keeping only items with a title, a line and a link to a path on this host", async () => {
+test("the signed-in state carries /api/me's menu in order, keeping only items with a title, a line and a link to a path on this host or to another gahyki.com app over https", async () => {
   const item = (href: unknown, label: unknown = "Other", description: unknown = "Its line.") => ({ href, label, description });
+  const kept = [
+    MENU[0],
+    { href: "/notes", label: "Notes", description: "Short notes." },
+    { href: "https://notes.gahyki.com/", label: "Notes", description: "On its own host." },
+    { href: "https://apps.gahyki.com", label: "Apps", description: "Not app." },
+  ];
   const sent = [
-    item("/sandbox", "Sandbox", "A starter page for experiments."),
+    item(MENU[0].href, MENU[0].label, MENU[0].description),
     item("//elsewhere.example/x"),
     item("/\\elsewhere.example"),
     // A URL drops tabs and newlines, so each of these is //elsewhere.example/x.
     item("/\t/elsewhere.example/x"),
     item("/\n/elsewhere.example/x"),
     item("/\r\\elsewhere.example/x"),
-    // Not yet: an app on its own subdomain.
-    item("https://notes.gahyki.com/"),
     item("https://elsewhere.example/"),
+    // Not another app of the owner's on its own host, as contract/app.json takes them.
+    item("http://archive.gahyki.com/x"),
+    item("//archive.gahyki.com/x"),
+    item("HTTPS://archive.gahyki.com/x"),
+    item("https://Archive.gahyki.com/x"),
+    item("https://app.gahyki.com/x"),
+    item("https://www.gahyki.com/"),
+    item("https://gahyki.com/x"),
+    item("https://a.b.gahyki.com/x"),
+    item("https://archive.gahyki.com./x"),
+    item("https://archive.gahyki.com.elsewhere.example/x"),
+    item("https://user@archive.gahyki.com/x"),
+    item("https://archive.gahyki.com@elsewhere.example/x"),
+    item("https://archive.gahyki.com:443/x"),
+    item("https://archive.gahyki.com/x?next=/y"),
+    item("https://archive.gahyki.com/x#top"),
+    item("https://archive.gahyki.com/a b"),
+    item("https://archive.gahyki.com\\x"),
+    item("https://archive.gahyki.com/x\n"),
+    item("javascript:alert(1)"),
     { href: "/no-label", description: "Its line." },
     { href: "/no-line", label: "No line" },
     item("/numbers", 1, 2),
-    { path: "/sandbox", label: "Sandbox", description: "A path, not an href." },
+    { path: "/notes", label: "Notes", description: "A path, not an href." },
     null,
     "/text",
-    { ...item("/notes", "Notes", "Short notes."), minimumRole: "member" },
+    { ...kept[1], minimumRole: "member" },
+    kept[2],
+    kept[3],
   ];
   for (const [label, menu, expected] of [
-    ["a mixed menu", sent, [MENU[0], { href: "/notes", label: "Notes", description: "Short notes." }]],
+    ["a mixed menu", sent, kept],
     ["no menu", undefined, []],
     ["a menu that isn't a list", MENU[0], []],
   ] as const) {
     const flow = createSignIn(fakeApi({ "GET /api/me": reply(200, { email: EMAIL, role: "owner", menu }) }).send);
     assert.deepEqual(await flow.check(), { ...SIGNED_IN_OWNER, menu: expected }, label);
   }
+});
+
+test("the signed-in state keeps every page contract/app.json lists, as /api/me sends it", async () => {
+  type AppPage = { href: string; label: string; description: string };
+  const { appPages }: { appPages: AppPage[] } = JSON.parse(await readFile(new URL("../../../../contract/app.json", import.meta.url), "utf8"));
+  const menu = appPages.map(({ href, label, description }) => ({ href, label, description }));
+  assert.ok(menu.length > 0);
+  const flow = createSignIn(fakeApi({ "GET /api/me": reply(200, { email: EMAIL, role: "owner", menu }) }).send);
+  assert.deepEqual(await flow.check(), { ...SIGNED_IN_OWNER, menu });
 });
 
 test("the signed-in state carries /api/me's names as sent, and \"\" for one that is missing, null or not text, so an older API still signs in", async () => {

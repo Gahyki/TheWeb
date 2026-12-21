@@ -40,10 +40,10 @@ object HeaderPolicy {
     }
 }
 
-/** The headers on every gate answer: the sandbox CSP (the landing swaps in the site's), noindex and no-store. */
+/** The headers on every gate answer: the gate's CSP (the landing swaps in the site's), noindex and no-store. */
 object GateHeaders {
     fun apply(response: HttpServletResponse) {
-        response.setHeader("Content-Security-Policy", AppContract.current.sandboxCsp)
+        response.setHeader("Content-Security-Policy", AppContract.current.gateCsp)
         response.setHeader("X-Robots-Tag", "noindex")
         response.setHeader("Permissions-Policy", HeaderPolicy.PERMISSIONS)
         response.setHeader("Cache-Control", "no-store")

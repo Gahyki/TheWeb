@@ -21,6 +21,8 @@ export const OWNER_FILE = new URL("../../test-results/app-host-owner.json", impo
 export const NEW_MEMBER_PATH = "/test-only/member";
 export const NEW_INVITE_PATH = "/test-only/invite";
 export const NEW_PREMIUM_INVITE_PATH = "/test-only/premium-invite";
+/** Moves a member or premium account to the other role, as owner:role does. */
+export const ROLE_PATH = "/test-only/role";
 
 /** Written by the fixture with its OpenID Connect client, the test app, whose redirect URI is the fixture's own callback. */
 export const TEST_APP_FILE = new URL("../../test-results/app-host-test-app.json", import.meta.url);
@@ -36,8 +38,8 @@ export type TestApp = { clientId: string; secret: string; redirectUri: string };
 export const readOwner = (): Account => JSON.parse(readFileSync(OWNER_FILE, "utf8"));
 export const readTestApp = (): TestApp => JSON.parse(readFileSync(TEST_APP_FILE, "utf8"));
 
-async function make<Made>(path: string): Promise<Made> {
-  const response = await fetch(`http://127.0.0.1:${FIXTURE_PORT}${path}`, { method: "POST" });
+async function make<Made>(path: string, body?: object): Promise<Made> {
+  const response = await fetch(`http://127.0.0.1:${FIXTURE_PORT}${path}`, { method: "POST", body: body && JSON.stringify(body) });
   if (!response.ok) {
     throw new Error(`${path} answered ${response.status}.`);
   }
@@ -46,6 +48,12 @@ async function make<Made>(path: string): Promise<Made> {
 
 /** A member of its own for one test, registered with a real invite and the code for the step before the current one. */
 export const newMember = () => make<Member>(NEW_MEMBER_PATH);
+/** A member of its own for one test, moved to premium before it signs in. */
+export async function newPremium(): Promise<Member> {
+  const member = await newMember();
+  await make(ROLE_PATH, { email: member.email, role: "premium" });
+  return member;
+}
 /** An open invite of its own for one test. */
 export const newInvite = () => make<Invite>(NEW_INVITE_PATH);
 /** The same, for a premium account. */

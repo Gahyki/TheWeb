@@ -133,8 +133,26 @@ export const appsHeading = (page: Page) => page.getByRole("heading", { name: "Ap
 /** The card titled `title`, a link named by it. */
 export const card = (page: Page, title: string) => cards(page).getByRole("link", { name: title, exact: true });
 
-/** The Sandbox card's line. */
-export const SANDBOX_LINE = "A starter page for experiments.";
+/** The Archive's card, which owner and premium accounts get: a link to its sign-in, on its own host. */
+export const ARCHIVE = { href: "https://archive.gahyki.com/api/auth/sign-in", label: "Archive", description: "A small drive for your files." } as const;
+
+/** The Archive card's link, for a check inside the page. */
+export const ARCHIVE_LINK = `nav a[href="${ARCHIVE.href}"]`;
+
+/** What the Apps show in place of cards to an account whose role opens no app. */
+export const NO_APPS = "No apps for your account yet.";
+
+/** Answers the Archive's host with a page of its own, so no test reaches the real Archive. */
+export const stubArchive = (page: Page) =>
+  page.route(`${new URL(ARCHIVE.href).origin}/**`, (route) =>
+    route.fulfill({ contentType: "text/html", body: "<!doctype html><title>Archive</title><p>The Archive's sign-in</p>" }),
+  );
+
+/** In this tab, after a click on the Archive card: the Archive's sign-in, stubbed. */
+export async function expectArchive(page: Page) {
+  await expect(page).toHaveURL(ARCHIVE.href);
+  await expect(page.getByText("The Archive's sign-in", { exact: true })).toBeVisible();
+}
 
 /** Where `part` is drawn. */
 export async function boxOf(part: Locator) {
@@ -181,7 +199,8 @@ export const NO_NAMES = { firstName: null, lastName: null } as const;
 
 /**
  * The landing at "/": the Account button, with `account` behind it on the Account tab (its name, or no name line
- * with NO_NAMES), the cards, and none of the resume's chrome.
+ * with NO_NAMES), the Apps (the Archive card for the owner and premium, a line saying there are none for a
+ * member), and none of the resume's chrome.
  */
 export async function expectLanding(
   page: Page,
@@ -208,29 +227,31 @@ export async function expectLanding(
   await expect(signedIn).toHaveCount(1);
   expect((await signedIn.boundingBox())?.width, "its live line, for screen readers only").toBeLessThanOrEqual(1);
   await expect(appsHeading(page)).toBeVisible();
-  const apps = cards(page);
-  await expect(apps.getByRole("listitem")).toHaveCount(1);
-  const sandbox = apps.getByRole("link");
-  await expect(sandbox).toHaveAccessibleName("Sandbox");
-  await expect(sandbox).toHaveAccessibleDescription(SANDBOX_LINE);
-  await expect(sandbox).toHaveAttribute("href", "/sandbox");
-  const [title, line] = [sandbox.getByText("Sandbox", { exact: true }), sandbox.getByText(SANDBOX_LINE, { exact: true })];
-  await expect(title).toBeVisible();
-  await expect(line).toBeVisible();
-  await expectSeen(title, line, button);
-  // The Apps nav alone: neither the resume's tabs nor a menu.
-  await expect(page.getByRole("navigation")).toHaveCount(1);
+  if (role === "Member") {
+    const none = page.getByText(NO_APPS, { exact: true });
+    await expect(none).toBeVisible();
+    await expect(cards(page)).toHaveCount(0);
+    await expectSeen(none, button);
+  } else {
+    const apps = cards(page);
+    await expect(apps.getByRole("listitem")).toHaveCount(1);
+    const archive = apps.getByRole("link");
+    await expect(archive).toHaveAccessibleName(ARCHIVE.label);
+    await expect(archive).toHaveAccessibleDescription(ARCHIVE.description);
+    // A plain link, in this tab.
+    await expect(archive).toHaveAttribute("href", ARCHIVE.href);
+    await expect(archive).toHaveAttribute("rel", "noopener");
+    await expect(archive).not.toHaveAttribute("target");
+    const [title, line] = [archive.getByText(ARCHIVE.label, { exact: true }), archive.getByText(ARCHIVE.description, { exact: true })];
+    await expect(title).toBeVisible();
+    await expect(line).toBeVisible();
+    await expectSeen(title, line, button);
+  }
+  // At most the Apps nav: neither the resume's tabs nor a menu.
+  await expect(page.getByRole("navigation")).toHaveCount(role === "Member" ? 0 : 1);
   await expect(page.locator("[data-closer]")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "gahyki" })).toHaveAttribute("aria-current", "page");
   await expect(page).toHaveTitle("Gahyki");
-}
-
-/** The sandbox at /sandbox, showing `account`. */
-export async function expectSandbox(page: Page, account: Pick<Account, "email">, role: "Owner" | "Premium" | "Member") {
-  await expect(page).toHaveURL(`${APP}/sandbox`);
-  await expect(page.getByRole("heading", { name: "Sandbox" })).toBeVisible();
-  await expect(page.getByText(account.email, { exact: true })).toBeVisible();
-  await expect(page.getByText(role, { exact: true })).toBeVisible();
 }
 
 /** Marks this document, so a later check tells whether the page was loaded again. */

@@ -19,12 +19,12 @@ import java.nio.file.Path
 
 @Configuration(proxyBeanMethods = false)
 class GateConfig {
-    /** The builds under the working directory, as `npm run build` writes them. */
+    /** The site's build under the working directory, as `npm run build` writes it. */
     @Bean
-    fun gateBuilds(contract: AppContract): GateBuilds = GateBuilds.under(Path.of("").toAbsolutePath(), contract)
+    fun gateBuild(contract: AppContract): GateBuild = GateBuild.under(Path.of("").toAbsolutePath(), contract)
 
     @Bean
-    fun appGate(accounts: AccountCheck, contract: AppContract, builds: GateBuilds): GateRoute = AppGate(accounts, contract, builds)
+    fun appGate(accounts: AccountCheck, contract: AppContract, landing: GateBuild): GateRoute = AppGate(accounts, contract, landing)
 
     /**
      * The account check as JSON, with the account's names and the menu its role may open. The names

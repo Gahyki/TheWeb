@@ -14,12 +14,12 @@ test("builtUrls: this page's built files, at the other host", () => {
   ]);
 });
 
-test("builtUrls: only built files on this page's origin, each once: never dev sources, other origins or the sandbox's files", () => {
+test("builtUrls: only built files on this page's origin, each once: never dev sources, other origins or files outside /assets/", () => {
   const files = [
     "/src/main.tsx",
     "/@vite/client",
     "https://cdn.example/assets/x.js",
-    "/sandbox-assets/index-d4.js",
+    "/other-assets/index-d4.js",
     "/assets/index-a1.js",
     "/assets/index-a1.js",
     "",

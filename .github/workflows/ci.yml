@@ -170,7 +170,22 @@ jobs:
         with:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
-      - run: npx playwright install chromium --with-deps
+      # The system packages Playwright installs, fonts mostly: the Ubuntu mirror has sent them at 50 kB/s, 12 of the job's 15 minutes.
+      - name: Cache Playwright's system packages
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/playwright-debs
+          key: playwright-debs-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+          restore-keys: playwright-debs-${{ runner.os }}-
+      # apt takes a restored file of the right size as downloaded; autoclean drops versions the archive no longer lists.
+      - name: Install Chromium and its system packages
+        run: |
+          mkdir -p ~/.cache/playwright-debs
+          sudo find ~/.cache/playwright-debs -name '*.deb' -exec cp -t /var/cache/apt/archives {} +
+          npx playwright install chromium --with-deps
+          sudo apt-get autoclean -qq
+          find ~/.cache/playwright-debs -name '*.deb' -delete
+          find /var/cache/apt/archives -maxdepth 1 -name '*.deb' -exec cp -t ~/.cache/playwright-debs {} +
       - run: npm run test:ui
       - name: Upload Playwright report on failure
         if: failure()

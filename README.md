@@ -64,7 +64,7 @@ Every route reads its body through one validation layer: JSON only, unknown and 
 
 ### Backend dependencies
 
-Gradle checks every dependency's sha256 and PGP signature against `backend/gradle/verification-metadata.xml` and the keys in `backend/gradle/verification-keyring.keys`, so a Dependabot Gradle PR fails CI until its metadata is regenerated. Run this with GraalVM CE 25 as the JDK, since `nativeCompile` needs its `native-image` (for example `mise exec java@graalvm-community-25 -- <command>`), from an empty Gradle home, as the Docker build starts and as CI's backend jobs do whenever `verification-metadata.xml` changes: a warm one hides artifacts that only a fresh resolve asks for, such as the BOMs Kotlin's compiler reads.
+Gradle checks every dependency against `backend/gradle/verification-metadata.xml`: its PGP signature against the keys the metadata trusts (kept in `backend/gradle/verification-keyring.keys`), and its sha256 where the metadata lists one. So a Dependabot Gradle PR whose new artifacts are signed by keys already trusted for their groups passes CI as it is; one with an artifact signed by a new key, or not signed at all, fails until its metadata is regenerated. Run this with GraalVM CE 25 as the JDK, since `nativeCompile` needs its `native-image` (for example `mise exec java@graalvm-community-25 -- <command>`), from an empty Gradle home, as the Docker build starts and as CI's backend jobs do whenever `verification-metadata.xml` changes: a warm one hides artifacts that only a fresh resolve asks for, such as the BOMs Kotlin's compiler reads.
 
 ```sh
 GRADLE_USER_HOME=$(mktemp -d) backend/gradlew -p backend --no-daemon --write-verification-metadata sha256,pgp --export-keys check installDist installTestServer bootJar nativeCompile

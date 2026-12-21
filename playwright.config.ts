@@ -68,7 +68,7 @@ export default defineConfig({
       ? [
           {
             // The real app with its own fresh database on TEST_DATABASE_URL's server (see the app-host group in README.md).
-            command: "npm run build:sandbox && java -cp 'backend/build/test-server/lib/*' com.gahyki.theweb.fixture.AppHostFixtureKt",
+            command: "java -cp 'backend/build/test-server/lib/*' com.gahyki.theweb.fixture.AppHostFixtureKt",
             url: `http://127.0.0.1:${API_PORT}/api/health`,
             // Fresh accounts each run.
             reuseExistingServer: false,

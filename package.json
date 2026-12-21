@@ -22,8 +22,7 @@
     "oidc:client": "sh backend/bin/theweb oidc:client",
     "headers:check": "tsx scripts/headersCheck.ts",
     "build:api": "backend/gradlew -p backend --no-daemon bootJar installDist installTestServer",
-    "build:sandbox": "vite build --config vite.sandbox.config.ts",
-    "build": "npm run typecheck && npm run build:sandbox && vite build",
+    "build": "npm run typecheck && vite build",
     "start:api": "sh backend/bin/theweb serve",
     "preview": "vite preview"
   },

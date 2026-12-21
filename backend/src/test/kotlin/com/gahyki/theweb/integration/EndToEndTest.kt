@@ -121,7 +121,7 @@ class EndToEndTest {
     fun `the gate sends a pending sign-in to the sign-in page, opens with password and code, and closes again on sign-out`() {
         val visitor = Visitor(app.client())
         signIn(visitor, owner.email, owner.password)
-        for (path in listOf("/", "/sandbox")) {
+        for (path in listOf("/", "/void")) {
             val pending = visitor.get(path)
             assertThat(pending.status).`as`(path).isEqualTo(302)
             assertThat(pending.header("location")).isEqualTo("/sign-in")
@@ -132,11 +132,10 @@ class EndToEndTest {
         assertThat(landing.status).isEqualTo(200)
         assertThat(landing.text).isEqualTo(GateFiles.LANDING)
         assertThat(landing.header("cache-control")).isEqualTo("no-store")
-        assertThat(visitor.get("/sandbox").text).isEqualTo(GateFiles.SANDBOX)
-        assertThat(visitor.get("/sandbox-assets/index-a1.js").status).isEqualTo(200)
+        assertThat(visitor.get("/void").status).isEqualTo(404)
 
         assertThat(visitor.post("/api/auth/sign-out", emptyMap<String, Any?>()).status).isEqualTo(200)
-        for (path in listOf("/", "/sandbox")) {
+        for (path in listOf("/", "/void")) {
             assertThat(visitor.get(path).status).`as`(path).isEqualTo(302)
         }
     }
@@ -153,12 +152,12 @@ class EndToEndTest {
         assertThat(renamed.text).isEqualTo("""{"firstName":"Ada Augusta","lastName":"Byron-King"}""")
         personal += "Ada Augusta"
         assertThat(visitor.get("/api/me").text("firstName")).isEqualTo("Ada Augusta")
-        assertThat(visitor.get("/sandbox").status).isEqualTo(200)
+        assertThat(visitor.get("/").status).isEqualTo(200)
 
         val deleted = visitor.post("/api/auth/account/delete", mapOf("confirm" to "delete"), userAgent = "a phone")
         assertThat(deleted.status).`as`(deleted.text).isEqualTo(200)
         assertThat(visitor.get("/api/me").status).isEqualTo(401)
-        assertThat(visitor.get("/sandbox").status).isEqualTo(302)
+        assertThat(visitor.get("/").status).isEqualTo(302)
         assertThat(visitor.post("/api/auth/sign-in/email", mapOf("email" to "member@example.com", "password" to memberPassword)).text("code"))
             .isEqualTo("INVALID_EMAIL_OR_PASSWORD")
         assertThat(database.jdbc.sql("""select count(*) from "user" where "email" = 'member@example.com'""").query(Int::class.java).single()).isZero()

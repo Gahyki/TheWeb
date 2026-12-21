@@ -16,17 +16,14 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
 
-const val PAGE = "<!doctype html><title>Sandbox</title><p>sandbox page</p>"
 const val LANDING = "<!doctype html><title>Site</title><p>the site's page</p>"
-const val SCRIPT = "console.log('sandbox script');"
-const val NOTES = "notes outside sandbox-assets"
-const val SECRET_FILE = "a file beside the sandbox build"
-val SANDBOX_CSP: String = AppContract.current.sandboxCsp
+const val NOTES = "notes beside the landing"
+const val SECRET_FILE = "a file beside the site's build"
+val GATE_CSP: String = AppContract.current.gateCsp
 val SITE_CSP: String = AppContract.current.siteCsp
 
-/** A sandbox build and the site's page in a fresh folder, with files beside them that must never be served. */
-class SandboxBuild private constructor(val root: Path) : AutoCloseable {
-    val sandbox: Path = root.resolve("sandbox")
+/** The site's page in a fresh folder, with files beside it that must never be served, and an empty folder. */
+class SiteBuild private constructor(val root: Path) : AutoCloseable {
     val app: Path = root.resolve("app")
     val empty: Path = root.resolve("empty")
 
@@ -35,37 +32,28 @@ class SandboxBuild private constructor(val root: Path) : AutoCloseable {
     }
 
     companion object {
-        fun create(): SandboxBuild {
-            val build = SandboxBuild(Files.createTempDirectory("sandbox-gate-"))
-            Files.createDirectories(build.sandbox.resolve("sandbox-assets"))
-            Files.createDirectories(build.app)
-            Files.writeString(build.sandbox.resolve("index.html"), PAGE)
-            Files.writeString(build.sandbox.resolve("sandbox-assets/x.js"), SCRIPT)
-            Files.writeString(build.sandbox.resolve("sandbox-assets/.hidden"), NOTES)
-            for (name in listOf(".hidden.js", "-x.css", "_x.js")) Files.writeString(build.sandbox.resolve("sandbox-assets/$name"), NOTES)
-            Files.writeString(build.sandbox.resolve("notes.txt"), NOTES)
+        fun create(): SiteBuild {
+            val build = SiteBuild(Files.createTempDirectory("site-gate-"))
+            Files.createDirectories(build.app.resolve("assets"))
             Files.writeString(build.app.resolve("index.html"), LANDING)
             Files.writeString(build.app.resolve("notes.txt"), NOTES)
+            Files.writeString(build.app.resolve("assets/x.js"), NOTES)
             Files.writeString(build.root.resolve("secret.txt"), SECRET_FILE)
             return build
         }
     }
 }
 
-/** Where the next test app's gate reads its builds and which pages it has; set before TestApp.start. */
+/** Where the next test app's gate reads the site's build and which pages it has; set before TestApp.start. */
 object GateSetup {
     @Volatile
     var app: Path? = null
 
     @Volatile
-    var sandbox: Path? = null
-
-    @Volatile
     var pages: List<AppPage>? = null
 
-    fun <T> with(app: Path, sandbox: Path, pages: List<AppPage>? = null, start: () -> T): T {
+    fun <T> with(app: Path, pages: List<AppPage>? = null, start: () -> T): T {
         this.app = app
-        this.sandbox = sandbox
         this.pages = pages
         return start()
     }
@@ -75,20 +63,13 @@ object GateSetup {
 class WithGateSetup {
     @Bean
     @Primary
-    fun testGateBuilds(contract: AppContract): GateBuilds = GateBuilds(
-        GateBuild(GateSetup.app!!, null),
-        GateBuild(GateSetup.sandbox!!, contract.sandboxAssets.removePrefix("/")),
-    )
+    fun testGateBuild(): GateBuild = GateBuild(GateSetup.app!!)
 
     @Bean
     @Primary
     fun testAppContract(): AppContract {
         val current = AppContract.current
-        val pages = GateSetup.pages ?: current.pages
-        return AppContract(
-            current.sandboxCsp, current.siteCsp, current.appDir, current.sandboxDir, current.sandboxAssets,
-            current.landingPath, current.sandboxPath, pages,
-        )
+        return AppContract(current.gateCsp, current.siteCsp, current.appDir, current.landingPath, GateSetup.pages ?: current.pages)
     }
 }
 
@@ -139,7 +120,7 @@ fun get(app: TestApp, path: String, vararg headers: String, method: String = "GE
 
 fun cookie(value: String) = "Cookie: $value"
 
-fun assertGateHeaders(answer: Answer, label: String, csp: String = SANDBOX_CSP) {
+fun assertGateHeaders(answer: Answer, label: String, csp: String = GATE_CSP) {
     assertThat(answer.header("content-security-policy")).`as`(label).isEqualTo(csp)
     assertThat(answer.all("content-security-policy")).`as`(label).hasSize(1)
     assertThat(answer.header("x-robots-tag")).`as`(label).isEqualTo("noindex")

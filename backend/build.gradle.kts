@@ -79,8 +79,8 @@ val repoRoot: File = rootDir.parentFile
 tasks.processResources {
     from(repoRoot.resolve("contract")) {
         include("*.json")
-        // Only tests read these: GithubTest's and the page's example answers, and the continue value both sides check.
-        exclude("github.json", "oidc.json")
+        // Only tests read these: GithubTest's and the page's example answers, the continue value and the app page hrefs both sides check.
+        exclude("github.json", "oidc.json", "hrefs.json")
         into("contract")
     }
     from(repoRoot.resolve("db/migrations")) {

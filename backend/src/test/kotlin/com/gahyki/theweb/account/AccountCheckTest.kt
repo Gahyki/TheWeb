@@ -1,9 +1,7 @@
 package com.gahyki.theweb.account
 
 import com.gahyki.theweb.contract.AppContract
-import com.gahyki.theweb.contract.AppPage
 import com.gahyki.theweb.contract.Contracts
-import com.gahyki.theweb.contract.MenuItem
 import com.gahyki.theweb.contract.RegistrationContract
 import com.gahyki.theweb.contract.Role
 import com.gahyki.theweb.crypto.CookieSigner
@@ -246,12 +244,8 @@ class AccountCheckTest {
     }
 
     @Test
-    fun `pages and menus follow contract app json`() {
-        val contract = AppContract.current
-        assertThat(contract.pages).containsExactly(AppPage("/sandbox", "Sandbox", "A starter page for experiments.", Role.MEMBER))
-        assertThat(contract.menuFor(Role.MEMBER)).containsExactly(MenuItem("/sandbox", "Sandbox", "A starter page for experiments."))
-        assertThat(contract.appDir).isEqualTo("dist")
-        assertThat(contract.sandboxDir).isEqualTo("build/sandbox")
+    fun `the build directory, role ranks and registration follow the contracts`() {
+        assertThat(AppContract.current.appDir).isEqualTo("dist")
         assertThat(Role.OWNER.rankAtLeast(Role.PREMIUM)).isTrue()
         assertThat(Role.MEMBER.rankAtLeast(Role.PREMIUM)).isFalse()
         val registration = RegistrationContract.current

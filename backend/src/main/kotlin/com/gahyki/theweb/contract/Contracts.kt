@@ -25,26 +25,37 @@ enum class Role(val wire: String, val label: String) {
     }
 }
 
-data class AppPage(val path: String, val label: String, val description: String, val minimumRole: Role)
+/**
+ * One card on the landing. `href` is a path on the app host, or the https address of another app of the
+ * owner's on its own gahyki.com host; contract/app.json may hold nothing else.
+ */
+data class AppPage(val href: String, val label: String, val description: String, val minimumRole: Role) {
+    init {
+        require(HOST_PATH.matches(href) || OTHER_APP.matches(href)) { "contract/app.json: $href is neither a path on the app host nor another gahyki.com app." }
+    }
+
+    companion object {
+        val HOST_PATH = Regex("/[a-z][a-z0-9-]*")
+
+        /** https on one gahyki.com label but app and www, with no user, port, query or fragment, and no empty or dot-led path part. */
+        val OTHER_APP = Regex("https://(?!(?:app|www)\\.)[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\\.gahyki\\.com(?:/[A-Za-z0-9_~-][A-Za-z0-9._~-]*)*/?")
+    }
+}
 
 data class MenuItem(val href: String, val label: String, val description: String)
 
 /** contract/app.json: what the gate serves and the SPA shares. */
 class AppContract(
-    val sandboxCsp: String,
+    /** Every gate answer's but the landing's. */
+    val gateCsp: String,
     val siteCsp: String,
     val appDir: String,
-    val sandboxDir: String,
-    val sandboxAssets: String,
     val landingPath: String,
-    val sandboxPath: String,
     val pages: List<AppPage>,
 ) {
-    fun pageAt(path: String): AppPage? = pages.firstOrNull { it.path == path }
-
     /** The pages `role` may open, in order, as /api/me sends them. */
     fun menuFor(role: Role): List<MenuItem> =
-        pages.filter { role.rankAtLeast(it.minimumRole) }.map { MenuItem(it.path, it.label, it.description) }
+        pages.filter { role.rankAtLeast(it.minimumRole) }.map { MenuItem(it.href, it.label, it.description) }
 
     companion object {
         val current: AppContract by lazy { parse(Contracts.read("contract/app.json")) }
@@ -53,16 +64,13 @@ class AppContract(
             val root = json as JsonObject
             val dirs = root["buildDirs"] as JsonObject
             return AppContract(
-                sandboxCsp = root.text("sandboxCsp"),
+                gateCsp = root.text("gateCsp"),
                 siteCsp = root.text("siteCsp"),
                 appDir = dirs.text("appDir"),
-                sandboxDir = dirs.text("sandboxDir"),
-                sandboxAssets = root.text("sandboxAssets"),
                 landingPath = root.text("landingPath"),
-                sandboxPath = root.text("sandboxPath"),
                 pages = (root["appPages"] as JsonArray).items.map {
                     val page = it as JsonObject
-                    AppPage(page.text("path"), page.text("label"), page.text("description"), Role.parse(page.text("minimumRole"))!!)
+                    AppPage(page.text("href"), page.text("label"), page.text("description"), Role.parse(page.text("minimumRole"))!!)
                 },
             )
         }

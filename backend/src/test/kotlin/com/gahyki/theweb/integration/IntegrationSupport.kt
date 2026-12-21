@@ -2,7 +2,6 @@ package com.gahyki.theweb.integration
 
 import com.gahyki.theweb.contract.AppContract
 import com.gahyki.theweb.gate.GateBuild
-import com.gahyki.theweb.gate.GateBuilds
 import com.gahyki.theweb.json.JsonArray
 import com.gahyki.theweb.json.JsonObject
 import com.gahyki.theweb.json.JsonString
@@ -17,16 +16,12 @@ import org.springframework.context.annotation.Primary
 import java.nio.file.Files
 import java.nio.file.Path
 
-/** The landing and the sandbox page the gate serves in these tests, written once into a temporary directory. */
+/** The landing the gate serves in these tests, written once into a temporary directory. */
 object GateFiles {
     const val LANDING = "<!doctype html><title>The landing</title>"
-    const val SANDBOX = "<!doctype html><title>The sandbox</title>"
     val base: Path = Files.createTempDirectory("theweb-gate").also { dir ->
         Files.createDirectories(dir.resolve("dist"))
         Files.writeString(dir.resolve("dist/index.html"), LANDING)
-        Files.createDirectories(dir.resolve("build/sandbox/sandbox-assets"))
-        Files.writeString(dir.resolve("build/sandbox/index.html"), SANDBOX)
-        Files.writeString(dir.resolve("build/sandbox/sandbox-assets/index-a1.js"), "console.log(1);")
     }
 }
 
@@ -34,10 +29,7 @@ object GateFiles {
 class WithGateFiles {
     @Bean
     @Primary
-    fun integrationGateBuilds(contract: AppContract): GateBuilds = GateBuilds(
-        GateBuild(GateFiles.base.resolve(contract.appDir), null),
-        GateBuild(GateFiles.base.resolve(contract.sandboxDir), contract.sandboxAssets.removePrefix("/")),
-    )
+    fun integrationGateBuild(contract: AppContract): GateBuild = GateBuild.under(GateFiles.base, contract)
 }
 
 /** A browser-like client: the app's origin, its own forwarded address per request, and a cookie jar. */

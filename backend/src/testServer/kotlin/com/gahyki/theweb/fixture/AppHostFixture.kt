@@ -2,7 +2,6 @@ package com.gahyki.theweb.fixture
 
 import com.gahyki.theweb.TheWeb
 import com.gahyki.theweb.cli.OwnerStore
-import com.gahyki.theweb.contract.AppContract
 import com.gahyki.theweb.contract.Role
 import com.gahyki.theweb.config.OidcSettings
 import com.gahyki.theweb.config.Settings
@@ -21,7 +20,6 @@ import com.gahyki.theweb.db.Migrations
 import com.gahyki.theweb.db.Migrator
 import com.gahyki.theweb.db.Pools
 import com.gahyki.theweb.gate.GateBuild
-import com.gahyki.theweb.gate.GateBuilds
 import com.gahyki.theweb.invites.InviteBook
 import com.gahyki.theweb.json.JsonObject
 import com.gahyki.theweb.json.JsonString
@@ -120,13 +118,7 @@ class AppHostBeans {
     // The gate loads a build on first use and again when it changes, so this can start before the preview builds it.
     @Bean
     @Primary
-    fun fixtureGateBuilds(contract: AppContract): GateBuilds {
-        val base = Path.of("").toAbsolutePath()
-        return GateBuilds(
-            GateBuild(base.resolve(APP_BUILD_DIR), null),
-            GateBuild(base.resolve(contract.sandboxDir), contract.sandboxAssets.removePrefix("/")),
-        )
-    }
+    fun fixtureGateBuild(): GateBuild = GateBuild(Path.of("").toAbsolutePath().resolve(APP_BUILD_DIR))
 }
 
 /** A fresh database on TEST_DATABASE_URL's local server, migrated through the ledger, with the fixture's own access. */

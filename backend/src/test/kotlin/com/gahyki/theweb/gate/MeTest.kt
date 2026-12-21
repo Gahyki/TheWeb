@@ -26,7 +26,7 @@ class MeTest {
 
     private fun me(cookie: String? = null) = app.client().get("/api/me", if (cookie == null) emptyMap() else mapOf("Cookie" to cookie))
 
-    private val sandboxMenu = """[{"href":"/sandbox","label":"Sandbox","description":"A starter page for experiments."}]"""
+    private val archiveMenu = """[{"href":"https://archive.gahyki.com/api/auth/sign-in","label":"Archive","description":"A small drive for your files."}]"""
 
     @Test
     fun `refuses unless the role fits the email, then unless the sign-in passed a code`() {
@@ -35,9 +35,9 @@ class MeTest {
         val member = "member@example.com"
         val premium = "premium@example.com"
         val cases = listOf(
-            Accounts.Case("owner", owner) to """{"email":"$owner","role":"owner","firstName":null,"lastName":null,"menu":$sandboxMenu}""",
-            Accounts.Case("member", member) to """{"email":"$member","role":"member","firstName":null,"lastName":null,"menu":$sandboxMenu}""",
-            Accounts.Case("premium", premium) to """{"email":"$premium","role":"premium","firstName":null,"lastName":null,"menu":$sandboxMenu}""",
+            Accounts.Case("owner", owner) to """{"email":"$owner","role":"owner","firstName":null,"lastName":null,"menu":$archiveMenu}""",
+            Accounts.Case("member", member) to """{"email":"$member","role":"member","firstName":null,"lastName":null,"menu":[]}""",
+            Accounts.Case("premium", premium) to """{"email":"$premium","role":"premium","firstName":null,"lastName":null,"menu":$archiveMenu}""",
             Accounts.Case("owner", other) to "not_allowed",
             Accounts.Case("member", owner) to "not_allowed",
             Accounts.Case("premium", owner) to "not_allowed",
@@ -127,16 +127,16 @@ class MeTest {
         }
         for ((first, last) in listOf("Ada" to "Lovelace", "Zo\u00eb \"Z\"" to null, null to "Only")) {
             set(first, last)
-            val expected = "{\"email\":\"$email\",\"role\":\"member\",\"firstName\":${JsonWriter.write(first)},\"lastName\":${JsonWriter.write(last)},\"menu\":$sandboxMenu}"
+            val expected = "{\"email\":\"$email\",\"role\":\"member\",\"firstName\":${JsonWriter.write(first)},\"lastName\":${JsonWriter.write(last)},\"menu\":[]}"
             assertThat(me(cookie).text).`as`("$first $last").isEqualTo(expected)
         }
     }
 
     @Test
-    fun `on a database without 0007_user_names, the gate still opens pages and api me alone is unavailable, logged by the account's id`() {
+    fun `on a database without 0007_user_names, the gate still opens the landing and api me alone is unavailable, logged by the account's id`() {
         TestDatabase.fresh(6).use { early ->
-            SandboxBuild.create().use { build ->
-                GateSetup.with(build.app, build.sandbox) { TestApp.start(Accounts.env(early), WithGateSetup::class.java) }.use { app ->
+            SiteBuild.create().use { build ->
+                GateSetup.with(build.app) { TestApp.start(Accounts.env(early), WithGateSetup::class.java) }.use { app ->
                     val email = "before-names@example.com"
                     val session = Accounts(early, app).signedIn(Accounts.Case("member", email))
                     val id = early.jdbc.sql("""select "id" from "user" where "email" = ?""").param(email).query(String::class.java).single()
@@ -145,7 +145,6 @@ class MeTest {
                         assertThat(answer.status).isEqualTo(503)
                         assertThat(answer.text).isEqualTo("""{"error":"Sign-in is temporarily unavailable.","code":"unavailable"}""")
                         assertThat(get(app, "/", cookie(session)).text).isEqualTo(LANDING)
-                        assertThat(get(app, "/sandbox", cookie(session)).text).isEqualTo(PAGE)
                         assertThat(logs.lines.filter { it.startsWith("Name read failed.") }).singleElement().matches { id in it && email !in it }
                     }
                 }

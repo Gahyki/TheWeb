@@ -2,7 +2,7 @@
 
 The frontend and API deploy together on Vercel as two services (see [Deploy](../README.md#deploy) in the README). This page covers the alternate: the api service's image on its own, for a long-running container, with the frontend still on Vercel.
 
-The image (`backend/Dockerfile`, built from the repository root) holds the Kotlin server as a native executable, plus the gate's files: the landing (`dist/index.html`) and the sandbox build (`build/sandbox`). It runs as the distroless `nonroot` user with `HOST=0.0.0.0`, `PORT=8080` and `LANG=C.UTF-8`, and its health check runs `/app/theweb health`, which asks `/api/health` on that port.
+The image (`backend/Dockerfile`, built from the repository root) holds the Kotlin server as a native executable, plus the gate's one file: the landing (`dist/index.html`). It runs as the distroless `nonroot` user with `HOST=0.0.0.0`, `PORT=8080` and `LANG=C.UTF-8`, and its health check runs `/app/theweb health`, which asks `/api/health` on that port.
 
 ## Local container
 
@@ -20,7 +20,7 @@ The image (`backend/Dockerfile`, built from the repository root) holds the Kotli
    curl http://127.0.0.1:3001/api/health
    ```
 
-`compose.yaml` publishes the container's port 8080 on `127.0.0.1:3001` only. The server in the container never reads `.env` itself (`HOST` isn't loopback there); compose passes its values in. Without the four sign-in settings, `GET /` and any other page outside `/api` answer 503 "Sign-in is unavailable."; `/api/health` still answers 200. During local Vite development, the existing proxy sends `/api` requests to port `3001`. Set `VITE_API_BASE_URL` to the deployed API origin when running the frontend against a remote container (not on Vercel, whose build refuses it). Sign-in doesn't follow it: `/api/auth/*` and `/api/me` always go to the page's own origin, so in development they still reach port `3001` through the proxy. The API sends no CORS headers yet, so the browser blocks calls to a separate API origin until the API sends them for the frontend origin. The Vercel deploy and `vite preview` also send the CSP in `vercel.json`, whose `connect-src` allows only `'self'` (and, on `www`, `app`'s `/sign-in` and `/assets/`; on `app`, `www`), so add the API origin to each host's CSP there, to `siteCsp` in `contract/app.json`, and in `tests/config/vercelConfig.test.ts` too.
+`compose.yaml` publishes the container's port 8080 on `127.0.0.1:3001` only. The server in the container never reads `.env` itself (`HOST` isn't loopback there); compose passes its values in. Without the four sign-in settings, `GET /` and any other path outside `/api` answer 503 "Sign-in is unavailable."; `/api/health` still answers 200. During local Vite development, the existing proxy sends `/api` requests to port `3001`. Set `VITE_API_BASE_URL` to the deployed API origin when running the frontend against a remote container (not on Vercel, whose build refuses it). Sign-in doesn't follow it: `/api/auth/*` and `/api/me` always go to the page's own origin, so in development they still reach port `3001` through the proxy. The API sends no CORS headers yet, so the browser blocks calls to a separate API origin until the API sends them for the frontend origin. The Vercel deploy and `vite preview` also send the CSP in `vercel.json`, whose `connect-src` allows only `'self'` (and, on `www`, `app`'s `/sign-in` and `/assets/`; on `app`, `www`), so add the API origin to each host's CSP there, to `siteCsp` in `contract/app.json`, and in `tests/config/vercelConfig.test.ts` too.
 
 ## Production container
 

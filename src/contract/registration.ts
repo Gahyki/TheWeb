@@ -14,11 +14,8 @@ export const isInviteRole = (value: unknown): value is InviteRole => INVITE_ROLE
 /** How the pages name each role. */
 export const ROLE_LABELS: Readonly<Record<AccountRole, string>> = { owner: "Owner", premium: "Premium", member: "Member" };
 
-/** An item of the account's menu: an app it may open, which the app host's landing shows as a card with its title and one line. `href` is a path on the app host; the page takes nothing else yet. */
+/** An item of the account's menu: an app it may open, which the app host's landing shows as a card with its title and one line. `href` is a path on the app host or another app's https address on its own gahyki.com host. */
 export type MenuItem = { href: string; label: string; description: string };
-
-/** GET /api/me's 200 body; `menu` is the pages in contract/app.json that the role may open, and a name is null until the account sets it. */
-export type MeResponse = { email: string; role: AccountRole; firstName: string | null; lastName: string | null; menu: MenuItem[] };
 
 /** The most characters a first or last name may have, as the contact form's name. Registration asks for both, and Settings changes them. */
 export const NAME_MAX_LENGTH = 100;

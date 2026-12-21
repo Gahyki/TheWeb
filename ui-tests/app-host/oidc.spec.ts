@@ -3,7 +3,7 @@ import { type APIRequestContext, expect, type Page } from "@playwright/test";
 import { CONTINUE_MESSAGES } from "../../src/ui/signIn/continue";
 import { waitForSunPhase } from "../helpers";
 import { API_PORT, APP, type Account, newInvite, newMember, readTestApp, type TestApp } from "./accounts";
-import { AFTER_TRANSITION, card, cards, expectLanding, keep, signIn, test } from "./appHost";
+import { AFTER_TRANSITION, appsHeading, expectLanding, keep, signIn, test } from "./appHost";
 
 const ISSUER = `${APP}/api/oauth2`;
 
@@ -123,7 +123,7 @@ test("while the browser leaves for the app the page says so and draws no landing
   await signIn(page, member);
   await expect.poll(asked, { message: "the page never went back to authorize", ...AFTER_TRANSITION }).toBe(true);
   await expect(page.getByRole("dialog", { name: "Sign in" }).getByText(CONTINUE_MESSAGES.GOING_BACK, { exact: true })).toBeVisible();
-  await expect(cards(page)).toHaveCount(0);
+  await expect(appsHeading(page)).toHaveCount(0);
   // Back from the app: the request was used, so the page is the landing.
   await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })));
   await expectLanding(page, member, "Member");
@@ -149,7 +149,7 @@ test("a page that loads signed in takes an app's request on /sign-in only, and g
   const elsewhere = `${APP}${location.replace("/sign-in", "/")}`;
   await page.goto("about:blank");
   await page.goto(elsewhere);
-  await expect(card(page, "Sandbox")).toBeVisible();
+  await expect(appsHeading(page)).toBeVisible();
   await expect(page).toHaveURL(elsewhere);
   expect(visited.some((url) => url.startsWith(testApp.redirectUri)), visited.join(", ")).toBe(false);
 
@@ -170,7 +170,7 @@ test("a continue value authorize didn't write is refused: after signing in, its 
   await expect(dialog.getByRole("alert")).toHaveText(CONTINUE_MESSAGES.REFUSED);
   await expect(dialog.getByText(member.email, { exact: true })).toBeVisible();
   await expect(dialog.getByRole("button", { name: "Sign out" })).toBeVisible();
-  await expect(cards(page)).toHaveCount(0);
+  await expect(appsHeading(page)).toHaveCount(0);
   await expect(page).toHaveURL(`${APP}/sign-in`);
 });
 
@@ -190,6 +190,6 @@ test("an invite inside an app's request goes with it unread: the sign-in form, n
   await signIn(page, member);
 
   await expect(dialog.getByRole("alert")).toHaveText(CONTINUE_MESSAGES.REFUSED);
-  await expect(cards(page)).toHaveCount(0);
+  await expect(appsHeading(page)).toHaveCount(0);
   await expect(page).toHaveURL(`${APP}/sign-in`);
 });

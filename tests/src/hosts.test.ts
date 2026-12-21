@@ -104,7 +104,7 @@ test("vercelService takes the first rewrite that holds on the host and matches, 
   assert.equal(vercelService(rewrites, "app.gahyki.com", "/"), "api");
   assert.equal(vercelService(rewrites, "app.localhost", "/"), "api");
   assert.equal(vercelService(rewrites, "app.gahyki.com", "/sign-in"), "web");
-  assert.equal(vercelService(rewrites, "app.gahyki.com", "/sandbox"), "api");
+  assert.equal(vercelService(rewrites, "app.gahyki.com", "/void"), "api");
   assert.equal(vercelService(rewrites, "app.gahyki.com", "/api/x"), null);
   assert.equal(vercelService(rewrites, "www.gahyki.com", "/"), "web");
   assert.equal(vercelService(rewrites, "www.gahyki.com", "/api/x"), "web");

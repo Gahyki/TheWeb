@@ -430,10 +430,9 @@ class AccountRoutesTest {
         }
         val role = jdbc.sql("""select "name" || '/' || "role" from "user" where "id" = ?""").param(owner.id).query(String::class.java).single()
         assertThat(role).isEqualTo("Owner/owner")
-        val sandbox = mapOf("href" to "/sandbox", "label" to "Sandbox", "description" to "A starter page for experiments.")
         assertThat(me(member.cookie).text).isEqualTo(
             JsonWriter.write(
-                linkedMapOf("email" to member.person.email, "role" to "member", "firstName" to "Zo\u00eb", "lastName" to "O'Brien-Smith", "menu" to listOf(sandbox)),
+                linkedMapOf("email" to member.person.email, "role" to "member", "firstName" to "Zo\u00eb", "lastName" to "O'Brien-Smith", "menu" to emptyList<Any>()),
             ),
         )
         assertThat(me(ownerSession.cookie).text).startsWith("""{"email":"${TestEnv.OWNER_EMAIL}","role":"owner","firstName":"Grace","lastName":"Hopper","menu":""")

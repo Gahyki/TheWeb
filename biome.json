@@ -3,13 +3,11 @@
   "files": {
     "includes": [
       "src/**",
-      "sandbox/**",
       "scripts/**",
       "tests/**",
       "ui-tests/**",
       "playwright.config.ts",
-      "vite.config.ts",
-      "vite.sandbox.config.ts"
+      "vite.config.ts"
     ]
   },
   "css": {

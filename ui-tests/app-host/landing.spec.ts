@@ -2,8 +2,10 @@ import { expect, type Locator, type Page } from "@playwright/test";
 import appContract from "../../contract/app.json" with { type: "json" };
 import { ACCOUNT_ROLES, type AccountRole, type MenuItem } from "../../src/contract/registration";
 import { bottomOf, expectOutlineOnFocus, outlinesOffScreen, readSun, systemColor, waitForSunPhase } from "../helpers";
-import { APP, newInvite, newMember, SITE } from "./accounts";
+import { APP, newInvite, newMember, newPremium, SITE } from "./accounts";
 import {
+  ARCHIVE,
+  ARCHIVE_LINK,
   accountButton,
   appsHeading,
   boxOf,
@@ -11,17 +13,18 @@ import {
   card,
   cards,
   documentLoads,
+  expectArchive,
   expectLanding,
-  expectSandbox,
   keep,
   markDocument,
+  NO_APPS,
   openAccount,
   readableText,
   REGISTERED_NAMES,
   register,
-  SANDBOX_LINE,
   sameDocument,
   signIn,
+  stubArchive,
   test,
 } from "./appHost";
 
@@ -59,6 +62,25 @@ async function expectCardText(link: Locator, title: string, line: string) {
   }
 }
 
+/** Asserts a member's line sits under the Apps heading at its left edge, on one line, on screen and clear of the Account button: beside the black hole, centred on it with the heading, or under it. */
+async function expectNoAppsPlaced(page: Page, viewport: { width: number; height: number }, beside: boolean) {
+  const none = page.getByText(NO_APPS, { exact: true });
+  const [heading, line, button, hole] = [await boxOf(appsHeading(page)), await boxOf(none), await boxOf(accountButton(page)), await readSun(page)];
+  expect(line.y, "under the heading").toBeGreaterThan(heading.y + heading.height);
+  expect(line.x, "at the column's left edge").toBe(heading.x);
+  expect((await layoutOf(none)).lines, "one line").toBe(1);
+  const onScreen = line.x >= 0 && line.y >= 0 && line.x + line.width <= viewport.width && line.y + line.height <= viewport.height;
+  expect(onScreen, "on screen").toBe(true);
+  const apart = line.x >= button.x + button.width || line.x + line.width <= button.x || line.y >= button.y + button.height || line.y + line.height <= button.y;
+  expect(apart, "clear of the Account button").toBe(true);
+  if (beside) {
+    expect(line.x, "right of the black hole").toBeGreaterThan(hole.x + hole.r);
+    expect(Math.abs((heading.y + line.y + line.height) / 2 - hole.y), "the heading and the line centred on the black hole").toBeLessThanOrEqual(1);
+  } else {
+    expect(line.y, "under the black hole").toBeGreaterThan(hole.y + hole.r);
+  }
+}
+
 /** Asserts the Apps heading stands out: white type at least `px` tall, with a glow, well over a card title's size. */
 async function expectProminentHeading(page: Page, px: number) {
   const sizeOf = (part: Locator) => part.evaluate((node) => Number.parseFloat(getComputedStyle(node).fontSize));
@@ -80,30 +102,31 @@ async function openSignIn(page: Page) {
 test("after the code, the landing takes /sign-in's place in the same page, focused on the Apps heading; Enter, Escape and the wordmark keep it, and Sign out from the Account panel brings back /sign-in's form there", async ({
   page,
 }) => {
-  const member = await newMember();
+  const premium = await newPremium();
   const loads = documentLoads(page);
   await openSignIn(page);
   await markDocument(page);
-  await signIn(page, member);
-  await expectLanding(page, member, "Member");
+  await signIn(page, premium);
+  await expectLanding(page, premium, "Premium");
 
-  // Not a card, so one Enter too many after the code doesn't open an app.
+  // Not a card, so one Enter too many after the code doesn't open the Archive.
+  await stubArchive(page);
   await expect(appsHeading(page)).toBeFocused();
   await page.keyboard.press("Enter");
   await page.keyboard.press("Escape");
   await wordmark(page).click();
   // Nothing moves on by itself: the landing stays, at "/".
   await page.waitForTimeout(1_000);
-  await expectLanding(page, member, "Member");
+  await expectLanding(page, premium, "Premium");
   await waitForSunPhase(page, "formed");
 
   await (await openAccount(page)).getByRole("button", { name: "Sign out" }).click();
   await expect(page).toHaveURL(`${APP}/sign-in`);
   await expect(signInForm(page).getByLabel("Password")).toBeFocused();
-  await expect(signInForm(page).getByLabel("Email")).toHaveValue(member.email);
+  await expect(signInForm(page).getByLabel("Email")).toHaveValue(premium.email);
   await expect(signInForm(page).getByRole("status")).toHaveText("Signed out.");
   await expect(page.getByRole("navigation", { name: "Sections" })).toBeVisible();
-  await expect(cards(page)).toHaveCount(0);
+  await expect(appsHeading(page)).toHaveCount(0);
   await expect(accountButton(page)).toHaveCount(0);
   await expect(page).toHaveTitle("Sign in — Jason Kim");
   expect(await sameDocument(page), "the same page").toBe(true);
@@ -117,10 +140,10 @@ for (const path of ["/", "/sign-in"]) {
   test(`signed in and loaded at ${path}, the page shows only the wordmark while /api/me answers, then the Account button and the cards in one frame, which hold still`, async ({
     page,
   }) => {
-    const member = await newMember();
+    const premium = await newPremium();
     await openSignIn(page);
-    await signIn(page, member);
-    await expectLanding(page, member, "Member");
+    await signIn(page, premium);
+    await expectLanding(page, premium, "Premium");
 
     let release = () => {};
     const held = new Promise<void>((resolve) => {
@@ -149,9 +172,9 @@ for (const path of ["/", "/sign-in"]) {
     }
 
     // Each frame from here until the Account button first shows: where it and the card are in it.
-    await page.evaluate(() => {
+    await page.evaluate((link) => {
       const boxOf = (selector: string) => document.querySelector(selector)?.getBoundingClientRect().toJSON() ?? null;
-      const boxes = () => [boxOf("[data-account-button]"), boxOf('nav a[href="/sandbox"]')];
+      const boxes = () => [boxOf("[data-account-button]"), boxOf(link)];
       const record = () => {
         const frame = boxes();
         if (frame[0]) {
@@ -161,9 +184,9 @@ for (const path of ["/", "/sign-in"]) {
         }
       };
       requestAnimationFrame(record);
-    });
+    }, ARCHIVE_LINK);
     release();
-    await expectLanding(page, member, "Member");
+    await expectLanding(page, premium, "Premium");
     await expect(page.locator("[data-account-disclosure]")).not.toHaveAttribute("inert");
     await expect(appsHeading(page)).toBeFocused();
     expect(loads, "one page load").toEqual([`${APP}${path}`]);
@@ -172,13 +195,13 @@ for (const path of ["/", "/sign-in"]) {
       return [w.__firstFrame, w.__boxes()];
     });
     expect(firstFrame, "the Account button and the card from the first frame, where they stay").toEqual(settled);
-    const shownParts = [wordmark(page), accountButton(page), card(page, "Sandbox")];
+    const shownParts = [wordmark(page), accountButton(page), card(page, ARCHIVE.label)];
     const boxes = () => Promise.all(shownParts.map((part) => part.boundingBox()));
     const shown = await boxes();
     expect(shown[0], "the wordmark where the hold had it").toEqual(wordmarkBox);
     // Past the check's 5 s cap, which the answer called off.
     await page.waitForTimeout(8_000);
-    await expectLanding(page, member, "Member");
+    await expectLanding(page, premium, "Premium");
     expect(await boxes(), "the wordmark, the Account button and the card where they first showed").toEqual(shown);
   });
 }
@@ -197,7 +220,7 @@ test("if the session is gone when the landing checks /api/me, it shows /sign-in'
   await waitForSunPhase(page, "formed");
   await expect(signInForm(page).getByLabel("Email")).toBeVisible();
   await expect(page.getByRole("navigation", { name: "Sections" })).toBeVisible();
-  await expect(cards(page)).toHaveCount(0);
+  await expect(appsHeading(page)).toHaveCount(0);
   await expect(accountButton(page)).toHaveCount(0);
   expect(loads, "one page load").toEqual([`${APP}/`]);
 });
@@ -266,7 +289,7 @@ test("if /api/me doesn't answer in time, /sign-in shows its form and the resume'
   // A ceiling: the cap runs on GSAP's clock, which slow frames hold back.
   await expect(signInForm(page).getByLabel("Email")).toBeFocused({ timeout: 90_000 });
   await expect(page.getByRole("navigation", { name: "Sections" })).toBeVisible();
-  await expect(cards(page)).toHaveCount(0);
+  await expect(appsHeading(page)).toHaveCount(0);
   await expect(page).toHaveURL(`${APP}/sign-in`);
 
   release();
@@ -377,7 +400,7 @@ test("a landing the browser kept checks /api/me again when shown: still signed i
   await showAgain();
   await expect(page.getByText(member.email, { exact: true })).toHaveCount(0);
   await expect(accountButton(page)).toHaveCount(0);
-  await expect(cards(page)).toHaveCount(0);
+  await expect(appsHeading(page)).toHaveCount(0);
   await expect(page).toHaveURL(`${APP}/`);
   release();
   await expect(page).toHaveURL(`${APP}/sign-in`);
@@ -444,56 +467,77 @@ test("signed in, back at /sign-in in the same page after Escape during its check
   expect(await sameDocument(page), "the same page").toBe(true);
 });
 
-test("the card sits under the Apps heading, clear of the black hole: from the heading, Tab reaches the card and Shift+Tab the Account button, and Enter opens the card's page", async ({
+test("the card sits under the Apps heading, clear of the black hole: from the heading, Tab reaches the card and Shift+Tab the Account button, and Enter opens the Archive's sign-in in this tab", async ({
+  page,
+}) => {
+  const premium = await newPremium();
+  await openSignIn(page);
+  await signIn(page, premium);
+  await expectLanding(page, premium, "Premium");
+  const heading = appsHeading(page);
+  const archive = card(page, ARCHIVE.label);
+  const [headingBox, cardBox] = [await heading.boundingBox(), await archive.boundingBox()];
+  expect([cardBox?.x, cardBox?.width], "a lone card as wide as the column, the heading's").toEqual([headingBox?.x, headingBox?.width]);
+  expect(cardBox?.y ?? 0, "under the heading").toBeGreaterThan(await bottomOf(heading));
+  const hole = await readSun(page);
+  expect(cardBox?.x ?? 0, "right of the black hole").toBeGreaterThan(hole.x + hole.r);
+  await expectCardText(archive, ARCHIVE.label, ARCHIVE.description);
+  await expectProminentHeading(page, 36);
+  // The config's reduced motion: the card doesn't fade on hover or focus.
+  await expect(archive).toHaveCSS("transition-property", "none");
+
+  await expect(heading).toBeFocused();
+  await expect(archive, "no focus ring yet").toHaveCSS("box-shadow", "none");
+  await page.keyboard.press("Tab");
+  await expect(archive).toBeFocused();
+  await expect(archive, "its focus ring").not.toHaveCSS("box-shadow", "none");
+  await page.keyboard.press("Shift+Tab");
+  await expect(accountButton(page), "the heading is not a Tab stop").toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  await expect(wordmark(page)).toBeFocused();
+  await stubArchive(page);
+  const pages = page.context().pages().length;
+  await archive.focus();
+  await page.keyboard.press("Enter");
+  await expectArchive(page);
+  expect(page.context().pages(), "no new tab").toHaveLength(pages);
+});
+
+test("a member, whose role opens no app, sees one plain line under the Apps heading in place of cards, which describes the heading, where focus starts and Tab passes", async ({
   page,
 }) => {
   const member = await newMember();
   await openSignIn(page);
   await signIn(page, member);
   await expectLanding(page, member, "Member");
-  const heading = appsHeading(page);
-  const sandbox = card(page, "Sandbox");
-  const [headingBox, cardBox] = [await heading.boundingBox(), await sandbox.boundingBox()];
-  expect([cardBox?.x, cardBox?.width], "a lone card as wide as the column, the heading's").toEqual([headingBox?.x, headingBox?.width]);
-  expect(cardBox?.y ?? 0, "under the heading").toBeGreaterThan(await bottomOf(heading));
-  const hole = await readSun(page);
-  expect(cardBox?.x ?? 0, "right of the black hole").toBeGreaterThan(hole.x + hole.r);
-  await expectCardText(sandbox, "Sandbox", SANDBOX_LINE);
-  await expectProminentHeading(page, 36);
-  // The config's reduced motion: the card doesn't fade on hover or focus.
-  await expect(sandbox).toHaveCSS("transition-property", "none");
-
+  const [heading, none] = [appsHeading(page), page.getByText(NO_APPS, { exact: true })];
   await expect(heading).toBeFocused();
-  await expect(sandbox, "no focus ring yet").toHaveCSS("box-shadow", "none");
+  await expect(heading).toHaveAccessibleDescription(NO_APPS);
+  await expect(page.getByRole("link")).toHaveCount(0);
+  expect(await none.evaluate((node) => node.tagName), "plain text, not a control").toBe("P");
+  await page.keyboard.press("Shift+Tab");
+  await expect(accountButton(page)).toBeFocused();
   await page.keyboard.press("Tab");
-  await expect(sandbox).toBeFocused();
-  await expect(sandbox, "its focus ring").not.toHaveCSS("box-shadow", "none");
-  await page.keyboard.press("Shift+Tab");
-  await expect(accountButton(page), "the heading is not a Tab stop").toBeFocused();
-  await page.keyboard.press("Shift+Tab");
-  await expect(wordmark(page)).toBeFocused();
-  await sandbox.focus();
-  await page.keyboard.press("Enter");
-  await expectSandbox(page, member, "Member");
+  expect(await page.evaluate(() => document.activeElement === document.body), "past the line, off the page").toBe(true);
 });
 
 test("under forced colors, the landing's card and wordmark keep a focus outline", async ({ page }) => {
-  const member = await newMember();
+  const premium = await newPremium();
   await openSignIn(page);
-  await signIn(page, member);
-  await expectLanding(page, member, "Member");
+  await signIn(page, premium);
+  await expectLanding(page, premium, "Premium");
   await page.emulateMedia({ forcedColors: "active" });
   const canvas = await systemColor(page, "Canvas");
-  await expect(card(page, "Sandbox"), "on Canvas, not see-through").toHaveCSS("background-color", canvas);
-  await expectOutlineOnFocus(card(page, "Sandbox"));
+  await expect(card(page, ARCHIVE.label), "on Canvas, not see-through").toHaveCSS("background-color", canvas);
+  await expectOutlineOnFocus(card(page, ARCHIVE.label));
   await expectOutlineOnFocus(wordmark(page));
 });
 
 /** An app whose title and line have as many characters as contract/app.json's pages may have (backend AppPagesTest): 16 and 32. */
 const LONGEST_APP = { href: "/journals", label: "Reading Journals", description: "Notes, lists and drafts to keep." };
 
-/** A menu of two apps, the sandbox first. */
-const TWO_APPS = [{ href: "/sandbox", label: "Sandbox", description: SANDBOX_LINE }, LONGEST_APP];
+/** A menu of two apps, the Archive first. */
+const TWO_APPS = [ARCHIVE, LONGEST_APP];
 
 /** Four apps, more than a phone on its side or a desktop zoomed to 400% shows at once. */
 const FOUR_APPS = [
@@ -507,11 +551,11 @@ function menuFor(role: AccountRole): MenuItem[] {
   const rank = (name: string) => ACCOUNT_ROLES.indexOf(name as AccountRole);
   return appContract.appPages
     .filter((page) => rank(role) >= rank(page.minimumRole))
-    .map(({ path, label, description }) => ({ href: path, label, description }));
+    .map(({ href, label, description }) => ({ href, label, description }));
 }
 
 /** Every page's card, from the owner's menu, then FOUR_APPS' made-up ones. */
-const EVERY_APP = [...menuFor("owner"), ...FOUR_APPS.filter((made) => !appContract.appPages.some((page) => page.path === made.href))];
+const EVERY_APP = [...menuFor("owner"), ...FOUR_APPS.filter((made) => !appContract.appPages.some((page) => page.href === made.href))];
 
 /** Asserts each card shows its title and its line on one line each. */
 async function expectCardsText(page: Page, menu: readonly { label: string; description: string }[]) {
@@ -529,7 +573,7 @@ async function answerMenu(page: Page, menu: unknown) {
   });
 }
 
-test("the cards follow /api/me's menu, in its order, and a menu in the old shape shows no Apps", async ({ page }) => {
+test("the cards follow /api/me's menu, in its order, and a menu in the old shape shows the line for no apps", async ({ page }) => {
   const member = await newMember();
   await openSignIn(page);
   await signIn(page, member);
@@ -545,15 +589,15 @@ test("the cards follow /api/me's menu, in its order, and a menu in the old shape
     await expect(links.nth(index)).toHaveAttribute("href", href);
   }
 
-  // What an API from before the cards sends, as after a rollback: with no heading, focus starts on the Account button.
-  await answerMenu(page, [{ path: "/sandbox", label: "Sandbox" }]);
+  // What an API from before the cards sends, as after a rollback.
+  await answerMenu(page, [{ path: "/notes", label: "Notes" }]);
   await page.goto(`${APP}/`);
-  await expect(accountButton(page)).toBeFocused();
+  await expect(appsHeading(page)).toBeFocused();
+  await expect(page.getByText(NO_APPS, { exact: true })).toBeVisible();
+  await expect(page.getByRole("navigation")).toHaveCount(0);
   const panel = await openAccount(page);
   await expect(panel.getByText(member.email, { exact: true })).toBeVisible();
   await expect(panel.getByRole("button", { name: "Sign out" })).toBeVisible();
-  await expect(appsHeading(page)).toHaveCount(0);
-  await expect(page.getByRole("navigation")).toHaveCount(0);
 });
 
 test("with a registration held on a resume page, the app host's wordmark reopens it at /sign-in, not the site, with the resume's tabs", async ({
@@ -584,32 +628,32 @@ for (const [device, viewport, beside, headingPx] of [
     test(`the cards sit ${beside ? "beside the black hole, centred on it," : "under the black hole,"} as wide as the column, with no bottom bar, resume tabs or back button, and the card and wordmark work`, async ({
       page,
     }) => {
-      const member = await newMember();
+      const premium = await newPremium();
       await openSignIn(page);
       await markDocument(page);
-      await signIn(page, member);
-      await expectLanding(page, member, "Member");
+      await signIn(page, premium);
+      await expectLanding(page, premium, "Premium");
 
       const heading = appsHeading(page);
-      const sandbox = card(page, "Sandbox");
-      const [headingBox, cardBox] = [await heading.boundingBox(), await sandbox.boundingBox()];
+      const archive = card(page, ARCHIVE.label);
+      const [headingBox, cardBox] = [await heading.boundingBox(), await archive.boundingBox()];
       expect(cardBox?.height ?? 0, "a 44px+ target").toBeGreaterThanOrEqual(44);
       expect([cardBox?.x, cardBox?.width], "as wide as the column").toEqual([headingBox?.x, headingBox?.width]);
       expect(cardBox?.y ?? 0, "under the heading").toBeGreaterThan(await bottomOf(heading));
-      expect(await bottomOf(sandbox), "on screen").toBeLessThanOrEqual(viewport.height);
+      expect(await bottomOf(archive), "on screen").toBeLessThanOrEqual(viewport.height);
       const hole = await readSun(page);
       if (beside) {
         expect(cardBox?.x ?? 0, "right of the black hole").toBeGreaterThan(hole.x + hole.r);
         const right = (cardBox?.x ?? 0) + (cardBox?.width ?? 0);
         expect(viewport.width - right, "no room kept for a back button").toBeLessThan(56);
-        const middle = ((headingBox?.y ?? 0) + (await bottomOf(sandbox))) / 2;
+        const middle = ((headingBox?.y ?? 0) + (await bottomOf(archive))) / 2;
         expect(Math.abs(middle - hole.y), "the heading and the card centred on the black hole").toBeLessThanOrEqual(1);
       } else {
         expect(headingBox?.width, "the screen but 20px each side, up to 42rem").toBe(Math.min(672, viewport.width - 40));
-        expect(viewport.height - (await bottomOf(sandbox)), "no room kept for a bottom bar").toBeLessThan(56);
+        expect(viewport.height - (await bottomOf(archive)), "no room kept for a bottom bar").toBeLessThan(56);
         expect(cardBox?.y ?? 0, "under the black hole").toBeGreaterThan(hole.y + hole.r);
       }
-      await expectCardText(sandbox, "Sandbox", SANDBOX_LINE);
+      await expectCardText(archive, ARCHIVE.label, ARCHIVE.description);
       await expectProminentHeading(page, headingPx);
       await page.emulateMedia({ forcedColors: "active" });
       expect(await outlinesOffScreen(cards(page).getByRole("link")), "forced-colors outlines off the screen").toEqual([]);
@@ -618,21 +662,23 @@ for (const [device, viewport, beside, headingPx] of [
 
       await wordmark(page).tap();
       await page.waitForTimeout(1_000);
-      await expectLanding(page, member, "Member");
+      await expectLanding(page, premium, "Premium");
       expect(await sameDocument(page), "the same page").toBe(true);
 
-      await sandbox.tap();
-      await expectSandbox(page, member, "Member");
+      await stubArchive(page);
+      await archive.tap();
+      await expectArchive(page);
     });
 
     const inARow = device === "touch tablet";
-    test(`the first two cards ${inARow ? "share a row, half the column each" : "stack, each as wide as the column"}, and every page's title and line, and ones with as many characters as they may have, take one line each`, async ({
+    test(`a member's line sits ${beside ? "beside the black hole" : "under the black hole"}; the first two cards ${inARow ? "share a row, half the column each" : "stack, each as wide as the column"}, and every page's title and line, and ones with as many characters as they may have, take one line each`, async ({
       page,
     }) => {
       const member = await newMember();
       await openSignIn(page);
       await signIn(page, member);
       await expectLanding(page, member, "Member");
+      await expectNoAppsPlaced(page, viewport, beside);
       await answerMenu(page, EVERY_APP);
       await page.goto(`${APP}/`);
       await expect(cards(page).getByRole("link")).toHaveCount(EVERY_APP.length);
@@ -666,15 +712,23 @@ for (const [size, viewport, columns] of [
   test.describe(`on a ${size} ${viewport.width}x${viewport.height}`, () => {
     test.use({ viewport });
 
+    test("a member's line sits beside the black hole, centred on it with the heading, and never under the Account button", async ({ page }) => {
+      const member = await newMember();
+      await openSignIn(page);
+      await signIn(page, member);
+      await expectLanding(page, member, "Member");
+      await expectNoAppsPlaced(page, viewport, true);
+    });
+
     for (const menu of [TWO_APPS.slice(0, 1), FOUR_APPS]) {
       const fits = !(menu.length > 1 && viewport.height < 500);
       test(`${menu.length === 1 ? "the card fills" : `four cards in ${columns === 1 ? "one column" : "two columns"} fill`} the right half beside the black hole, under a heading that stands out, ${fits ? "centred on the hole" : "and scroll on screen by keyboard"}, and none is ever under the Account button`, async ({
         page,
       }) => {
-        const member = await newMember();
+        const premium = await newPremium();
         await openSignIn(page);
-        await signIn(page, member);
-        await expectLanding(page, member, "Member");
+        await signIn(page, premium);
+        await expectLanding(page, premium, "Premium");
         if (menu.length > 1) {
           await answerMenu(page, menu);
           await page.goto(`${APP}/`);
@@ -789,13 +843,14 @@ for (const [device, viewport, touch] of [
   test.describe(`on a ${device}`, () => {
     test.use({ viewport, isMobile: touch, hasTouch: touch });
 
-    test("four cards, taller than the window, start below the Account button, and by keyboard scroll back up to below it, never under it", async ({
+    test("a member's line sits on screen, clear of the Account button; four cards, taller than the window, start below the Account button, and by keyboard scroll back up to below it, never under it", async ({
       page,
     }) => {
       const member = await newMember();
       await openSignIn(page);
       await signIn(page, member);
       await expectLanding(page, member, "Member");
+      await expectNoAppsPlaced(page, viewport, device === "phone on its side");
       await answerMenu(page, FOUR_APPS);
       await page.goto(`${APP}/`);
       const links = cards(page).getByRole("link");
@@ -825,10 +880,10 @@ test.describe("full motion", () => {
     page,
   }) => {
     test.setTimeout(120_000);
-    const member = await newMember();
+    const premium = await newPremium();
     await openSignIn(page);
-    await signIn(page, member);
-    await expectLanding(page, member, "Member");
+    await signIn(page, premium);
+    await expectLanding(page, premium, "Premium");
 
     let release = () => {};
     const held = new Promise<void>((resolve) => {
@@ -843,7 +898,7 @@ test.describe("full motion", () => {
     // As after a Tab while it checks, so the panel takes no focus when it shows, which would read its style first.
     await wordmark(page).focus();
     // Each frame from the one the Account button first shows in: how opaque it and the card are drawn.
-    await page.evaluate(() => {
+    await page.evaluate((link) => {
       const opacityOf = (selector: string) => {
         const part = document.querySelector(selector);
         let opacity = part ? 1 : 0;
@@ -855,7 +910,7 @@ test.describe("full motion", () => {
       const frames: number[][] = [];
       const record = () => {
         if (document.querySelector("[data-account-button]")) {
-          frames.push([opacityOf("[data-account-button]"), opacityOf('nav a[href="/sandbox"]')]);
+          frames.push([opacityOf("[data-account-button]"), opacityOf(link)]);
         }
         if (frames.at(-1)?.[1] !== 1) {
           requestAnimationFrame(record);
@@ -863,35 +918,35 @@ test.describe("full motion", () => {
       };
       Object.assign(window, { __frames: frames });
       requestAnimationFrame(record);
-    });
+    }, ARCHIVE_LINK);
     release();
-    await expectLanding(page, member, "Member");
+    await expectLanding(page, premium, "Premium");
     const frames = await page.evaluate(() => (window as unknown as { __frames: number[][] }).__frames);
     expect(frames[0]?.[1], "the card hidden in the Account button's first frame").toBe(0);
     expect(frames[0]?.[0], "the button fading in too").toBeLessThan(1);
     expect(
-      frames.filter(([button, sandbox]) => sandbox > button),
+      frames.filter(([button, archive]) => archive > button),
       "no frame with the card more opaque than the Account button",
     ).toEqual([]);
-    expect(frames.some(([button, sandbox]) => button > sandbox), "the button ahead of the card").toBe(true);
+    expect(frames.some(([button, archive]) => button > archive), "the button ahead of the card").toBe(true);
   });
 
   test("loaded at / with /api/me answering while the hole still forms, the Account button takes neither focus nor a click until the cards show", async ({
     page,
   }) => {
     test.setTimeout(120_000);
-    const member = await newMember();
+    const premium = await newPremium();
     await openSignIn(page);
-    await signIn(page, member);
-    await expectLanding(page, member, "Member");
+    await signIn(page, premium);
+    await expectLanding(page, premium, "Premium");
 
     // Each frame of the next load with the Account button there and the cards not yet shown: whether it took focus or a click.
-    await page.addInitScript(() => {
+    await page.addInitScript((link) => {
       const early: { focused: boolean; hit: boolean }[] = [];
       Object.assign(window, { __early: early });
       const record = () => {
-        const sandbox = document.querySelector('nav a[href="/sandbox"]');
-        if (sandbox && !sandbox.closest("[inert]")) {
+        const archive = document.querySelector(link);
+        if (archive && !archive.closest("[inert]")) {
           return;
         }
         const button = document.querySelector<HTMLElement>("[data-account-button]");
@@ -908,9 +963,9 @@ test.describe("full motion", () => {
         requestAnimationFrame(record);
       };
       requestAnimationFrame(record);
-    });
+    }, ARCHIVE_LINK);
     await page.goto(`${APP}/`);
-    await expectLanding(page, member, "Member");
+    await expectLanding(page, premium, "Premium");
     const early = await page.evaluate(() => (window as unknown as { __early: { focused: boolean; hit: boolean }[] }).__early);
     expect(early.length, "frames with /api/me answered and the hole still forming").toBeGreaterThan(0);
     expect(

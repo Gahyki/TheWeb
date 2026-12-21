@@ -26,8 +26,8 @@ class FirewallTest {
 
     @Test
     fun `H22 paths the firewall refuses never reach the gate`() {
-        assertThat(app.raw().request("GET", "/sandbox").text).isEqualTo("gate")
-        for (path in listOf("/sandbox-assets//index-a1.js", "//sandbox", "/sandbox;x", "/a/%2e%2e/b", "/x%25y", "/a%2Fb", "/./sandbox", "/a/../sandbox")) {
+        assertThat(app.raw().request("GET", "/void").text).isEqualTo("gate")
+        for (path in listOf("/assets//index-a1.js", "//void", "/void;x", "/a/%2e%2e/b", "/x%25y", "/a%2Fb", "/./void", "/a/../void")) {
             val answer = app.raw().request("GET", path)
             assertThat(answer.status).`as`(path).isEqualTo(404)
             assertThat(answer.text).`as`(path).isEqualTo("Not found.")
@@ -37,7 +37,7 @@ class FirewallTest {
 
     @Test
     fun `characters browsers send unencoded in a path or query reach the gate, as they reached Express`() {
-        for (path in listOf("/a[b]", "/a|b", "/a{b}", "/a^b", "/a`b", "/a\"b", "/a<b>", "/sandbox?x={a}|b^c`d[e]\"<>\\f")) {
+        for (path in listOf("/a[b]", "/a|b", "/a{b}", "/a^b", "/a`b", "/a\"b", "/a<b>", "/void?x={a}|b^c`d[e]\"<>\\f")) {
             assertThat(app.raw().request("GET", path).text).`as`(path).isEqualTo("gate")
         }
     }

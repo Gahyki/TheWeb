@@ -4,8 +4,14 @@ import com.gahyki.theweb.contract.AppContract
 import com.gahyki.theweb.contract.AppPage
 import com.gahyki.theweb.contract.MenuItem
 import com.gahyki.theweb.contract.Role
+import com.gahyki.theweb.json.JsonArray
+import com.gahyki.theweb.json.JsonObject
+import com.gahyki.theweb.json.JsonString
+import com.gahyki.theweb.json.JsonWriter
+import com.gahyki.theweb.json.StrictJson
 import com.gahyki.theweb.support.Repo
 import org.assertj.core.api.Assertions.assertThat
+import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.Test
 import java.nio.file.Files
 
@@ -13,10 +19,7 @@ import java.nio.file.Files
 class AppPagesTest {
     private val contract = AppContract.current
 
-    private fun with(pages: List<AppPage>) = AppContract(
-        contract.sandboxCsp, contract.siteCsp, contract.appDir, contract.sandboxDir, contract.sandboxAssets,
-        contract.landingPath, contract.sandboxPath, pages,
-    )
+    private fun with(pages: List<AppPage>) = AppContract(contract.gateCsp, contract.siteCsp, contract.appDir, contract.landingPath, pages)
 
     @Test
     fun `every account role is ranked, member then premium then owner, and each opens its own rank and below`() {
@@ -30,31 +33,51 @@ class AppPagesTest {
     fun `the menu is each role's pages, in the list's order, each as its card`() {
         val pages = listOf(
             AppPage("/a", "A", "Line A.", Role.OWNER),
-            AppPage("/b", "B", "Line B.", Role.MEMBER),
+            AppPage("https://b.gahyki.com/start", "B", "Line B.", Role.MEMBER),
             AppPage("/c", "C", "Line C.", Role.PREMIUM),
         )
-        fun card(name: String) = MenuItem("/${name.lowercase()}", name, "Line $name.")
-        assertThat(with(pages).menuFor(Role.MEMBER)).containsExactly(card("B"))
-        assertThat(with(pages).menuFor(Role.PREMIUM)).containsExactly(card("B"), card("C"))
-        assertThat(with(pages).menuFor(Role.OWNER)).containsExactly(card("A"), card("B"), card("C"))
+        val (a, b, c) = pages.map { MenuItem(it.href, it.label, it.description) }
+        assertThat(with(pages).menuFor(Role.MEMBER)).containsExactly(b)
+        assertThat(with(pages).menuFor(Role.PREMIUM)).containsExactly(b, c)
+        assertThat(with(pages).menuFor(Role.OWNER)).containsExactly(a, b, c)
         assertThat(with(emptyList()).menuFor(Role.OWNER)).isEmpty()
     }
 
     @Test
-    fun `a page is found only at its exact path`() {
-        assertThat(contract.pageAt("/sandbox")?.label).isEqualTo("Sandbox")
-        for (path in listOf("/sandbox/", "/Sandbox", "/sandbox/x", "sandbox", "/")) assertThat(contract.pageAt(path)).`as`(path).isNull()
+    fun `today the Archive is the one page, for premium accounts and the owner, at its sign-in on its own host`() {
+        val archive = AppPage("https://archive.gahyki.com/api/auth/sign-in", "Archive", "A small drive for your files.", Role.PREMIUM)
+        assertThat(contract.pages).containsExactly(archive)
+        assertThat(contract.menuFor(Role.MEMBER)).isEmpty()
+        assertThat(contract.menuFor(Role.PREMIUM)).containsExactly(MenuItem(archive.href, archive.label, archive.description))
+        assertThat(contract.menuFor(Role.OWNER)).isEqualTo(contract.menuFor(Role.PREMIUM))
+    }
+
+    /** contract/hrefs.json, which the sign-in page's test reads too. */
+    private val hrefs = StrictJson.parse(Files.readString(Repo.root.resolve("contract/hrefs.json"))) as JsonObject
+
+    private fun hrefs(name: String) = (hrefs[name] as JsonArray).items.map { (it as JsonString).value }
+
+    @Test
+    fun `a page is a path on the app host or another app's https address on its own gahyki-com host`() {
+        assertThat(hrefs("kept")).isNotEmpty()
+        for (href in hrefs("kept")) {
+            assertThat(AppPage(href, "A", "Line.", Role.MEMBER).href).isEqualTo(href)
+        }
     }
 
     @Test
-    fun `today the sandbox is the first page, and every page opens for members`() {
-        assertThat(contract.pages[0]).isEqualTo(AppPage("/sandbox", "Sandbox", "A starter page for experiments.", Role.MEMBER))
-        assertThat(contract.pages.filter { it.minimumRole != Role.MEMBER }).isEmpty()
-        assertThat(contract.menuFor(Role.PREMIUM)).isEqualTo(contract.menuFor(Role.MEMBER))
+    fun `contract-app-json refuses any other href, so the app doesn't start with one`() {
+        assertThat(hrefs("refused")).isNotEmpty()
+        for (href in hrefs("refused")) {
+            assertThatThrownBy { AppPage(href, "A", "Line.", Role.MEMBER) }.`as`(href).isInstanceOf(IllegalArgumentException::class.java)
+            val json = """{"gateCsp":"x","siteCsp":"x","buildDirs":{"appDir":"dist"},"landingPath":"/","appPages":[""" +
+                """{"href":${JsonWriter.write(href)},"label":"A","description":"Line.","minimumRole":"member"}]}"""
+            assertThatThrownBy { AppContract.parse(StrictJson.parse(json)) }.`as`(href).hasMessageContaining("contract/app.json")
+        }
     }
 
     @Test
-    fun `no page sits at the landing, sign-in, the site's paths or the API`() {
+    fun `no page sits at the landing, sign-in, the site's paths or the API, and none is listed twice`() {
         val router = Files.readString(Repo.root.resolve("src/router.ts"))
         val viewPaths = router.substringAfter("const VIEW_PATHS").substringBefore("};")
         val routePaths = router.substringAfter("const ROUTE_PATHS").substringBefore(";")
@@ -62,9 +85,8 @@ class AppPagesTest {
         val taken = (path.findAll(viewPaths) + path.findAll(routePaths)).map { it.groupValues[1] }.toSet() + setOf("/home")
         assertThat(taken).contains("/", "/system", "/contact", "/sign-in")
         for (page in contract.pages) {
-            assertThat(page.path).matches("/[a-z][a-z0-9-]*")
-            assertThat(page.path !in taken && page.path != "/api").`as`(page.path).isTrue()
-            assertThat(contract.pages.count { it.path == page.path }).isEqualTo(1)
+            assertThat(page.href !in taken && page.href != "/api").`as`(page.href).isTrue()
+            assertThat(contract.pages.count { it.href == page.href }).isEqualTo(1)
         }
     }
 
@@ -74,7 +96,7 @@ class AppPagesTest {
             for (text in listOf(page.label, page.description)) {
                 assertThat(Regex("\\S(?:.*\\S)?").matches(text)).`as`(text).isTrue()
             }
-            assertThat(page.label.length <= 16 && page.description.length <= 32).`as`(page.path).isTrue()
+            assertThat(page.label.length <= 16 && page.description.length <= 32).`as`(page.href).isTrue()
         }
     }
 }

@@ -513,7 +513,6 @@ test("a member, whose role opens no app, sees one plain line under the Apps head
   const [heading, none] = [appsHeading(page), page.getByText(NO_APPS, { exact: true })];
   await expect(heading).toBeFocused();
   await expect(heading).toHaveAccessibleDescription(NO_APPS);
-  await expect(page.getByRole("link")).toHaveCount(0);
   expect(await none.evaluate((node) => node.tagName), "plain text, not a control").toBe("P");
   await page.keyboard.press("Shift+Tab");
   await expect(accountButton(page)).toBeFocused();

@@ -59,19 +59,11 @@ class AppGateTest {
     private val noPage = listOf("/x", "/index.html", "/notes.txt", "/assets/x.js", "/INDEX.HTML", "/system", "/sign-in", "/void", "/apiary")
 
     @Test
-    fun `the gate's CSP allows only its own files, nothing inline, no plugins, base or framing`() {
+    fun `the gate's CSP allows nothing, since none of its answers but the landing, which has its own, is a page`() {
         val directives = GATE_CSP.split(';').map { it.trim() }.filter { it.isNotEmpty() }.associate { it.substringBefore(' ') to it.substringAfter(' ') }
-        for ((name, value) in mapOf(
-            "default-src" to "'self'", "script-src" to "'self'", "style-src" to "'self'", "connect-src" to "'self'",
-            "form-action" to "'self'", "object-src" to "'none'", "base-uri" to "'none'", "frame-ancestors" to "'none'",
-        )) {
-            assertThat(directives[name]).`as`(name).isEqualTo(value)
-        }
-        for ((name, sources) in directives) {
-            for (source in sources.split(' ').filter { it.isNotEmpty() }) {
-                assertThat(source == "'self'" || source == "'none'" || (name == "img-src" && source == "data:")).`as`("$name $source").isTrue()
-            }
-        }
+        assertThat(directives).containsExactlyInAnyOrderEntriesOf(
+            mapOf("default-src" to "'none'", "base-uri" to "'none'", "form-action" to "'none'", "frame-ancestors" to "'none'"),
+        )
     }
 
     @Test

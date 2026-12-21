@@ -37,8 +37,8 @@ data class AppPage(val href: String, val label: String, val description: String,
     companion object {
         val HOST_PATH = Regex("/[a-z][a-z0-9-]*")
 
-        /** https on one gahyki.com label but app and www, with no user, port, query or fragment. */
-        val OTHER_APP = Regex("https://(?!(?:app|www)\\.)[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\\.gahyki\\.com(?:/[A-Za-z0-9._~-]*)*")
+        /** https on one gahyki.com label but app and www, with no user, port, query or fragment, and no empty or dot-led path part. */
+        val OTHER_APP = Regex("https://(?!(?:app|www)\\.)[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\\.gahyki\\.com(?:/[A-Za-z0-9_~-][A-Za-z0-9._~-]*)*/?")
     }
 }
 

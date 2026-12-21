@@ -6,11 +6,13 @@ import { Reveal } from "../Reveal";
 /** What the Apps show an account whose role opens no app. */
 const NO_APPS = "No apps for your account yet.";
 
-/** The landing's cards: a nav named by its "Apps" heading, where focus starts, with a link to each app the account may open, or with none, a line that says so. */
+/** The landing's cards: a nav named by its "Apps" heading, where focus starts, with a link to each app the account may open, or with none, a line that says so, which describes the heading too, since Tab passes it. */
 export function LandingCards({ items, shown }: { items: readonly MenuItem[]; shown: boolean }) {
   const large = useSiteStore((state) => state.isMobile);
   const beside = useSiteStore(signInBeside);
   const headingId = useId();
+  const noneId = useId();
+  const none = items.length === 0;
   const heading = large
     ? beside
       ? "gap-4 text-2xl tracking-[0.3em]"
@@ -21,6 +23,7 @@ export function LandingCards({ items, shown }: { items: readonly MenuItem[]; sho
       id={headingId}
       tabIndex={-1}
       data-focus-start
+      aria-describedby={none ? noneId : undefined}
       className={`flex items-center font-extralight uppercase text-white [text-shadow:0_0_24px_rgb(207_250_254/0.45)] focus:outline-hidden ${heading}`}
     >
       Apps
@@ -31,10 +34,10 @@ export function LandingCards({ items, shown }: { items: readonly MenuItem[]; sho
   return (
     // Mounted with the Account button, it still fades in after it.
     <Reveal show={shown} i={2} enterOnMount>
-      {items.length === 0 ? (
+      {none ? (
         <div className={column}>
           {title}
-          <p className={`text-sm font-light text-white/70 ${large ? "" : "lg:text-[15px]/normal"}`}>{NO_APPS}</p>
+          <p id={noneId} className={`text-sm font-light text-white/70 ${large ? "" : "lg:text-[15px]/normal"}`}>{NO_APPS}</p>
         </div>
       ) : (
         <nav aria-labelledby={headingId} className={column}>

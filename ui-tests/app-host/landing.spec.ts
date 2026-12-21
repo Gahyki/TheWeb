@@ -62,6 +62,25 @@ async function expectCardText(link: Locator, title: string, line: string) {
   }
 }
 
+/** Asserts a member's line sits under the Apps heading at its left edge, on one line, on screen and clear of the Account button: beside the black hole, centred on it with the heading, or under it. */
+async function expectNoAppsPlaced(page: Page, viewport: { width: number; height: number }, beside: boolean) {
+  const none = page.getByText(NO_APPS, { exact: true });
+  const [heading, line, button, hole] = [await boxOf(appsHeading(page)), await boxOf(none), await boxOf(accountButton(page)), await readSun(page)];
+  expect(line.y, "under the heading").toBeGreaterThan(heading.y + heading.height);
+  expect(line.x, "at the column's left edge").toBe(heading.x);
+  expect((await layoutOf(none)).lines, "one line").toBe(1);
+  const onScreen = line.x >= 0 && line.y >= 0 && line.x + line.width <= viewport.width && line.y + line.height <= viewport.height;
+  expect(onScreen, "on screen").toBe(true);
+  const apart = line.x >= button.x + button.width || line.x + line.width <= button.x || line.y >= button.y + button.height || line.y + line.height <= button.y;
+  expect(apart, "clear of the Account button").toBe(true);
+  if (beside) {
+    expect(line.x, "right of the black hole").toBeGreaterThan(hole.x + hole.r);
+    expect(Math.abs((heading.y + line.y + line.height) / 2 - hole.y), "the heading and the line centred on the black hole").toBeLessThanOrEqual(1);
+  } else {
+    expect(line.y, "under the black hole").toBeGreaterThan(hole.y + hole.r);
+  }
+}
+
 /** Asserts the Apps heading stands out: white type at least `px` tall, with a glow, well over a card title's size. */
 async function expectProminentHeading(page: Page, px: number) {
   const sizeOf = (part: Locator) => part.evaluate((node) => Number.parseFloat(getComputedStyle(node).fontSize));
@@ -83,30 +102,31 @@ async function openSignIn(page: Page) {
 test("after the code, the landing takes /sign-in's place in the same page, focused on the Apps heading; Enter, Escape and the wordmark keep it, and Sign out from the Account panel brings back /sign-in's form there", async ({
   page,
 }) => {
-  const member = await newMember();
+  const premium = await newPremium();
   const loads = documentLoads(page);
   await openSignIn(page);
   await markDocument(page);
-  await signIn(page, member);
-  await expectLanding(page, member, "Member");
+  await signIn(page, premium);
+  await expectLanding(page, premium, "Premium");
 
-  // Not a card, so one Enter too many after the code doesn't open an app.
+  // Not a card, so one Enter too many after the code doesn't open the Archive.
+  await stubArchive(page);
   await expect(appsHeading(page)).toBeFocused();
   await page.keyboard.press("Enter");
   await page.keyboard.press("Escape");
   await wordmark(page).click();
   // Nothing moves on by itself: the landing stays, at "/".
   await page.waitForTimeout(1_000);
-  await expectLanding(page, member, "Member");
+  await expectLanding(page, premium, "Premium");
   await waitForSunPhase(page, "formed");
 
   await (await openAccount(page)).getByRole("button", { name: "Sign out" }).click();
   await expect(page).toHaveURL(`${APP}/sign-in`);
   await expect(signInForm(page).getByLabel("Password")).toBeFocused();
-  await expect(signInForm(page).getByLabel("Email")).toHaveValue(member.email);
+  await expect(signInForm(page).getByLabel("Email")).toHaveValue(premium.email);
   await expect(signInForm(page).getByRole("status")).toHaveText("Signed out.");
   await expect(page.getByRole("navigation", { name: "Sections" })).toBeVisible();
-  await expect(cards(page)).toHaveCount(0);
+  await expect(appsHeading(page)).toHaveCount(0);
   await expect(accountButton(page)).toHaveCount(0);
   await expect(page).toHaveTitle("Sign in — Jason Kim");
   expect(await sameDocument(page), "the same page").toBe(true);
@@ -483,7 +503,7 @@ test("the card sits under the Apps heading, clear of the black hole: from the he
   expect(page.context().pages(), "no new tab").toHaveLength(pages);
 });
 
-test("a member, whose role opens no app, sees one plain line under the Apps heading in place of cards, clear of the black hole, where focus starts and Tab passes", async ({
+test("a member, whose role opens no app, sees one plain line under the Apps heading in place of cards, which describes the heading, where focus starts and Tab passes", async ({
   page,
 }) => {
   const member = await newMember();
@@ -492,12 +512,8 @@ test("a member, whose role opens no app, sees one plain line under the Apps head
   await expectLanding(page, member, "Member");
   const [heading, none] = [appsHeading(page), page.getByText(NO_APPS, { exact: true })];
   await expect(heading).toBeFocused();
+  await expect(heading).toHaveAccessibleDescription(NO_APPS);
   await expect(page.getByRole("link")).toHaveCount(0);
-  const [headingBox, noneBox, hole] = [await boxOf(heading), await boxOf(none), await readSun(page)];
-  expect(noneBox.y, "under the heading").toBeGreaterThan(await bottomOf(heading));
-  expect(noneBox.x, "at the column's left edge").toBe(headingBox.x);
-  expect(noneBox.x, "right of the black hole").toBeGreaterThan(hole.x + hole.r);
-  expect((await layoutOf(none)).lines, "one line").toBe(1);
   expect(await none.evaluate((node) => node.tagName), "plain text, not a control").toBe("P");
   await page.keyboard.press("Shift+Tab");
   await expect(accountButton(page)).toBeFocused();
@@ -655,13 +671,14 @@ for (const [device, viewport, beside, headingPx] of [
     });
 
     const inARow = device === "touch tablet";
-    test(`the first two cards ${inARow ? "share a row, half the column each" : "stack, each as wide as the column"}, and every page's title and line, and ones with as many characters as they may have, take one line each`, async ({
+    test(`a member's line sits ${beside ? "beside the black hole" : "under the black hole"}; the first two cards ${inARow ? "share a row, half the column each" : "stack, each as wide as the column"}, and every page's title and line, and ones with as many characters as they may have, take one line each`, async ({
       page,
     }) => {
       const member = await newMember();
       await openSignIn(page);
       await signIn(page, member);
       await expectLanding(page, member, "Member");
+      await expectNoAppsPlaced(page, viewport, beside);
       await answerMenu(page, EVERY_APP);
       await page.goto(`${APP}/`);
       await expect(cards(page).getByRole("link")).toHaveCount(EVERY_APP.length);
@@ -694,6 +711,14 @@ for (const [size, viewport, columns] of [
 ] as const) {
   test.describe(`on a ${size} ${viewport.width}x${viewport.height}`, () => {
     test.use({ viewport });
+
+    test("a member's line sits beside the black hole, centred on it with the heading, and never under the Account button", async ({ page }) => {
+      const member = await newMember();
+      await openSignIn(page);
+      await signIn(page, member);
+      await expectLanding(page, member, "Member");
+      await expectNoAppsPlaced(page, viewport, true);
+    });
 
     for (const menu of [TWO_APPS.slice(0, 1), FOUR_APPS]) {
       const fits = !(menu.length > 1 && viewport.height < 500);
@@ -818,13 +843,14 @@ for (const [device, viewport, touch] of [
   test.describe(`on a ${device}`, () => {
     test.use({ viewport, isMobile: touch, hasTouch: touch });
 
-    test("four cards, taller than the window, start below the Account button, and by keyboard scroll back up to below it, never under it", async ({
+    test("a member's line sits on screen, clear of the Account button; four cards, taller than the window, start below the Account button, and by keyboard scroll back up to below it, never under it", async ({
       page,
     }) => {
       const member = await newMember();
       await openSignIn(page);
       await signIn(page, member);
       await expectLanding(page, member, "Member");
+      await expectNoAppsPlaced(page, viewport, device === "phone on its side");
       await answerMenu(page, FOUR_APPS);
       await page.goto(`${APP}/`);
       const links = cards(page).getByRole("link");

@@ -21,8 +21,8 @@ import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 
-/** One file the gate serves, read into memory with its validators. */
-class GateFile(val bytes: ByteArray, val contentType: String, modified: Instant) {
+/** The landing's index.html, read into memory with its validators. */
+class GateFile(val bytes: ByteArray, modified: Instant) {
     val etag: String = "\"" + Hex.encode(MessageDigest.getInstance("SHA-256").digest(bytes)).take(32) + "\""
     private val lastModified: Instant = modified.truncatedTo(ChronoUnit.SECONDS)
     val lastModifiedText: String = HTTP_DATE.format(lastModified.atZone(ZoneOffset.UTC))
@@ -31,7 +31,7 @@ class GateFile(val bytes: ByteArray, val contentType: String, modified: Instant)
     fun reply(call: Call, extra: List<Pair<String, String>> = emptyList()): Reply {
         val headers = listOf("ETag" to etag, "Last-Modified" to lastModifiedText) + extra
         if (notModified(call)) return Reply(304, null, ByteArray(0), headers)
-        return Reply(200, contentType, bytes, headers)
+        return Reply(200, HTML, bytes, headers)
     }
 
     private fun notModified(call: Call): Boolean {
@@ -74,7 +74,7 @@ class GateBuild(val dir: Path) {
         }
     }
 
-    private fun load(stamp: Stamp): Loaded? = read(dir.resolve("index.html"), GateFile.HTML)?.let { Loaded(stamp, it) }
+    private fun load(stamp: Stamp): Loaded? = read(dir.resolve("index.html"))?.let { Loaded(stamp, it) }
 
     companion object {
         /** contract/app.json's appDir under `base`, the working directory in production. */
@@ -88,9 +88,9 @@ class GateBuild(val dir: Path) {
         }
 
         /** A regular file, never through a link. */
-        private fun read(file: Path, type: String): GateFile? = try {
+        private fun read(file: Path): GateFile? = try {
             val attributes = Files.readAttributes(file, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
-            if (!attributes.isRegularFile) null else GateFile(Files.readAllBytes(file), type, attributes.lastModifiedTime().toInstant())
+            if (!attributes.isRegularFile) null else GateFile(Files.readAllBytes(file), attributes.lastModifiedTime().toInstant())
         } catch (_: IOException) {
             null
         }

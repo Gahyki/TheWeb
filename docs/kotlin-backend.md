@@ -80,6 +80,7 @@ contract/app.json             the landing's pages, the two gate CSPs, the build 
 contract/registration.json    registration codes, statuses, messages, patterns, lengths, roles, the account routes' paths and delete word
 contract/github.json          example GitHub answers; tests only, left out of the jar
 contract/oidc.json            the sign-in page's #continue= format; tests only, left out of the jar
+contract/hrefs.json           app page hrefs both sides take and refuse; tests only, left out of the jar
 db/migrations/                same names and ledger; 0005, 0006 and 0007 added
 src/contract/                 the TS modules the SPA imports, moved out of server/
 ```
@@ -500,9 +501,9 @@ The Host and `X-Forwarded-Host` headers never change the gate's decision (a pinn
 
 **App pages** (`appPages` in `contract/app.json`) are the landing's cards, which `/api/me` sends by role (5.4); the gate serves none of them. Each has a title of at most 16 characters, a line of at most 32, its lowest role and an `href`, which is one of:
 - a path on the app host, `/[a-z][a-z0-9-]*`, not one of the site's paths. There is none today, and one needs its page served first: a test opens each such path as the owner.
-- another app's address on its own host: `https://`, one name (letters, digits and inner `-`) that isn't `app` or `www`, then `.gahyki.com`, then a path of `/`-separated letters, digits, `.`, `_`, `~` and `-`, with no user, port, query or fragment.
+- another app's address on its own host: `https://`, one name (letters, digits and inner `-`) that isn't `app` or `www`, then `.gahyki.com`, then a path of `/`-separated parts of letters, digits, `.`, `_`, `~` and `-`, none empty and none starting with `.`, with at most a closing `/`, and no user, port, query or fragment.
 
-The server won't start with any other `href`, and the SPA drops a menu item that is neither, as it dropped one that wasn't a path on the host. Today the one page is the Archive's sign-in start, `https://archive.gahyki.com/api/auth/sign-in`, for premium accounts and the owner. Every card is a plain link in the same tab, with `rel="noopener"`, and with no card the Apps show one line, "No apps for your account yet.".
+The server won't start with any other `href`, and the SPA drops a menu item with one, by the same two rules. `contract/hrefs.json` lists the ones both sides' tests take and refuse. Today the one page is the Archive's sign-in start, `https://archive.gahyki.com/api/auth/sign-in`, for premium accounts and the owner. Every card is a plain link in the same tab, with `rel="noopener"`, and with no card the Apps show one line, "No apps for your account yet.".
 
 ### 5.6 `/api/oauth2/*`: OpenID Connect
 
@@ -871,7 +872,7 @@ Hardening (section 8):
     - A body gives 400 `Bad request.` with gate headers. It used to give an Express JSON 400 with no gate headers, and only for a malformed JSON body.
     - Under `/sandbox-assets/`, until the sandbox went (item 50), only `.js` and `.css` files whose names matched `[A-Za-z0-9][A-Za-z0-9._-]*`, directly in the folder, were served; express.static served any type and subfolders.
     - No file is read through a symbolic link: a linked `index.html` counts as not built (503).
-    - Each build is kept in memory and read again when its `index.html` changes (5.5), where send read each file on every request.
+    - The build is kept in memory and read again when its `index.html` changes (5.5), where send read each file on every request.
     - Range is ignored (200, where send answered 206), and the ETag is a strong SHA-256 tag, where send's was weak.
 22. **API paths** are case-sensitive, with no trailing slash. **A GET with a body** (a Content-Length over 0, or any Transfer-Encoding, an empty chunked body included) gets 400 `{"error":"The request could not be read."}` on every route, before anything else: get-session too (in the api family, while sign-in is on), and `/api/me` even with sign-in off, where it answered 503. Express ignored a body it didn't parse; a JSON one it parsed, so a bad one got 400 `Request body must be valid JSON.` and one over 10 kB 413, and Better Auth answered get-session's text/plain body with 415. A browser's fetch can't send a GET body.
 23. **GitHub:** a 1 MiB cap on each reply; redirects aren't followed (a 301 is a failed request), and the JVM's proxy settings are ignored; a reply that isn't UTF-8 fails, where `r.json()` put in U+FFFD; nesting deeper than 64 or a number longer than 64 characters fails; star counts must be whole numbers from 0 to 2^53−1, else 0. The 8 s deadline is today's.
@@ -939,8 +940,8 @@ Account settings (5.3, 5.4):
 
 The Archive card (5.4, 5.5):
 
-50. **The sandbox is gone.** Its page, its build (`sandbox/`, `vite.sandbox.config.ts`, `npm run build:sandbox`), its files in the image and the sandbox CSP's name went with it; the same policy is now `gateCsp`, on every gate answer but the landing's, as before. On the app host, `/sandbox` and `/sandbox-assets/*` answer as any other unknown path there: signed out the gate's 302 to `/sign-in`, signed in its 404 `Not found.`, where they served the sandbox. vercel.json had no rule of their own, so its routing is unchanged.
-51. **The landing's one card is the Archive's**, a link to `https://archive.gahyki.com/api/auth/sign-in`, for the owner and premium accounts. A member's `/api/me` menu is `[]`, where it held the sandbox, and the landing shows "No apps for your account yet." under the Apps heading, where focus still starts. An app page's `href` may now be another app's https address on its own gahyki.com host (5.5); `appPages` entries name it `href`, where they had `path`.
+50. **The sandbox is gone.** Its page, its build (`sandbox/`, `vite.sandbox.config.ts`, `npm run build:sandbox`), its files in the image and the sandbox CSP went with it. Every gate answer but the landing's, none of them a page, now carries `gateCsp`, `default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`, where it carried the sandbox's, which let its own files load. On the app host, `/sandbox` and `/sandbox-assets/*` answer as any other unknown path there: signed out the gate's 302 to `/sign-in`, signed in its 404 `Not found.`, where they served the sandbox. vercel.json had no rule of their own, so its routing is unchanged.
+51. **The landing's one card is the Archive's**, a link to `https://archive.gahyki.com/api/auth/sign-in`, for the owner and premium accounts. A member's `/api/me` menu is `[]`, where it held the sandbox, and the landing shows "No apps for your account yet." under the Apps heading, where focus still starts and which the line describes. An app page's `href` may now be another app's https address on its own gahyki.com host (5.5); `appPages` entries name it `href`, where they had `path`. A path on the host must be `/[a-z][a-z0-9-]*`, on the page too, where it took any path that stayed on the host.
 
 ## 10. Database
 
@@ -1235,3 +1236,4 @@ Each is checked at the cutover step named; until then nothing relies on it.
 - UNVERIFIED: the cold start with OpenID Connect on. Reading the key at start makes and checks one RSA signature; its time on the native image and on Vercel isn't measured. (The runtime log's `Started:` line after the first deploy with the settings.)
 - UNVERIFIED: whether Vercel keeps the line breaks of a multi-line `OIDC_SIGNING_KEY`. One written with a literal `\n` for each is read the same, and a test pins that. (The runtime log's `Started:` line ending `OpenID Connect on.` after the deploy that sets it, then discovery and JWKS on production.)
 - UNVERIFIED: that `/api/oauth2/*` on the app host reaches the api service on Vercel; only production has the app host, as for the other `has` rules. (Right after the deploy that sets the settings: discovery and JWKS answer on `app.gahyki.com` and 404 on `www.gahyki.com`.)
+- UNVERIFIED: that the landing's Archive card signs an owner or premium account in to the Archive with one click in production; no deploy has shown it. (Once OpenID Connect is on here and the Archive is set up: `https://archive.gahyki.com/api/auth/sign-in`, opened signed out, answers 302 to `https://app.gahyki.com/api/oauth2/authorize?…`. A JSON 503 there means the Archive couldn't read the discovery document, and its runtime log's `Sign-in couldn't start:` line says why. Then the card, as a premium account.)

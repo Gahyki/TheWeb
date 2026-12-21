@@ -94,11 +94,9 @@ type Fields = {
   refusedName: NameField | null;
 };
 
-/** A path on this host: one "/", then no "/" or "\", and no space or control character, which a URL may drop. */
-const HOST_PATH = /^\/(?![/\\])[^\s\p{Cc}]*$/u;
-
-/** Another app on its own host, as contract/app.json allows: https on one gahyki.com label but app and www, with no user, port, query or fragment. */
-const OTHER_APP = /^https:\/\/(?!(?:app|www)\.)[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.gahyki\.com(?:\/[A-Za-z0-9._~-]*)*$/;
+/** As contract/app.json allows (backend AppPage): a path on this host, or another app on its own gahyki.com host but app and www, over https, with no user, port, query or fragment, and no empty or dot-led path part. */
+const HOST_PATH = /^\/[a-z][a-z0-9-]*$/;
+const OTHER_APP = /^https:\/\/(?!(?:app|www)\.)[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.gahyki\.com(?:\/[A-Za-z0-9_~-][A-Za-z0-9._~-]*)*\/?$/;
 
 /** /api/me's menu items with a label, a description and a link to a path on this host or to another app. */
 const menuOf = (value: unknown): MenuItem[] =>

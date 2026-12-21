@@ -411,43 +411,14 @@ test("premium accounts and members sign in like the owner, and the signed-in sta
   }
 });
 
-test("the signed-in state carries /api/me's menu in order, keeping only items with a title, a line and a link to a path on this host or to another gahyki.com app over https", async () => {
+test("the signed-in state carries /api/me's menu in order, keeping only items with a title, a line and an href contract/hrefs.json keeps, as the backend does", async () => {
+  const hrefs: { kept: string[]; refused: string[] } = JSON.parse(await readFile(new URL("../../../../contract/hrefs.json", import.meta.url), "utf8"));
+  assert.ok(hrefs.kept.length > 0 && hrefs.refused.length > 0);
   const item = (href: unknown, label: unknown = "Other", description: unknown = "Its line.") => ({ href, label, description });
-  const kept = [
-    MENU[0],
-    { href: "/notes", label: "Notes", description: "Short notes." },
-    { href: "https://notes.gahyki.com/", label: "Notes", description: "On its own host." },
-    { href: "https://apps.gahyki.com", label: "Apps", description: "Not app." },
-  ];
+  const kept = hrefs.kept.map((href) => item(href));
   const sent = [
-    item(MENU[0].href, MENU[0].label, MENU[0].description),
-    item("//elsewhere.example/x"),
-    item("/\\elsewhere.example"),
-    // A URL drops tabs and newlines, so each of these is //elsewhere.example/x.
-    item("/\t/elsewhere.example/x"),
-    item("/\n/elsewhere.example/x"),
-    item("/\r\\elsewhere.example/x"),
-    item("https://elsewhere.example/"),
-    // Not another app of the owner's on its own host, as contract/app.json takes them.
-    item("http://archive.gahyki.com/x"),
-    item("//archive.gahyki.com/x"),
-    item("HTTPS://archive.gahyki.com/x"),
-    item("https://Archive.gahyki.com/x"),
-    item("https://app.gahyki.com/x"),
-    item("https://www.gahyki.com/"),
-    item("https://gahyki.com/x"),
-    item("https://a.b.gahyki.com/x"),
-    item("https://archive.gahyki.com./x"),
-    item("https://archive.gahyki.com.elsewhere.example/x"),
-    item("https://user@archive.gahyki.com/x"),
-    item("https://archive.gahyki.com@elsewhere.example/x"),
-    item("https://archive.gahyki.com:443/x"),
-    item("https://archive.gahyki.com/x?next=/y"),
-    item("https://archive.gahyki.com/x#top"),
-    item("https://archive.gahyki.com/a b"),
-    item("https://archive.gahyki.com\\x"),
-    item("https://archive.gahyki.com/x\n"),
-    item("javascript:alert(1)"),
+    ...hrefs.refused.map((href) => item(href)),
+    kept[0],
     { href: "/no-label", description: "Its line." },
     { href: "/no-line", label: "No line" },
     item("/numbers", 1, 2),
@@ -455,8 +426,7 @@ test("the signed-in state carries /api/me's menu in order, keeping only items wi
     null,
     "/text",
     { ...kept[1], minimumRole: "member" },
-    kept[2],
-    kept[3],
+    ...kept.slice(2),
   ];
   for (const [label, menu, expected] of [
     ["a mixed menu", sent, kept],

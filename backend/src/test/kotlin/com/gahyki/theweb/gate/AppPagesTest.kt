@@ -4,6 +4,9 @@ import com.gahyki.theweb.contract.AppContract
 import com.gahyki.theweb.contract.AppPage
 import com.gahyki.theweb.contract.MenuItem
 import com.gahyki.theweb.contract.Role
+import com.gahyki.theweb.json.JsonArray
+import com.gahyki.theweb.json.JsonObject
+import com.gahyki.theweb.json.JsonString
 import com.gahyki.theweb.json.JsonWriter
 import com.gahyki.theweb.json.StrictJson
 import com.gahyki.theweb.support.Repo
@@ -49,61 +52,23 @@ class AppPagesTest {
         assertThat(contract.menuFor(Role.OWNER)).isEqualTo(contract.menuFor(Role.PREMIUM))
     }
 
+    /** contract/hrefs.json, which the sign-in page's test reads too. */
+    private val hrefs = StrictJson.parse(Files.readString(Repo.root.resolve("contract/hrefs.json"))) as JsonObject
+
+    private fun hrefs(name: String) = (hrefs[name] as JsonArray).items.map { (it as JsonString).value }
+
     @Test
     fun `a page is a path on the app host or another app's https address on its own gahyki-com host`() {
-        for (href in listOf(
-            "/notes",
-            "/a1-b",
-            "https://archive.gahyki.com/api/auth/sign-in",
-            "https://archive.gahyki.com",
-            "https://archive.gahyki.com/",
-            "https://apps.gahyki.com/x",
-            "https://www2.gahyki.com/a.b_c~d-e",
-        )) {
+        assertThat(hrefs("kept")).isNotEmpty()
+        for (href in hrefs("kept")) {
             assertThat(AppPage(href, "A", "Line.", Role.MEMBER).href).isEqualTo(href)
         }
     }
 
     @Test
     fun `contract-app-json refuses any other href, so the app doesn't start with one`() {
-        for (href in listOf(
-            "",
-            "/",
-            "notes",
-            "/Notes",
-            "/notes/x",
-            "//archive.gahyki.com/x",
-            "http://archive.gahyki.com/x",
-            "HTTPS://archive.gahyki.com/x",
-            "https://Archive.gahyki.com/x",
-            "ftp://archive.gahyki.com/x",
-            "javascript:alert(1)",
-            "https://app.gahyki.com/x",
-            "https://app.gahyki.com",
-            "https://www.gahyki.com/",
-            "https://gahyki.com/x",
-            "https://a.b.gahyki.com/x",
-            "https://-a.gahyki.com/x",
-            "https://a-.gahyki.com/x",
-            "https://archive.gahyki.com./x",
-            "https://archive.gahyki.com.example.com/x",
-            "https://archivegahyki.com/x",
-            "https://archive.example.com/x",
-            "https://user@archive.gahyki.com/x",
-            "https://user:pass@archive.gahyki.com/x",
-            "https://archive.gahyki.com@example.com/x",
-            "https://archive.gahyki.com:443/x",
-            "https://archive.gahyki.com:8443/x",
-            "https://archive.gahyki.com/x?next=/y",
-            "https://archive.gahyki.com/x?",
-            "https://archive.gahyki.com/x#top",
-            "https://archive.gahyki.com/x#",
-            "https://archive.gahyki.com/a b",
-            "https://archive.gahyki.com/a%2Fb",
-            "https://archive.gahyki.com\\x",
-            "https://archive.gahyki.com/x\n",
-            " https://archive.gahyki.com/x",
-        )) {
+        assertThat(hrefs("refused")).isNotEmpty()
+        for (href in hrefs("refused")) {
             assertThatThrownBy { AppPage(href, "A", "Line.", Role.MEMBER) }.`as`(href).isInstanceOf(IllegalArgumentException::class.java)
             val json = """{"gateCsp":"x","siteCsp":"x","buildDirs":{"appDir":"dist"},"landingPath":"/","appPages":[""" +
                 """{"href":${JsonWriter.write(href)},"label":"A","description":"Line.","minimumRole":"member"}]}"""

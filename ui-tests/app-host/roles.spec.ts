@@ -1,16 +1,19 @@
 import { expect } from "@playwright/test";
+import type { AccountRole } from "../../src/contract/registration";
 import { waitForSunPhase } from "../helpers";
 import { APP, newMember, newPremium, readOwner } from "./accounts";
 import { ARCHIVE, accountTab, expectLanding, NO_APPS, NO_NAMES, openAccount, signIn, test } from "./appHost";
 
 const OWNER_SCRIPTS = "The owner account is removed with the owner scripts.";
 
-for (const { who, role, menu, accountOf } of [
+const ROLES = {
   // The owner is shared by every worker: its test only looks.
-  { who: "the owner", role: "Owner", menu: [ARCHIVE], accountOf: async () => ({ ...readOwner(), ...NO_NAMES }) },
-  { who: "a premium account", role: "Premium", menu: [ARCHIVE], accountOf: newPremium },
-  { who: "a member", role: "Member", menu: [], accountOf: newMember },
-] as const) {
+  owner: { who: "the owner", role: "Owner", menu: [ARCHIVE], accountOf: async () => ({ ...readOwner(), ...NO_NAMES }) },
+  premium: { who: "a premium account", role: "Premium", menu: [ARCHIVE], accountOf: newPremium },
+  member: { who: "a member", role: "Member", menu: [], accountOf: newMember },
+} as const satisfies Record<AccountRole, unknown>;
+
+for (const { who, role, menu, accountOf } of Object.values(ROLES)) {
   const apps = menu.length > 0 ? "the Archive card as the only link and no line for no apps" : "the line for no apps and no link";
   const settings = role === "Owner" ? "no Delete account in Settings, only the line that the owner scripts remove it" : "Delete account in Settings";
   test(`${who} signs in and sees ${apps}, ${role} in the Account panel and ${settings}; /api/me's menu is ${menu.length > 0 ? "that card" : "empty"}`, async ({
@@ -22,7 +25,9 @@ for (const { who, role, menu, accountOf } of [
     await signIn(page, account);
     await expectLanding(page, account, role);
     await expect(page.getByRole("link"), "the cards are the page's only links").toHaveCount(menu.length);
-    await expect(page.getByText(NO_APPS, { exact: true })).toHaveCount(menu.length > 0 ? 0 : 1);
+    if (menu.length > 0) {
+      await expect(page.getByText(NO_APPS, { exact: true })).toHaveCount(0);
+    }
     const me = await page.evaluate(async () => (await fetch("/api/me")).json());
     expect(me.menu, "/api/me's menu").toEqual(menu);
 

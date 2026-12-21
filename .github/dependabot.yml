@@ -29,7 +29,8 @@ updates:
 
   # The Kotlin backend. Never auto-merged: each update needs its verification
   # metadata regenerated and every new signing key checked (README.md, Backend
-  # dependencies), so CI fails until the owner does that.
+  # dependencies). CI fails only on an artifact with neither a trusted signature
+  # nor a sha256 in the metadata, such as one signed by a new key.
   - package-ecosystem: gradle
     directory: /backend
     schedule:

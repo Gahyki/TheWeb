@@ -301,6 +301,18 @@ class LiveCheckTest {
 
     @Test
     fun `a site it can't reach, or one that redirects - says so, and doesn't follow`() {
+        // An answer over 8 MiB is never read whole.
+        val huge = serve { exchange ->
+            exchange.sendResponseHeaders(200, 9L * 1024 * 1024)
+            runCatching { exchange.responseBody.use { body -> repeat(9 * 1024) { body.write(ByteArray(1024) { 'x'.code.toByte() }) } } }
+        }
+        var redirect: Pair<Int, String?> = 308 to null
+        val bare = serve { exchange ->
+            redirect.second?.let { exchange.responseHeaders.set("Location", it) }
+            exchange.sendResponseHeaders(redirect.first, -1)
+            exchange.close()
+        }
+        // The servers start first: one started after this port is freed could get it.
         val port = ServerSocket(0, 1, java.net.InetAddress.getByName("127.0.0.1")).use { it.localPort }
         val gone = "http://127.0.0.1:$port"
         assertThat(check(gone)).isEqualTo(
@@ -310,18 +322,7 @@ class LiveCheckTest {
         assertThat(check("https://no-such-host.invalid")).isEqualTo(
             "Can't reach https://no-such-host.invalid (host not found). Check BETTER_AUTH_URL here and that the sign-in host is up, then run npm run owner:check.",
         )
-        // An answer over 8 MiB is never read whole.
-        val huge = serve { exchange ->
-            exchange.sendResponseHeaders(200, 9L * 1024 * 1024)
-            runCatching { exchange.responseBody.use { body -> repeat(9 * 1024) { body.write(ByteArray(1024) { 'x'.code.toByte() }) } } }
-        }
         assertThat(check(huge)).startsWith("Can't reach $huge (")
-        var redirect: Pair<Int, String?> = 308 to null
-        val bare = serve { exchange ->
-            redirect.second?.let { exchange.responseHeaders.set("Location", it) }
-            exchange.sendResponseHeaders(redirect.first, -1)
-            exchange.close()
-        }
         // Followed, these would fail to connect and say so instead.
         for (status in listOf(308, 302)) {
             redirect = status to "$gone/api/auth/sign-in/email"

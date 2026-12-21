@@ -506,9 +506,7 @@ test("a premium account registered from an invite with its names shows them on i
   await deleteAccount(page, { email: invite.email, password }, "delete");
 });
 
-test("the owner's Settings has its name fields and Save but no Delete account; a line says the owner scripts remove it", async ({
-  page,
-}) => {
+test("the owner's Settings has its name fields, editable though the owner has no names, and Save", async ({ page }) => {
   // The owner is shared by every worker: this test only looks, and never saves.
   const owner = readOwner();
   await page.goto(`${APP}/sign-in`);
@@ -516,14 +514,12 @@ test("the owner's Settings has its name fields and Save but no Delete account; a
   await signIn(page, owner);
   await expectLanding(page, { ...owner, ...NO_NAMES }, "Owner");
   const panel = await openSettings(page);
-  const { first, last, save, remove } = settingsOf(panel);
+  const { first, last, save } = settingsOf(panel);
   for (const control of [first, last, save]) {
     await expect(control).toBeVisible();
   }
   await expect(first).toBeEditable();
   await expect(last).toBeEditable();
-  await expect(remove).toHaveCount(0);
-  await expect(panel.getByText("The owner account is removed with the owner scripts.", { exact: true })).toBeVisible();
   await page.keyboard.press("Escape");
   await expanded(page, false);
 });

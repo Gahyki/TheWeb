@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -132,6 +133,73 @@ test("each Start Postgres step pulls the image it runs with three tries, 20 s ap
         await rm(work, { recursive: true, force: true });
       }
     }
+  }
+});
+
+test("the UI jobs copy a cached .deb into apt's archive folder only if apt's index lists its sha256, and cache what apt then holds", async () => {
+  const ci = await readFile(new URL("ci.yml", dir), "utf8");
+  const steps = stepsOf(jobOf(ci, "ui-tests-group"));
+  const cacheAt = steps.findIndex((step) => step.startsWith("name: Cache Playwright's system packages\n"));
+  const installAt = steps.findIndex((step) => /^ {10}npx playwright install chromium --with-deps$/m.test(step));
+  assert.ok(cacheAt >= 0 && installAt > cacheAt, "the cache step comes before the install");
+  assert.equal(usesOf(steps[cacheAt]), "actions/cache");
+  const inputs = withOf(steps[cacheAt])?.match(/^ {10}path: ~\/(\S+)\n {10}key: (.+)\n {10}restore-keys: (.+)\n$/);
+  assert.ok(inputs, steps[cacheAt]);
+  const [, path, key, restore] = inputs;
+  assert.ok(key.startsWith(restore) && key.length > restore.length, `${restore} is a prefix of ${key}`);
+  const script = steps[installAt].match(/^ {8}run: \|\n((?: {10}.*\n)+)/m)?.[1].replace(/^ {10}/gm, "") ?? "";
+  assert.ok(script.includes("/var/cache/apt/archives"), script);
+  const work = await mkdtemp(join(tmpdir(), "playwright-debs-"));
+  try {
+    const home = join(work, "home");
+    const cached = join(home, path);
+    const archives = join(work, "archives");
+    await mkdir(cached, { recursive: true });
+    await mkdir(archives);
+    await mkdir(join(work, "bin"));
+    await mkdir(join(work, "mirror"));
+    const sha256 = (body: string) => createHash("sha256").update(body).digest("hex");
+    // The mirror's files under the names apt gives them (an epoch's colon as %3a), each listed in apt's index with its sha256.
+    const mirror = {
+      "fonts-kept_1%3a2.0-1_all.deb": ["fonts-kept:all=1:2.0-1", "kept\n"],
+      "libchanged_3.1-2_amd64.deb": ["libchanged:amd64=3.1-2", "changed\n"],
+      "libnew_1.4-1_amd64.deb": ["libnew:amd64=1.4-1", "new 1.4-1\n"],
+      "libold_1.0-2_amd64.deb": ["libold:amd64=1.0-2", "old 1.0-2\n"],
+    };
+    for (const [name, [, body]] of Object.entries(mirror)) await writeFile(join(work, "mirror", name), body);
+    await writeFile(join(work, "index"), Object.values(mirror).map(([id, body]) => `${id} ${sha256(body)}\n`).join(""));
+    // Restored: an intact file, one changed in place with its size kept, and a version the index no longer lists.
+    await writeFile(join(cached, "fonts-kept_1%3a2.0-1_all.deb"), "kept\n");
+    await writeFile(join(cached, "libchanged_3.1-2_amd64.deb"), "chanGed\n");
+    await writeFile(join(cached, "libold_1.0-1_amd64.deb"), "old 1.0-1\n");
+    const stubs = {
+      sudo: '#!/bin/sh\nexec "$@"\n',
+      "apt-get": '#!/bin/sh\necho "apt-get $*" >> "$WORK/calls"\n',
+      "apt-cache": '#!/bin/sh\necho "apt-cache $*" >> "$WORK/calls"\nwhile read -r id sha; do [ "$id" = "$2" ] && echo "SHA256: $sha"; done < "$WORK/index"\n',
+      // apt reuses what its archive folder holds and fetches the rest from the mirror.
+      npx: '#!/bin/sh\necho "npx $*" >> "$WORK/calls"\nls "$ARCHIVES" > "$WORK/reused"\ncd "$WORK/mirror" && for file in *; do [ -e "$ARCHIVES/$file" ] || cp "$file" "$ARCHIVES/"; done\n',
+    };
+    for (const [name, body] of Object.entries(stubs)) await writeFile(join(work, "bin", name), body, { mode: 0o755 });
+    // As GitHub runs a step's script, with apt's archive folder moved into the temporary directory.
+    const { status, stderr } = spawnSync("bash", ["-e", "-c", script.replaceAll("/var/cache/apt/archives", archives)], {
+      cwd: work,
+      encoding: "utf8",
+      env: { ...process.env, HOME: home, WORK: work, ARCHIVES: archives, PATH: `${join(work, "bin")}:${process.env.PATH}` },
+    });
+    assert.equal(status, 0, stderr);
+    const lines = async (file: string) => (await readFile(join(work, file), "utf8")).split("\n").filter(Boolean);
+    const calls = await lines("calls");
+    const update = calls.indexOf("apt-get update -qq");
+    const checks = calls.flatMap((call, at) => (call.startsWith("apt-cache show ") ? [at] : []));
+    const install = calls.indexOf("npx playwright install chromium --with-deps");
+    // The index is fresh before the check, and each file is checked before the install.
+    assert.ok(update >= 0 && checks.length === 3 && checks.every((at) => update < at && at < install), calls.join("\n"));
+    assert.deepEqual(await lines("reused"), ["fonts-kept_1%3a2.0-1_all.deb"]);
+    // The cache ends up with what apt held after the install: the kept file and the mirror's copies, nothing restored that it dropped.
+    const saved = Object.fromEntries(await Promise.all((await readdir(cached)).map(async (name) => [name, await readFile(join(cached, name), "utf8")])));
+    assert.deepEqual(saved, Object.fromEntries(Object.entries(mirror).map(([name, [, body]]) => [name, body])));
+  } finally {
+    await rm(work, { recursive: true, force: true });
   }
 });
 

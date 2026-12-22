@@ -191,13 +191,23 @@ jobs:
           path: ~/.cache/playwright-debs
           key: playwright-debs-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
           restore-keys: playwright-debs-${{ runner.os }}-
-      # apt takes a restored file of the right size as downloaded; autoclean drops versions the archive no longer lists.
+      # apt takes a file of the right size in its archive folder as downloaded, so a restored one goes in only if its sha256 is the one
+      # apt's index lists for the package, version and architecture its name gives. What apt then holds is what the cache saves.
       - name: Install Chromium and its system packages
         run: |
           mkdir -p ~/.cache/playwright-debs
-          sudo find ~/.cache/playwright-debs -name '*.deb' -exec cp -t /var/cache/apt/archives {} +
+          sudo apt-get update -qq
+          for deb in ~/.cache/playwright-debs/*.deb; do
+            [ -f "$deb" ] || continue
+            IFS=_ read -r package version arch <<< "$(basename "$deb" .deb)"
+            sha=$(sha256sum "$deb" | cut -d ' ' -f 1)
+            if apt-cache show "$package:$arch=${version//%3a/:}" 2>/dev/null | grep -qx "SHA256: $sha"; then
+              sudo cp "$deb" /var/cache/apt/archives/
+            else
+              echo "Dropped $(basename "$deb"): not the file apt's index lists"
+            fi
+          done
           npx playwright install chromium --with-deps
-          sudo apt-get autoclean -qq
           find ~/.cache/playwright-debs -name '*.deb' -delete
           find /var/cache/apt/archives -maxdepth 1 -name '*.deb' -exec cp -t ~/.cache/playwright-debs {} +
       - run: npm run test:ui

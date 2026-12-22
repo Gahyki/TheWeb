@@ -99,10 +99,10 @@ class OidcContextTest {
                     """{"issuer":"$issuer","authorization_endpoint":"$issuer/authorize","token_endpoint":"$issuer/token",""" +
                         """"userinfo_endpoint":"$issuer/userinfo","jwks_uri":"$issuer/jwks","revocation_endpoint":"$issuer/revoke",""" +
                         """"response_types_supported":["code"],"response_modes_supported":["query"],"grant_types_supported":["authorization_code","refresh_token"],""" +
-                        """"subject_types_supported":["public"],"id_token_signing_alg_values_supported":["RS256"],"scopes_supported":["openid","email"],""" +
+                        """"subject_types_supported":["public"],"id_token_signing_alg_values_supported":["RS256"],"scopes_supported":["openid","email","profile"],""" +
                         """"token_endpoint_auth_methods_supported":["client_secret_basic"],"revocation_endpoint_auth_methods_supported":["client_secret_basic"],""" +
                         """"code_challenge_methods_supported":["S256"],""" +
-                        """"claims_supported":["iss","sub","aud","iat","exp","auth_time","nonce","email","email_verified","role"],""" +
+                        """"claims_supported":["iss","sub","aud","iat","exp","auth_time","nonce","email","email_verified","given_name","family_name","role"],""" +
                         """"authorization_response_iss_parameter_supported":true,"request_parameter_supported":false,"request_uri_parameter_supported":false}""",
                 )
                 assertThat(app.client().get("/api/oauth2/jwks").status).isEqualTo(200)

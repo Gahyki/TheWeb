@@ -3,6 +3,7 @@ package com.gahyki.theweb.oidc
 import com.gahyki.theweb.account.Account
 import com.gahyki.theweb.account.AccountCheck
 import com.gahyki.theweb.account.AccountResult
+import com.gahyki.theweb.account.OwnAccountRows
 import com.gahyki.theweb.config.Logs
 import com.gahyki.theweb.config.OidcClient
 import com.gahyki.theweb.config.OidcSettings
@@ -40,10 +41,11 @@ class Outcome(val reply: Reply, val code: String? = null, val client: String? = 
 /** The session check failed; it has logged why. */
 class SessionUnavailable : RuntimeException("Session check failed.")
 
-/** What the OpenID Connect routes share: client authentication, the limits, the sign-in log and OAuth's answers. */
+/** What the OpenID Connect routes share: client authentication, the limits, the names, the sign-in log and OAuth's answers. */
 class OidcKit(
     val settings: Settings,
     val accounts: AccountCheck,
+    private val own: OwnAccountRows,
     val rows: OidcRows,
     private val sink: AuthEventSink,
     private val limiter: PerIpLimiter,
@@ -140,6 +142,15 @@ class OidcKit(
         is AccountResult.Allowed -> checked.account.takeIf { it.id == userId }
         AccountResult.Refused.UNAVAILABLE -> throw SessionUnavailable()
         else -> null
+    }
+
+    /** With the profile scope, given_name and family_name, read afresh, once the account has set both; else none. */
+    fun profileClaims(scope: String, account: Account): Map<String, String> {
+        if (!Scopes.hasProfile(scope)) return emptyMap()
+        val names = own.names(account.id) ?: return emptyMap()
+        val first = names.firstName ?: return emptyMap()
+        val last = names.lastName ?: return emptyMap()
+        return linkedMapOf("given_name" to first, "family_name" to last)
     }
 
     companion object {

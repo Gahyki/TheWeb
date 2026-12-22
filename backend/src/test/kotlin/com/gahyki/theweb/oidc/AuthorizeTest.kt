@@ -60,11 +60,30 @@ class AuthorizeTest {
         val row = database.jdbc.sql(
             """select "clientId", "redirectUri", "scope", "nonce", "codeChallenge", "userId", "codeHash" from "oidcCode" where "sessionId" = ?""",
         ).param(who.sessionId).query { r, _ -> (1..7).map { r.getString(it) } }.single()
-        assertThat(row).containsExactly(ARCHIVE, redirectOf(ARCHIVE), "openid email", "n-1", pkce.challenge, who.id, OidcRows.hash(OidcRows.CODE, back["code"]!!))
+        assertThat(row).containsExactly(ARCHIVE, redirectOf(ARCHIVE), "openid email profile", "n-1", pkce.challenge, who.id, OidcRows.hash(OidcRows.CODE, back["code"]!!))
         val event = sink.events.single()
         assertThat(event.path).isEqualTo("/oauth2/authorize?client_id=archive")
         assertThat(listOf(event.status, event.code, event.account, event.ip, event.userAgent, event.kind))
             .containsExactly(302, null, Role.PREMIUM, "203.0.113.7", OidcHarness.USER_AGENT, EventKind.OWN)
+    }
+
+    @Test
+    fun `the code's scope is openid, then email and profile when asked for, in that order, and any other scope is dropped`() {
+        val who = harness.signedIn()
+        val cases = mapOf(
+            "openid" to "openid",
+            "openid email" to "openid email",
+            "openid profile" to "openid profile",
+            "profile email openid" to "openid email profile",
+            "openid offline_access profile phone" to "openid profile",
+            "address email openid profile email" to "openid email profile",
+        )
+        for ((asked, granted) in cases) {
+            val back = harness.redirected(harness.authorize(harness.params(scope = asked), who.cookie))
+            val stored = database.jdbc.sql("""select "scope" from "oidcCode" where "codeHash" = ?""")
+                .param(OidcRows.hash(OidcRows.CODE, back.getValue("code"))).query(String::class.java).single()
+            assertThat(stored).`as`(asked).isEqualTo(granted)
+        }
     }
 
     @Test
@@ -160,10 +179,10 @@ class AuthorizeTest {
     fun `signed out, the browser goes to the sign-in page with the checked request alone, and coming back signed in gives a code`() {
         harness.app.database.reset()
         val pkce = harness.pkce()
-        val params = listOf("ui_locales" to "en") + harness.params(ARCHIVE, pkce, scope = "email profile openid", state = "a/b&c", nonce = "n=1") + ("login_hint" to "x")
+        val params = listOf("ui_locales" to "en") + harness.params(ARCHIVE, pkce, scope = "email phone profile openid", state = "a/b&c", nonce = "n=1") + ("login_hint" to "x")
         val answer = harness.authorize(params)
         assertThat(answer.status).isEqualTo(302)
-        val expected = "response_type=code&client_id=archive&redirect_uri=https%3A%2F%2Frp.example%2Farchive%2Fcallback&scope=openid%20email" +
+        val expected = "response_type=code&client_id=archive&redirect_uri=https%3A%2F%2Frp.example%2Farchive%2Fcallback&scope=openid%20email%20profile" +
             "&state=a%2Fb%26c&nonce=n%3D1&code_challenge=${pkce.challenge}&code_challenge_method=S256"
         assertThat(answer.header("location")).isEqualTo("/sign-in#continue=$expected")
         assertThat(expected).matches("[A-Za-z0-9._~%&=-]{1,6144}")

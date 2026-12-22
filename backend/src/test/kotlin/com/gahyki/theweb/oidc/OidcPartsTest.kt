@@ -43,7 +43,7 @@ class OidcPartsTest {
     fun `the longest checked request still fits the sign-in page's cap`() {
         val client = OidcClient("a".repeat(32), emptyList(), emptyList())
         val worst = "%".repeat(512)
-        val request = AuthorizeRequest(client, "https://" + "%".repeat(504), "openid email", worst, worst, "a".repeat(128))
+        val request = AuthorizeRequest(client, "https://" + "%".repeat(504), Scopes.granted(Scopes.SUPPORTED), worst, worst, "a".repeat(128))
         assertThat(request.canonical().length).isLessThanOrEqualTo(AuthorizeRoute.MAX_CONTINUE)
     }
 
@@ -94,6 +94,8 @@ class OidcPartsTest {
         for (bad in listOf("", " openid", "openid ", "openid  email", "openid\temail", "openid \"x\"")) assertThat(Scopes.parse(bad)).`as`(bad).isNull()
         assertThat(Scopes.hasEmail("openid email")).isTrue()
         assertThat(Scopes.hasEmail("openid emails")).isFalse()
+        assertThat(Scopes.hasProfile("openid email profile")).isTrue()
+        assertThat(Scopes.hasProfile("openid profiles")).isFalse()
         assertThat(AuthorizeRoute.isShortVisible("~".repeat(512))).isTrue()
         for (bad in listOf("", "a".repeat(513), "a b", "é")) assertThat(AuthorizeRoute.isShortVisible(bad)).`as`(bad).isFalse()
     }

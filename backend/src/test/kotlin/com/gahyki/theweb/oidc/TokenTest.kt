@@ -54,6 +54,11 @@ class TokenTest {
 
     private fun endSession(who: OidcHarness.Person) = database.jdbc.sql("""delete from "session" where "id" = ?""").param(who.sessionId).update()
 
+    private fun setNames(who: OidcHarness.Person, first: String?, last: String?) =
+        database.jdbc.sql("""update "user" set "firstName" = ?, "lastName" = ? where "id" = ?""").params(listOf(first, last, who.id)).update()
+
+    private fun claimsOf(tokens: OidcHarness.Tokens) = OidcHarness.readJwt(tokens.idToken!!, key).claims
+
     @Test
     fun `the code grant answers Bearer tokens and an ID token signed with the JWKS key, with no-store and Pragma`() {
         val who = harness.signedIn("premium")
@@ -327,6 +332,103 @@ class TokenTest {
         val openid = harness.issue(who, OTHER, "openid")
         assertThat(harness.userinfo(openid.access).text).isEqualTo("""{"sub":"${who.id}","role":"premium"}""")
         assertThat(sink.events.filter { it.status == 200 }).isEmpty()
+    }
+
+    @Test
+    fun `with the profile scope the ID token and userinfo carry given_name and family_name before the role, once the account has set both`() {
+        val who = harness.signedIn("premium")
+        // A name may hold any printable ASCII, so these need JSON's escapes.
+        setNames(who, "Zoë \"Zo\"", "O'Brien\\Smith")
+        val tokens = harness.issue(who, scope = "openid email profile")
+        assertThat(tokens.body["scope"]).isEqualTo(JsonString("openid email profile"))
+        val jwt = OidcHarness.readJwt(tokens.idToken!!, key)
+        assertThat(jwt.signatureValid).isTrue()
+        assertThat(jwt.claims.fields.keys)
+            .containsExactly("iss", "sub", "aud", "iat", "exp", "auth_time", "nonce", "email", "email_verified", "given_name", "family_name", "role")
+        assertThat(listOf(jwt.claims["given_name"], jwt.claims["family_name"])).containsExactly(JsonString("Zoë \"Zo\""), JsonString("O'Brien\\Smith"))
+        val info = harness.userinfo(tokens.access).json() as JsonObject
+        assertThat(info.fields.keys).containsExactly("sub", "email", "email_verified", "given_name", "family_name", "role")
+        assertThat(listOf(info["given_name"], info["family_name"])).containsExactly(JsonString("Zoë \"Zo\""), JsonString("O'Brien\\Smith"))
+        // profile without email gives the names alone.
+        val namesOnly = harness.issue(who, OTHER, "openid profile")
+        assertThat(claimsOf(namesOnly).fields.keys).containsExactly("iss", "sub", "aud", "iat", "exp", "auth_time", "nonce", "given_name", "family_name", "role")
+        assertThat(harness.userinfo(namesOnly.access).text).isEqualTo("""{"sub":"${who.id}","given_name":"Zoë \"Zo\"","family_name":"O'Brien\\Smith","role":"premium"}""")
+    }
+
+    @Test
+    fun `without the profile scope, or while the account lacks either name, no name claim is sent`() {
+        val who = harness.signedIn("member")
+        val plain = listOf("iss", "sub", "aud", "iat", "exp", "auth_time", "nonce", "email", "email_verified", "role")
+        val plainInfo = """{"sub":"${who.id}","email":"${who.email}","email_verified":true,"role":"member"}"""
+        setNames(who, "Ada", "Lovelace")
+        val noProfile = harness.issue(who)
+        assertThat(claimsOf(noProfile).fields.keys).containsExactlyElementsOf(plain)
+        assertThat(harness.userinfo(noProfile.access).text).isEqualTo(plainInfo)
+        for ((first, last) in listOf(null to null, "Ada" to null, null to "Lovelace")) {
+            setNames(who, first, last)
+            val tokens = harness.issue(who, scope = "openid email profile")
+            assertThat(claimsOf(tokens).fields.keys).`as`("$first $last").containsExactlyElementsOf(plain)
+            assertThat(harness.userinfo(tokens.access).text).`as`("$first $last").isEqualTo(plainInfo)
+        }
+    }
+
+    @Test
+    fun `the names are read afresh at the code exchange and at each userinfo call, and a refresh keeps the profile scope`() {
+        val who = harness.signedIn()
+        setNames(who, "Ada", "Lovelace")
+        val started = harness.code(who, scope = "openid email profile")
+        setNames(who, "Augusta", "King")
+        val tokens = harness.tokensOf(harness.exchange(started))
+        assertThat(listOf(claimsOf(tokens)["given_name"], claimsOf(tokens)["family_name"])).containsExactly(JsonString("Augusta"), JsonString("King"))
+        setNames(who, "Ada", "Byron")
+        assertThat(harness.userinfo(tokens.access).text).contains(""""given_name":"Ada","family_name":"Byron",""")
+        setNames(who, "Ada", null)
+        assertThat(harness.userinfo(tokens.access).text).doesNotContain("given_name").doesNotContain("family_name")
+        setNames(who, "Ada", "Lovelace")
+        assertRefused(harness.refresh(tokens.refresh, scope = "openid email"), 400, "invalid_scope")
+        val next = harness.tokensOf(harness.refresh(tokens.refresh, scope = "profile email openid"))
+        assertThat(next.body["scope"]).isEqualTo(JsonString("openid email profile"))
+        assertThat(next.idToken).isNull()
+        assertThat(harness.userinfo(next.access).text).contains(""""given_name":"Ada","family_name":"Lovelace",""")
+    }
+
+    @Test
+    fun `a name read that fails answers 503 with the profile scope alone and changes nothing, so the code works afterwards`() {
+        val who = harness.signedIn()
+        setNames(who, "Ada", "Lovelace")
+        val withProfile = harness.code(who, scope = "openid email profile")
+        val withoutProfile = harness.code(who)
+        val live = harness.issue(who, scope = "openid email profile")
+        val plain = harness.issue(who)
+        database.jdbc.sql("""alter table "user" rename column "firstName" to "firstNameGone"""").update()
+        try {
+            assertRefused(harness.exchange(withProfile), 503, OidcKit.UNAVAILABLE)
+            assertRefused(harness.userinfo(live.access), 503, OidcKit.UNAVAILABLE)
+            // Without it the names are never read.
+            assertThat(harness.exchange(withoutProfile).status).isEqualTo(200)
+            assertThat(harness.userinfo(plain.access).status).isEqualTo(200)
+        } finally {
+            database.jdbc.sql("""alter table "user" rename column "firstNameGone" to "firstName"""").update()
+        }
+        assertThat(claimsOf(harness.tokensOf(harness.exchange(withProfile)))["given_name"]).isEqualTo(JsonString("Ada"))
+        assertThat(harness.userinfo(live.access).text).contains(""""given_name":"Ada","family_name":"Lovelace",""")
+    }
+
+    @Test
+    fun `the names are read only once the session check lets the account in, so a refused account gets its usual refusal`() {
+        val who = harness.signedIn()
+        setNames(who, "Ada", "Lovelace")
+        val started = harness.code(who, scope = "openid email profile")
+        val live = harness.issue(who, scope = "openid email profile")
+        setRole(who, "owner")
+        // A name read now would fail, and answer 503.
+        database.jdbc.sql("""alter table "user" rename column "firstName" to "firstNameGone"""").update()
+        try {
+            assertRefused(harness.exchange(started), 400, "invalid_grant")
+            assertThat(harness.userinfo(live.access).status).isEqualTo(401)
+        } finally {
+            database.jdbc.sql("""alter table "user" rename column "firstNameGone" to "firstName"""").update()
+        }
     }
 
     @Test

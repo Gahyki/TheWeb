@@ -64,10 +64,17 @@ jobs:
       - name: Start Postgres
         timeout-minutes: 3
         run: |
+          # Docker Hub has failed a single request (a 502 on 12-13): the pull gets three tries, 20 s apart.
+          for attempt in 1 2 3; do
+            docker pull -q postgres:17-alpine && break
+            [ "$attempt" -lt 3 ] || exit 1
+            echo "docker pull failed (try $attempt of 3); trying again in 20 s"
+            sleep 20
+          done
           POSTGRES_PASSWORD=$(openssl rand -hex 16)
           export POSTGRES_PASSWORD
           echo "::add-mask::$POSTGRES_PASSWORD"
-          docker run --rm -d --name postgres -e POSTGRES_PASSWORD -p 127.0.0.1:5432:5432 postgres:17-alpine
+          docker run --pull=never --rm -d --name postgres -e POSTGRES_PASSWORD -p 127.0.0.1:5432:5432 postgres:17-alpine
           until docker exec postgres pg_isready -h 127.0.0.1 -U postgres -q; do sleep 1; done
           echo "TEST_DATABASE_URL=postgres://postgres:$POSTGRES_PASSWORD@127.0.0.1:5432/postgres" >> "$GITHUB_ENV"
       - run: backend/gradlew -p backend --no-daemon check
@@ -159,10 +166,17 @@ jobs:
         if: matrix.group == 'app-host'
         timeout-minutes: 3
         run: |
+          # Docker Hub has failed a single request (a 502 on 12-13): the pull gets three tries, 20 s apart.
+          for attempt in 1 2 3; do
+            docker pull -q postgres:17-alpine && break
+            [ "$attempt" -lt 3 ] || exit 1
+            echo "docker pull failed (try $attempt of 3); trying again in 20 s"
+            sleep 20
+          done
           POSTGRES_PASSWORD=$(openssl rand -hex 16)
           export POSTGRES_PASSWORD
           echo "::add-mask::$POSTGRES_PASSWORD"
-          docker run --rm -d --name postgres -e POSTGRES_PASSWORD -p 127.0.0.1:5432:5432 postgres:17-alpine
+          docker run --pull=never --rm -d --name postgres -e POSTGRES_PASSWORD -p 127.0.0.1:5432:5432 postgres:17-alpine
           until docker exec postgres pg_isready -h 127.0.0.1 -U postgres -q; do sleep 1; done
           echo "TEST_DATABASE_URL=postgres://postgres:$POSTGRES_PASSWORD@127.0.0.1:5432/postgres" >> "$GITHUB_ENV"
       - name: Cache Playwright browsers
@@ -170,7 +184,33 @@ jobs:
         with:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
-      - run: npx playwright install chromium --with-deps
+      # The system packages Playwright installs, fonts mostly: the Ubuntu mirror has sent them at 50 kB/s, 12 of the job's 15 minutes.
+      - name: Cache Playwright's system packages
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/playwright-debs
+          key: playwright-debs-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+          restore-keys: playwright-debs-${{ runner.os }}-
+      # apt takes a file of the right size in its archive folder as downloaded, so a restored one goes in only if its sha256 is the one
+      # apt's index lists for the package and version its name gives (the runner's amd64v3 files are amd64 in the index). What apt
+      # then holds is what the cache saves.
+      - name: Install Chromium and its system packages
+        run: |
+          mkdir -p ~/.cache/playwright-debs
+          sudo apt-get update -qq
+          for deb in ~/.cache/playwright-debs/*.deb; do
+            [ -f "$deb" ] || continue
+            IFS=_ read -r package version _ <<< "$(basename "$deb" .deb)"
+            sha=$(sha256sum "$deb" | cut -d ' ' -f 1)
+            if apt-cache show "$package=${version//%3a/:}" 2>/dev/null | grep -qx "SHA256: $sha"; then
+              sudo cp "$deb" /var/cache/apt/archives/
+            else
+              echo "Dropped $(basename "$deb"): not the file apt's index lists"
+            fi
+          done
+          npx playwright install chromium --with-deps
+          find ~/.cache/playwright-debs -name '*.deb' -delete
+          find /var/cache/apt/archives -maxdepth 1 -name '*.deb' -exec cp -t ~/.cache/playwright-debs {} +
       - run: npm run test:ui
       - name: Upload Playwright report on failure
         if: failure()
@@ -263,10 +303,17 @@ jobs:
       - name: Start Postgres
         timeout-minutes: 3
         run: |
+          # Docker Hub has failed a single request (a 502 on 12-13): the pull gets three tries, 20 s apart.
+          for attempt in 1 2 3; do
+            docker pull -q postgres:17-alpine && break
+            [ "$attempt" -lt 3 ] || exit 1
+            echo "docker pull failed (try $attempt of 3); trying again in 20 s"
+            sleep 20
+          done
           POSTGRES_PASSWORD=$(openssl rand -hex 16)
           export POSTGRES_PASSWORD
           echo "::add-mask::$POSTGRES_PASSWORD"
-          docker run --rm -d --name postgres -e POSTGRES_PASSWORD -p 127.0.0.1:5432:5432 postgres:17-alpine
+          docker run --pull=never --rm -d --name postgres -e POSTGRES_PASSWORD -p 127.0.0.1:5432:5432 postgres:17-alpine
           until docker exec postgres pg_isready -h 127.0.0.1 -U postgres -q; do sleep 1; done
           echo "TEST_DATABASE_URL=postgres://postgres:$POSTGRES_PASSWORD@127.0.0.1:5432/postgres" >> "$GITHUB_ENV"
       # The fixture passes the app's settings in its environment; docker takes each by name. LANG

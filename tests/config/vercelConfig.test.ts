@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
-import { readdir, readFile } from "node:fs/promises";
-import { resolve } from "node:path";
+import { spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { resolveConfig } from "vite";
@@ -292,6 +295,10 @@ async function dockerStages() {
   return stages;
 }
 
+/** Whether a native-stage instruction is the RUN of Gradle's help on the build's own files, with no RUN flag (a mount would read the checkout). */
+const isHelpStep = (line: string) =>
+  /^RUN for attempt in 1 2 3; do\s+backend\/gradlew -p backend --no-daemon --console=plain --info help > help\.log 2>&1 && break;\s/.test(line);
+
 test("on Vercel, where only PORT comes from the project, the image itself runs as nonroot on every interface", async () => {
   const final = (await dockerStages()).at(-1);
   assert.equal(final?.name, "");
@@ -316,7 +323,7 @@ test("native-image runs under a UTF-8 locale, which fixes how the executable dec
 test("the native stage runs Gradle on its own files before it copies the sources, so a source change keeps that layer", async () => {
   const native = (await dockerStages()).find((stage) => stage.name === "native");
   assert.ok(native);
-  const help = native.lines.findIndex((line) => /^RUN backend\/gradlew -p backend --no-daemon --console=plain help(?: |$)/.test(line));
+  const help = native.lines.findIndex(isHelpStep);
   const sources = native.lines.indexOf("COPY backend ./backend");
   assert.ok(help > 0 && sources > help, native.lines.join("\n"));
   // Any step that reads the checkout (ADD, a bind mount) before help would tie that layer to the sources.
@@ -332,11 +339,97 @@ test("nativeCompile starts with no project cache, so it hashes and verifies ever
   const native = (await dockerStages()).find((stage) => stage.name === "native");
   assert.ok(native);
   // help's backend/.gradle keeps the hashes it checked, reused for a file whose size and mtime stay; it goes in help's own step.
-  const help = native.lines.filter((line) => /^RUN backend\/gradlew -p backend --no-daemon --console=plain help(?: |$)/.test(line));
-  assert.deepEqual(help, ["RUN backend/gradlew -p backend --no-daemon --console=plain help && rm -rf backend/.gradle backend/build"]);
+  const help = native.lines.filter(isHelpStep);
+  assert.equal(help.length, 1, help.join("\n"));
+  assert.ok(help[0].endsWith(" && rm -rf backend/.gradle backend/build help.log"), help[0]);
   // And COPY backend ./backend can't bring the checkout's in.
   const ignored = (await read(".dockerignore")).split("\n");
   assert.ok(ignored.includes("**/.gradle") && ignored.includes("backend/build"), ignored.join("\n"));
+});
+
+test("help, the build's first fetch from Maven Central, gets three tries, and its step fails if all three fail", async () => {
+  const native = (await dockerStages()).find((stage) => stage.name === "native");
+  const step = native?.lines.find(isHelpStep);
+  assert.ok(step);
+  const script = step.slice("RUN ".length);
+  // --info lines: a 404, as each plugin marker's jar gives on every try; the causes a failed try has; and those a retried fetch leaves.
+  const missing = "Resource missing. [HTTP GET: https://repo.maven.apache.org/maven2/marker.jar]\n";
+  const causes = [
+    "Failed to get resource: GET. [HTTP 503: https://repo.maven.apache.org/maven2/marker.pom)]",
+    "I/O exception (java.net.SocketException) caught when processing request to {s}->https://repo.maven.apache.org:443: Connection reset",
+    'Exception in thread "main" java.net.SocketTimeoutException: Read timed out',
+    "",
+  ].join("\n");
+  const retried = [
+    "I/O exception (java.net.SocketException) caught when processing request to {s}->https://repo.maven.apache.org:443: Connection reset",
+    "Failed to get resource: GET. [HTTP 429: https://repo.maven.apache.org/maven2/marker.pom)]",
+    "",
+  ].join("\n");
+  for (const [failures, rescued] of [[0, ""], [0, retried], [2, retried], [3, ""]] as const) {
+    const dir = await mkdtemp(join(tmpdir(), "help-step-"));
+    try {
+      await mkdir(join(dir, "backend"));
+      await mkdir(join(dir, "bin"));
+      // A gradlew that fails its first runs and leaves a project cache each time, as Gradle does, with those lines among its other --info
+      // lines; sleep notes its wait and returns.
+      const gradlew = [
+        "#!/bin/sh",
+        "mkdir -p backend/.gradle",
+        'echo "$*" >> runs',
+        "echo 'Caching disabled for task'",
+        "cat missing",
+        "left=$(cat left)",
+        '[ "$left" -eq 0 ] && cat rescued && echo "BUILD SUCCESSFUL" && exit 0',
+        "echo $((left - 1)) > left",
+        "cat causes",
+        "printf '* What went wrong:\\nPlugin was not found\\n\\n* Try:\\n> Run with --stacktrace\\n\\nBUILD FAILED\\n'",
+        "exit 1",
+        "",
+      ].join("\n");
+      await writeFile(join(dir, "backend/gradlew"), gradlew, { mode: 0o755 });
+      await writeFile(join(dir, "bin/sleep"), '#!/bin/sh\necho "$1" >> sleeps\n', { mode: 0o755 });
+      await writeFile(join(dir, "left"), `${failures}\n`);
+      await writeFile(join(dir, "missing"), missing);
+      await writeFile(join(dir, "causes"), causes);
+      await writeFile(join(dir, "rescued"), rescued);
+      const { status, stdout } = spawnSync("sh", ["-c", script], {
+        cwd: dir,
+        encoding: "utf8",
+        env: { ...process.env, PATH: `${join(dir, "bin")}:${process.env.PATH}` },
+      });
+      const runs = (await readFile(join(dir, "runs"), "utf8")).split("\n").filter(Boolean);
+      assert.ok(runs.every((args) => args.split(" ").includes("--info")), runs.join("\n"));
+      const sleeps = existsSync(join(dir, "sleeps")) ? (await readFile(join(dir, "sleeps"), "utf8")).split("\n").filter(Boolean) : [];
+      const cacheLeft = existsSync(join(dir, "backend/.gradle"));
+      const logLeft = existsSync(join(dir, "help.log"));
+      // Each failed try prints its 404s, its causes and Gradle's error, and no other line of its log; the passing try prints only what
+      // Gradle's retries rescued.
+      const failed = `${missing}${causes}* What went wrong:\nPlugin was not found\n\n* Try:\n`;
+      const retry = (attempt: number) => `help failed (try ${attempt} of 3); trying again in 20 s\n`;
+      const expected =
+        failures < 3
+          ? {
+              status: 0,
+              runs: failures + 1,
+              sleeps: Array(failures).fill("20"),
+              cacheLeft: false,
+              logLeft: false,
+              stdout: [1, 2].slice(0, failures).map((attempt) => failed + retry(attempt)).join("") + rescued,
+            }
+          : { status: 1, runs: 3, sleeps: ["20", "20"], cacheLeft: true, logLeft: true, stdout: failed + retry(1) + failed + retry(2) + failed };
+      assert.deepEqual({ status, runs: runs.length, sleeps, cacheLeft, logLeft, stdout }, expected, `${failures} failures, ${rescued ? "a" : "no"} rescued fetch`);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  }
+});
+
+test("every backend build, the image's help included, retries a fetch's connection failure for about a minute, not Gradle's 3 s", async () => {
+  // Internal names Gradle 9.9.4 reads; no test runs Gradle, so a Gradle update needs them checked by hand.
+  const properties = (await read("backend/gradle.properties")).split("\n");
+  for (const setting of ["systemProp.org.gradle.internal.repository.max.tentatives=6", "systemProp.org.gradle.internal.repository.initial.backoff=2000"]) {
+    assert.ok(properties.includes(setting), setting);
+  }
 });
 
 test("web's build command writes the files the build directory names", async () => {

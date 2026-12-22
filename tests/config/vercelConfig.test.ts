@@ -356,19 +356,23 @@ test("help, the build's first fetch from Maven Central, gets three tries, and it
     try {
       await mkdir(join(dir, "backend"));
       await mkdir(join(dir, "bin"));
-      // A gradlew that fails its first runs and leaves a project cache each time, as Gradle does; sleep returns at once.
+      // A gradlew that fails its first runs and leaves a project cache each time, as Gradle does; sleep notes its wait and returns.
       const gradlew = '#!/bin/sh\nmkdir -p backend/.gradle\necho run >> runs\nleft=$(cat left)\n[ "$left" -eq 0 ] && exit 0\necho $((left - 1)) > left\nexit 1\n';
       await writeFile(join(dir, "backend/gradlew"), gradlew, { mode: 0o755 });
-      await writeFile(join(dir, "bin/sleep"), "#!/bin/sh\n", { mode: 0o755 });
+      await writeFile(join(dir, "bin/sleep"), '#!/bin/sh\necho "$1" >> sleeps\n', { mode: 0o755 });
       await writeFile(join(dir, "left"), `${failures}\n`);
       const { status } = spawnSync("sh", ["-c", script], {
         cwd: dir,
         env: { ...process.env, PATH: `${join(dir, "bin")}:${process.env.PATH}` },
       });
       const runs = (await readFile(join(dir, "runs"), "utf8")).split("\n").filter(Boolean).length;
+      const sleeps = existsSync(join(dir, "sleeps")) ? (await readFile(join(dir, "sleeps"), "utf8")).split("\n").filter(Boolean) : [];
       const cacheLeft = existsSync(join(dir, "backend/.gradle"));
-      const expected = failures < 3 ? { status: 0, runs: failures + 1, cacheLeft: false } : { status: 1, runs: 3, cacheLeft: true };
-      assert.deepEqual({ status, runs, cacheLeft }, expected, `${failures} failures`);
+      const expected =
+        failures < 3
+          ? { status: 0, runs: failures + 1, sleeps: Array(failures).fill("20"), cacheLeft: false }
+          : { status: 1, runs: 3, sleeps: ["20", "20"], cacheLeft: true };
+      assert.deepEqual({ status, runs, sleeps, cacheLeft }, expected, `${failures} failures`);
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

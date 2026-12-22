@@ -96,7 +96,8 @@ class OidcEndToEndTest {
         val password = "a premium account's long passphrase"
         val browser = Visitor(app.client())
         browser.post("/api/auth/register/check", mapOf("token" to invite.token))
-        val names = mapOf("firstName" to "Premium", "lastName" to "Person")
+        // Not the role label Better Auth's "name" holds, so only the name columns can give these claims.
+        val names = mapOf("firstName" to "Ottoline", "lastName" to "Quarrington")
         val totpURI = browser.post("/api/auth/register/start", mapOf("token" to invite.token) + names).text("totpURI")
         val step = Totp.step(clock.millis())
         val finished = browser.post("/api/auth/register/finish", mapOf("token" to invite.token, "password" to password, "code" to codeAt(totpURI, step)) + names)
@@ -156,7 +157,7 @@ class OidcEndToEndTest {
         assertThat(claims["nonce"]).isEqualTo(JsonString(nonce))
         assertThat(claims["role"]).isEqualTo(JsonString("premium"))
         assertThat(claims["email"]).isEqualTo(JsonString("premium@example.com"))
-        assertThat(listOf(claims["given_name"], claims["family_name"])).containsExactly(JsonString("Premium"), JsonString("Person"))
+        assertThat(listOf(claims["given_name"], claims["family_name"])).containsExactly(JsonString("Ottoline"), JsonString("Quarrington"))
         assertThat(server(endpoints.getValue("token_endpoint"), listOf("grant_type" to "authorization_code", "code" to code, "redirect_uri" to OidcHarness.redirectOf("archive"), "code_verifier" to verifier)).status)
             .`as`("a code works once").isEqualTo(400)
 
@@ -172,7 +173,7 @@ class OidcEndToEndTest {
 
         val userinfoPath = endpoints.getValue("userinfo_endpoint")
         val userinfo = bearer(userinfoPath, liveAccess)
-        assertThat(userinfo.text).isEqualTo("""{"sub":"$userId","email":"premium@example.com","email_verified":true,"given_name":"Premium","family_name":"Person","role":"premium"}""")
+        assertThat(userinfo.text).isEqualTo("""{"sub":"$userId","email":"premium@example.com","email_verified":true,"given_name":"Ottoline","family_name":"Quarrington","role":"premium"}""")
         val refreshed = server(endpoints.getValue("token_endpoint"), listOf("grant_type" to "refresh_token", "refresh_token" to liveRefresh))
         assertThat(refreshed.status).`as`(refreshed.text).isEqualTo(200)
         val nextAccess = text(refreshed, "access_token")

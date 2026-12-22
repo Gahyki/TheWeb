@@ -68,6 +68,12 @@ class OidcKit(
 
     fun unavailable(client: OidcClient? = null): Outcome = refusal(503, UNAVAILABLE, "Sign-in is temporarily unavailable.", client)
 
+    /** A failure other than the session check's: logged, then 503, with the client when it is known. */
+    fun failed(endpoint: String, error: Exception, client: OidcClient? = null): Outcome {
+        Logs.failure("OpenID Connect ${endpoint.removePrefix("/")} failed.", error)
+        return unavailable(client)
+    }
+
     /** A client's call: refusals add to counted rows in the sign-in log, successes to none. A failure answers 503. */
     fun served(endpoint: String, call: Call, work: () -> Outcome): Reply {
         val outcome = try {
@@ -75,8 +81,7 @@ class OidcKit(
         } catch (_: SessionUnavailable) {
             unavailable()
         } catch (error: Exception) {
-            Logs.failure("OpenID Connect ${endpoint.removePrefix("/")} failed.", error)
-            unavailable()
+            failed(endpoint, error)
         }
         val reply = outcome.reply
         if (reply.status >= 400) record(call, endpoint, outcome.client, reply.status, outcome.code, null, EventKind.COUNTED)

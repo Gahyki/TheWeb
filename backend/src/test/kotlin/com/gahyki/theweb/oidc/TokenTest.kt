@@ -587,4 +587,19 @@ class TokenTest {
         assertThat(harness.refresh(tokens.refresh).status).isEqualTo(200)
         assertThat(harness.userinfo(tokens.access).status).isEqualTo(200)
     }
+
+    @Test
+    fun `a userinfo failure once the access token has named its client is logged with that client`() {
+        val who = harness.signedIn()
+        setNames(who, "Ada", "Lovelace")
+        val live = harness.issue(who, scope = "openid email profile")
+        sink.events.clear()
+        // The client's limit, the session check and the names, each failing alone.
+        val reads = listOf("rateLimit" to "count", "session" to "createdAt", "user" to "firstName")
+        for ((table, column) in reads) {
+            withColumnRenamed(table, column) { assertRefused(harness.userinfo(live.access), 503, OidcKit.UNAVAILABLE) }
+        }
+        assertThat(sink.events.map { it.path to it.status }).hasSize(reads.size).containsOnly("/oauth2/userinfo?client_id=archive" to 503)
+        assertThat(harness.userinfo(live.access).status).isEqualTo(200)
+    }
 }

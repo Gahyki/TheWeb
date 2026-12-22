@@ -1,6 +1,7 @@
 package com.gahyki.theweb.oidc
 
 import com.gahyki.theweb.account.AccountResult
+import com.gahyki.theweb.config.OidcClient
 import com.gahyki.theweb.http.BodyKind
 import com.gahyki.theweb.http.Call
 import com.gahyki.theweb.http.ErrorFamily
@@ -62,6 +63,15 @@ class ProviderRoutes(private val kit: OidcKit) {
             kit.unknownTokenLimited(call)?.let { return kit.tooMany(it) }
             return invalidToken(null)
         }
+        // From here the client is known, so a failure's log row names it.
+        return try {
+            live(row, client)
+        } catch (error: Exception) {
+            kit.failed(OidcPaths.USERINFO, error, client)
+        }
+    }
+
+    private fun live(row: AccessRow, client: OidcClient): Outcome {
         kit.clientLimited(client.id, OidcPaths.USERINFO, OidcKit.USERINFO_PER_CLIENT)?.let { return kit.tooMany(it, client) }
         return when (val checked = kit.accounts.checkSession(row.sessionId)) {
             is AccountResult.Allowed -> {

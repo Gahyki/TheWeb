@@ -25,15 +25,17 @@ WORKDIR /src
 # The build's own files first, so the Gradle distribution and the plugins stay cached until one of them or the builder image
 # changes. help's backend/.gradle holds the hashes it checked; it goes, so nativeCompile verifies every artifact again, as on main.
 # help makes the build's first fetch from Maven Central, which fails now and then: three tries, and the step fails if all three fail.
+# Gradle's plugin check drops why a fetch failed, so a failed try prints the HTTP status or I/O error lines its --info log keeps.
 COPY backend/gradlew backend/build.gradle.kts backend/settings.gradle.kts backend/gradle.properties ./backend/
 COPY backend/gradle ./backend/gradle
 RUN for attempt in 1 2 3; do \
-      backend/gradlew -p backend --no-daemon --console=plain help && break; \
+      backend/gradlew -p backend --no-daemon --console=plain --info help > help.log 2>&1 && break; \
+      sed -E -n -e '/Failed to get resource|Resource missing|I\/O exception|Exception in thread/p' -e '/^\* What went wrong:/,/^\* Try:/p' help.log | tail -n 40; \
       [ "$attempt" -lt 3 ] || exit 1; \
       echo "help failed (try $attempt of 3); trying again in 20 s"; \
       sleep 20; \
     done \
-  && rm -rf backend/.gradle backend/build
+  && rm -rf backend/.gradle backend/build help.log
 COPY contract ./contract
 COPY db/migrations ./db/migrations
 COPY backend ./backend

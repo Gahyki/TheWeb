@@ -295,8 +295,9 @@ async function dockerStages() {
   return stages;
 }
 
-/** Whether a native-stage instruction is the RUN of Gradle's help on the build's own files. */
-const isHelpStep = (line: string) => line.startsWith("RUN ") && line.includes(" backend/gradlew -p backend --no-daemon --console=plain help ");
+/** Whether a native-stage instruction is the RUN of Gradle's help on the build's own files, with no RUN flag (a mount would read the checkout). */
+const isHelpStep = (line: string) =>
+  /^RUN for attempt in 1 2 3; do\s+backend\/gradlew -p backend --no-daemon --console=plain --info help > help\.log 2>&1 && break;\s/.test(line);
 
 test("on Vercel, where only PORT comes from the project, the image itself runs as nonroot on every interface", async () => {
   const final = (await dockerStages()).at(-1);
@@ -340,7 +341,7 @@ test("nativeCompile starts with no project cache, so it hashes and verifies ever
   // help's backend/.gradle keeps the hashes it checked, reused for a file whose size and mtime stay; it goes in help's own step.
   const help = native.lines.filter(isHelpStep);
   assert.equal(help.length, 1, help.join("\n"));
-  assert.ok(help[0].endsWith(" && rm -rf backend/.gradle backend/build"), help[0]);
+  assert.ok(help[0].endsWith(" && rm -rf backend/.gradle backend/build help.log"), help[0]);
   // And COPY backend ./backend can't bring the checkout's in.
   const ignored = (await read(".dockerignore")).split("\n");
   assert.ok(ignored.includes("**/.gradle") && ignored.includes("backend/build"), ignored.join("\n"));
@@ -351,28 +352,55 @@ test("help, the build's first fetch from Maven Central, gets three tries, and it
   const step = native?.lines.find(isHelpStep);
   assert.ok(step);
   const script = step.slice("RUN ".length);
+  const cause = "Failed to get resource: GET. [HTTP 503: https://repo.maven.apache.org/maven2/marker.pom)]";
   for (const failures of [0, 2, 3]) {
     const dir = await mkdtemp(join(tmpdir(), "help-step-"));
     try {
       await mkdir(join(dir, "backend"));
       await mkdir(join(dir, "bin"));
-      // A gradlew that fails its first runs and leaves a project cache each time, as Gradle does; sleep notes its wait and returns.
-      const gradlew = '#!/bin/sh\nmkdir -p backend/.gradle\necho run >> runs\nleft=$(cat left)\n[ "$left" -eq 0 ] && exit 0\necho $((left - 1)) > left\nexit 1\n';
+      // A gradlew that fails its first runs and leaves a project cache each time, as Gradle does, with a cause among its other --info
+      // lines; sleep notes its wait and returns.
+      const gradlew = [
+        "#!/bin/sh",
+        "mkdir -p backend/.gradle",
+        'echo "$*" >> runs',
+        "echo 'Caching disabled for task'",
+        "left=$(cat left)",
+        '[ "$left" -eq 0 ] && echo "BUILD SUCCESSFUL" && exit 0',
+        "echo $((left - 1)) > left",
+        `echo '${cause}'`,
+        "printf '* What went wrong:\\nPlugin was not found\\n\\n* Try:\\n> Run with --stacktrace\\n\\nBUILD FAILED\\n'",
+        "exit 1",
+        "",
+      ].join("\n");
       await writeFile(join(dir, "backend/gradlew"), gradlew, { mode: 0o755 });
       await writeFile(join(dir, "bin/sleep"), '#!/bin/sh\necho "$1" >> sleeps\n', { mode: 0o755 });
       await writeFile(join(dir, "left"), `${failures}\n`);
-      const { status } = spawnSync("sh", ["-c", script], {
+      const { status, stdout } = spawnSync("sh", ["-c", script], {
         cwd: dir,
+        encoding: "utf8",
         env: { ...process.env, PATH: `${join(dir, "bin")}:${process.env.PATH}` },
       });
-      const runs = (await readFile(join(dir, "runs"), "utf8")).split("\n").filter(Boolean).length;
+      const runs = (await readFile(join(dir, "runs"), "utf8")).split("\n").filter(Boolean);
+      assert.ok(runs.every((args) => args.split(" ").includes("--info")), runs.join("\n"));
       const sleeps = existsSync(join(dir, "sleeps")) ? (await readFile(join(dir, "sleeps"), "utf8")).split("\n").filter(Boolean) : [];
       const cacheLeft = existsSync(join(dir, "backend/.gradle"));
+      const logLeft = existsSync(join(dir, "help.log"));
+      // Each failed try prints its cause and Gradle's error, and no other line of its log; a passing try prints none of it.
+      const failed = `${cause}\n* What went wrong:\nPlugin was not found\n\n* Try:\n`;
+      const retry = (attempt: number) => `help failed (try ${attempt} of 3); trying again in 20 s\n`;
       const expected =
         failures < 3
-          ? { status: 0, runs: failures + 1, sleeps: Array(failures).fill("20"), cacheLeft: false }
-          : { status: 1, runs: 3, sleeps: ["20", "20"], cacheLeft: true };
-      assert.deepEqual({ status, runs, sleeps, cacheLeft }, expected, `${failures} failures`);
+          ? {
+              status: 0,
+              runs: failures + 1,
+              sleeps: Array(failures).fill("20"),
+              cacheLeft: false,
+              logLeft: false,
+              stdout: [1, 2].slice(0, failures).map((attempt) => failed + retry(attempt)).join(""),
+            }
+          : { status: 1, runs: 3, sleeps: ["20", "20"], cacheLeft: true, logLeft: true, stdout: failed + retry(1) + failed + retry(2) + failed };
+      assert.deepEqual({ status, runs: runs.length, sleeps, cacheLeft, logLeft, stdout }, expected, `${failures} failures`);
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

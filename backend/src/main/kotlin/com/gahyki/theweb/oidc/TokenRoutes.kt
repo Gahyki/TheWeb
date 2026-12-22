@@ -63,13 +63,14 @@ class TokenRoutes(private val kit: OidcKit) {
             if (grant.redirectUri != redirectUri || !ConstantTime.equals(grant.codeChallenge, s256(verifier))) {
                 null
             } else {
-                kit.admitted(grant.sessionId, grant.userId)?.let { Admission(it, it.sessionExpiresAt) }
+                kit.admitted(grant.sessionId, grant.userId)?.let { Admission(it to kit.profileClaims(grant.scope, it), it.sessionExpiresAt) }
             }
         }
         return when (redeemed) {
             is Redeemed.Issued -> {
                 val grant = redeemed.code.grant
-                val idToken = idToken(client, redeemed.value, grant, call.now)
+                val (account, profile) = redeemed.value
+                val idToken = idToken(client, account, profile, grant, call.now)
                 Outcome(answer(redeemed.tokens, grant.scope, idToken))
             }
             Redeemed.NotAdmitted, Redeemed.Replayed, Redeemed.Unknown -> kit.refusal(400, INVALID_GRANT, CODE_REFUSED, client)
@@ -123,8 +124,8 @@ class TokenRoutes(private val kit: OidcKit) {
         return Reply.json(200, body)
     }
 
-    /** Claims from the session check just made, never from the code's row. */
-    private fun idToken(client: OidcClient, account: Account, grant: CodeGrant, now: Instant): String {
+    /** Claims from the session check and the name read just made, never from the code's row. */
+    private fun idToken(client: OidcClient, account: Account, profile: Map<String, String>, grant: CodeGrant, now: Instant): String {
         val issuedAt = now.epochSecond
         val claims = linkedMapOf<String, Any?>(
             "iss" to kit.oidc.issuer,
@@ -135,11 +136,7 @@ class TokenRoutes(private val kit: OidcKit) {
             "auth_time" to account.sessionCreatedAt.epochSecond,
             "nonce" to grant.nonce,
         )
-        if (Scopes.hasEmail(grant.scope)) {
-            claims["email"] = account.email
-            claims["email_verified"] = account.emailVerified
-        }
-        claims["role"] = account.role.wire
+        claims.putAll(kit.accountClaims(grant.scope, account, profile))
         return Jws.sign(kit.oidc.signingKey, claims)
     }
 
@@ -159,10 +156,14 @@ class TokenRoutes(private val kit: OidcKit) {
     }
 }
 
-/** The scopes this provider grants: openid, and email when asked for. */
+/** The scopes this provider grants: openid, and email and profile when asked for. */
 object Scopes {
     const val OPENID = "openid"
     const val EMAIL = "email"
+    const val PROFILE = "profile"
+
+    /** Every scope there is, in the order a grant names them. */
+    val SUPPORTED = listOf(OPENID, EMAIL, PROFILE)
 
     /** RFC 6749 section 3.3's scope-tokens, one space apart; null when malformed. */
     fun parse(text: String): List<String>? {
@@ -170,5 +171,10 @@ object Scopes {
         return tokens.takeIf { all -> all.all { token -> token.isNotEmpty() && token.all { it in '!'..'~' && it != '"' && it != '\\' } } }
     }
 
+    /** The asked scopes this provider has, in SUPPORTED's order; unknown ones are dropped. */
+    fun granted(asked: List<String>): String = SUPPORTED.filter { it in asked }.joinToString(" ")
+
     fun hasEmail(scope: String): Boolean = EMAIL in scope.split(' ')
+
+    fun hasProfile(scope: String): Boolean = PROFILE in scope.split(' ')
 }

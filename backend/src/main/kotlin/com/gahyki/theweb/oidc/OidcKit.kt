@@ -3,6 +3,7 @@ package com.gahyki.theweb.oidc
 import com.gahyki.theweb.account.Account
 import com.gahyki.theweb.account.AccountCheck
 import com.gahyki.theweb.account.AccountResult
+import com.gahyki.theweb.account.OwnAccountRows
 import com.gahyki.theweb.config.Logs
 import com.gahyki.theweb.config.OidcClient
 import com.gahyki.theweb.config.OidcSettings
@@ -40,10 +41,11 @@ class Outcome(val reply: Reply, val code: String? = null, val client: String? = 
 /** The session check failed; it has logged why. */
 class SessionUnavailable : RuntimeException("Session check failed.")
 
-/** What the OpenID Connect routes share: client authentication, the limits, the sign-in log and OAuth's answers. */
+/** What the OpenID Connect routes share: client authentication, the limits, the names, the sign-in log and OAuth's answers. */
 class OidcKit(
     val settings: Settings,
     val accounts: AccountCheck,
+    private val ownRows: OwnAccountRows,
     val rows: OidcRows,
     private val sink: AuthEventSink,
     private val limiter: PerIpLimiter,
@@ -66,6 +68,12 @@ class OidcKit(
 
     fun unavailable(client: OidcClient? = null): Outcome = refusal(503, UNAVAILABLE, "Sign-in is temporarily unavailable.", client)
 
+    /** A failure other than the session check's: logged, then 503, with the client when it is known. */
+    fun failed(endpoint: String, error: Exception, client: OidcClient? = null): Outcome {
+        Logs.failure("OpenID Connect ${endpoint.removePrefix("/")} failed.", error)
+        return unavailable(client)
+    }
+
     /** A client's call: refusals add to counted rows in the sign-in log, successes to none. A failure answers 503. */
     fun served(endpoint: String, call: Call, work: () -> Outcome): Reply {
         val outcome = try {
@@ -73,8 +81,7 @@ class OidcKit(
         } catch (_: SessionUnavailable) {
             unavailable()
         } catch (error: Exception) {
-            Logs.failure("OpenID Connect ${endpoint.removePrefix("/")} failed.", error)
-            unavailable()
+            failed(endpoint, error)
         }
         val reply = outcome.reply
         if (reply.status >= 400) record(call, endpoint, outcome.client, reply.status, outcome.code, null, EventKind.COUNTED)
@@ -140,6 +147,27 @@ class OidcKit(
         is AccountResult.Allowed -> checked.account.takeIf { it.id == userId }
         AccountResult.Refused.UNAVAILABLE -> throw SessionUnavailable()
         else -> null
+    }
+
+    /** With the profile scope, given_name and family_name, read afresh, once the account has set both; else none. */
+    fun profileClaims(scope: String, account: Account): Map<String, String> {
+        if (!Scopes.hasProfile(scope)) return emptyMap()
+        val names = ownRows.names(account.id) ?: return emptyMap()
+        val first = names.firstName ?: return emptyMap()
+        val last = names.lastName ?: return emptyMap()
+        return linkedMapOf("given_name" to first, "family_name" to last)
+    }
+
+    /** How the ID token and userinfo both end, in this order: email and email_verified with the email scope, the names given, then role. */
+    fun accountClaims(scope: String, account: Account, profile: Map<String, String>): Map<String, Any?> {
+        val claims = linkedMapOf<String, Any?>()
+        if (Scopes.hasEmail(scope)) {
+            claims["email"] = account.email
+            claims["email_verified"] = account.emailVerified
+        }
+        claims.putAll(profile)
+        claims["role"] = account.role.wire
+        return claims
     }
 
     companion object {

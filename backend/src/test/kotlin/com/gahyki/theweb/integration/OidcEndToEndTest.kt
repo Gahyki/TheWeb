@@ -96,7 +96,8 @@ class OidcEndToEndTest {
         val password = "a premium account's long passphrase"
         val browser = Visitor(app.client())
         browser.post("/api/auth/register/check", mapOf("token" to invite.token))
-        val names = mapOf("firstName" to "Premium", "lastName" to "Person")
+        // Not the role label Better Auth's "name" holds, so only the name columns can give these claims.
+        val names = mapOf("firstName" to "Ottoline", "lastName" to "Quarrington")
         val totpURI = browser.post("/api/auth/register/start", mapOf("token" to invite.token) + names).text("totpURI")
         val step = Totp.step(clock.millis())
         val finished = browser.post("/api/auth/register/finish", mapOf("token" to invite.token, "password" to password, "code" to codeAt(totpURI, step)) + names)
@@ -111,7 +112,7 @@ class OidcEndToEndTest {
         val request = listOf(
             "client_id" to "archive",
             "response_type" to "code",
-            "scope" to "openid email",
+            "scope" to "openid email profile",
             "redirect_uri" to OidcHarness.redirectOf("archive"),
             "state" to state,
             "nonce" to nonce,
@@ -156,6 +157,7 @@ class OidcEndToEndTest {
         assertThat(claims["nonce"]).isEqualTo(JsonString(nonce))
         assertThat(claims["role"]).isEqualTo(JsonString("premium"))
         assertThat(claims["email"]).isEqualTo(JsonString("premium@example.com"))
+        assertThat(listOf(claims["given_name"], claims["family_name"])).containsExactly(JsonString("Ottoline"), JsonString("Quarrington"))
         assertThat(server(endpoints.getValue("token_endpoint"), listOf("grant_type" to "authorization_code", "code" to code, "redirect_uri" to OidcHarness.redirectOf("archive"), "code_verifier" to verifier)).status)
             .`as`("a code works once").isEqualTo(400)
 
@@ -171,7 +173,7 @@ class OidcEndToEndTest {
 
         val userinfoPath = endpoints.getValue("userinfo_endpoint")
         val userinfo = bearer(userinfoPath, liveAccess)
-        assertThat(userinfo.text).isEqualTo("""{"sub":"$userId","email":"premium@example.com","email_verified":true,"role":"premium"}""")
+        assertThat(userinfo.text).isEqualTo("""{"sub":"$userId","email":"premium@example.com","email_verified":true,"given_name":"Ottoline","family_name":"Quarrington","role":"premium"}""")
         val refreshed = server(endpoints.getValue("token_endpoint"), listOf("grant_type" to "refresh_token", "refresh_token" to liveRefresh))
         assertThat(refreshed.status).`as`(refreshed.text).isEqualTo(200)
         val nextAccess = text(refreshed, "access_token")
@@ -201,11 +203,11 @@ class OidcEndToEndTest {
         )
         assertThat(app.bean<RecordingMailer>().sent.map { it.subject }).containsExactly("New premium account registered")
 
-        // No secret reaches a row it shouldn't, and none, nor any stored form, reaches a log line.
+        // No secret reaches a row it shouldn't, and none, nor any stored form or the names, reaches a log line.
         val stored = SecretScan.storedForms(database.jdbc) + listOf(code, second).map { OidcRows.hash(OidcRows.CODE, it) } +
             listOf(access, liveAccess, nextAccess).map { OidcRows.hash(OidcRows.ACCESS, it) } +
             listOf(refresh, liveRefresh, nextRefresh).map { OidcRows.hash(OidcRows.REFRESH, it) }
         assertThat(SecretScan.inRows(database.jdbc, secrets)).isEmpty()
-        assertThat(SecretScan.inLogs(logs.lines, secrets + nonce, stored)).isEmpty()
+        assertThat(SecretScan.inLogs(logs.lines, secrets + nonce + names.values, stored)).isEmpty()
     }
 }

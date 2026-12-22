@@ -1,6 +1,7 @@
 package com.gahyki.theweb.oidc
 
 import com.gahyki.theweb.account.AccountCheck
+import com.gahyki.theweb.account.OwnAccountRows
 import com.gahyki.theweb.config.Settings
 import com.gahyki.theweb.db.Db
 import com.gahyki.theweb.db.Ids
@@ -19,8 +20,16 @@ class OidcConfig {
     fun oidcRows(db: Db, ids: Ids, random: SecureRandom, clock: Clock): OidcRows = OidcRows(db, ids, random, clock)
 
     @Bean
-    fun oidcKit(settings: Settings, accounts: AccountCheck, rows: OidcRows, sink: AuthEventSink, limiter: PerIpLimiter, slots: SlotTable, clock: Clock): OidcKit =
-        OidcKit(settings, accounts, rows, sink, limiter, slots, clock)
+    fun oidcKit(
+        settings: Settings,
+        accounts: AccountCheck,
+        own: OwnAccountRows,
+        rows: OidcRows,
+        sink: AuthEventSink,
+        limiter: PerIpLimiter,
+        slots: SlotTable,
+        clock: Clock,
+    ): OidcKit = OidcKit(settings, accounts, own, rows, sink, limiter, slots, clock)
 
     @Bean
     fun authorizeRoute(kit: OidcKit) = AuthorizeRoute(kit)

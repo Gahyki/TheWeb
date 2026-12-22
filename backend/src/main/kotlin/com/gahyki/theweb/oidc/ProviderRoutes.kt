@@ -1,6 +1,7 @@
 package com.gahyki.theweb.oidc
 
 import com.gahyki.theweb.account.AccountResult
+import com.gahyki.theweb.config.OidcClient
 import com.gahyki.theweb.http.BodyKind
 import com.gahyki.theweb.http.Call
 import com.gahyki.theweb.http.ErrorFamily
@@ -27,7 +28,7 @@ class ProviderRoutes(private val kit: OidcKit) {
                 "grant_types_supported" to listOf("authorization_code", "refresh_token"),
                 "subject_types_supported" to listOf("public"),
                 "id_token_signing_alg_values_supported" to listOf("RS256"),
-                "scopes_supported" to listOf(Scopes.OPENID, Scopes.EMAIL),
+                "scopes_supported" to Scopes.SUPPORTED,
                 "token_endpoint_auth_methods_supported" to listOf("client_secret_basic"),
                 "revocation_endpoint_auth_methods_supported" to listOf("client_secret_basic"),
                 "code_challenge_methods_supported" to listOf("S256"),
@@ -62,17 +63,22 @@ class ProviderRoutes(private val kit: OidcKit) {
             kit.unknownTokenLimited(call)?.let { return kit.tooMany(it) }
             return invalidToken(null)
         }
+        // From here the client is known, so a failure's log row names it.
+        return try {
+            live(row, client)
+        } catch (error: Exception) {
+            kit.failed(OidcPaths.USERINFO, error, client)
+        }
+    }
+
+    private fun live(row: AccessRow, client: OidcClient): Outcome {
         kit.clientLimited(client.id, OidcPaths.USERINFO, OidcKit.USERINFO_PER_CLIENT)?.let { return kit.tooMany(it, client) }
         return when (val checked = kit.accounts.checkSession(row.sessionId)) {
             is AccountResult.Allowed -> {
                 val account = checked.account
                 if (account.id != row.userId) return invalidToken(client.id)
                 val claims = linkedMapOf<String, Any?>("sub" to account.id)
-                if (Scopes.hasEmail(row.scope)) {
-                    claims["email"] = account.email
-                    claims["email_verified"] = account.emailVerified
-                }
-                claims["role"] = account.role.wire
+                claims.putAll(kit.accountClaims(row.scope, account, kit.profileClaims(row.scope, account)))
                 Outcome(Reply.json(200, claims))
             }
             AccountResult.Refused.UNAVAILABLE -> kit.unavailable(client)
@@ -88,6 +94,6 @@ class ProviderRoutes(private val kit: OidcKit) {
 
     companion object {
         const val INVALID_TOKEN = "invalid_token"
-        val CLAIMS = listOf("iss", "sub", "aud", "iat", "exp", "auth_time", "nonce", "email", "email_verified", "role")
+        val CLAIMS = listOf("iss", "sub", "aud", "iat", "exp", "auth_time", "nonce", "email", "email_verified", "given_name", "family_name", "role")
     }
 }

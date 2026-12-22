@@ -118,7 +118,7 @@ class AuthorizeRoute(private val kit: OidcKit) {
         if (state == null) return error("invalid_request")
         val asked = fields["scope"]?.let(Scopes::parse) ?: return error("invalid_scope")
         if (Scopes.OPENID !in asked) return error("invalid_scope")
-        val scope = if (Scopes.EMAIL in asked) "${Scopes.OPENID} ${Scopes.EMAIL}" else Scopes.OPENID
+        val scope = Scopes.granted(asked)
         val nonce = fields["nonce"]?.takeIf(::isShortVisible) ?: return error("invalid_request")
         if (fields["code_challenge_method"] != "S256") return error("invalid_request")
         val challenge = fields["code_challenge"]?.takeIf { TokenRoutes.VERIFIER.matches(it) } ?: return error("invalid_request")

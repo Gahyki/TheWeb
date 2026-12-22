@@ -45,7 +45,7 @@ class SessionUnavailable : RuntimeException("Session check failed.")
 class OidcKit(
     val settings: Settings,
     val accounts: AccountCheck,
-    private val own: OwnAccountRows,
+    private val ownRows: OwnAccountRows,
     val rows: OidcRows,
     private val sink: AuthEventSink,
     private val limiter: PerIpLimiter,
@@ -147,10 +147,22 @@ class OidcKit(
     /** With the profile scope, given_name and family_name, read afresh, once the account has set both; else none. */
     fun profileClaims(scope: String, account: Account): Map<String, String> {
         if (!Scopes.hasProfile(scope)) return emptyMap()
-        val names = own.names(account.id) ?: return emptyMap()
+        val names = ownRows.names(account.id) ?: return emptyMap()
         val first = names.firstName ?: return emptyMap()
         val last = names.lastName ?: return emptyMap()
         return linkedMapOf("given_name" to first, "family_name" to last)
+    }
+
+    /** How the ID token and userinfo both end, in this order: email and email_verified with the email scope, the names given, then role. */
+    fun accountClaims(scope: String, account: Account, profile: Map<String, String>): Map<String, Any?> {
+        val claims = linkedMapOf<String, Any?>()
+        if (Scopes.hasEmail(scope)) {
+            claims["email"] = account.email
+            claims["email_verified"] = account.emailVerified
+        }
+        claims.putAll(profile)
+        claims["role"] = account.role.wire
+        return claims
     }
 
     companion object {

@@ -136,12 +136,7 @@ class TokenRoutes(private val kit: OidcKit) {
             "auth_time" to account.sessionCreatedAt.epochSecond,
             "nonce" to grant.nonce,
         )
-        if (Scopes.hasEmail(grant.scope)) {
-            claims["email"] = account.email
-            claims["email_verified"] = account.emailVerified
-        }
-        claims.putAll(profile)
-        claims["role"] = account.role.wire
+        claims.putAll(kit.accountClaims(grant.scope, account, profile))
         return Jws.sign(kit.oidc.signingKey, claims)
     }
 

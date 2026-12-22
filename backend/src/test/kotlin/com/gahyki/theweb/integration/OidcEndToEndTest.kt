@@ -202,11 +202,11 @@ class OidcEndToEndTest {
         )
         assertThat(app.bean<RecordingMailer>().sent.map { it.subject }).containsExactly("New premium account registered")
 
-        // No secret reaches a row it shouldn't, and none, nor any stored form, reaches a log line.
+        // No secret reaches a row it shouldn't, and none, nor any stored form or the names, reaches a log line.
         val stored = SecretScan.storedForms(database.jdbc) + listOf(code, second).map { OidcRows.hash(OidcRows.CODE, it) } +
             listOf(access, liveAccess, nextAccess).map { OidcRows.hash(OidcRows.ACCESS, it) } +
             listOf(refresh, liveRefresh, nextRefresh).map { OidcRows.hash(OidcRows.REFRESH, it) }
         assertThat(SecretScan.inRows(database.jdbc, secrets)).isEmpty()
-        assertThat(SecretScan.inLogs(logs.lines, secrets + nonce, stored)).isEmpty()
+        assertThat(SecretScan.inLogs(logs.lines, secrets + nonce + names.values, stored)).isEmpty()
     }
 }

@@ -68,12 +68,7 @@ class ProviderRoutes(private val kit: OidcKit) {
                 val account = checked.account
                 if (account.id != row.userId) return invalidToken(client.id)
                 val claims = linkedMapOf<String, Any?>("sub" to account.id)
-                if (Scopes.hasEmail(row.scope)) {
-                    claims["email"] = account.email
-                    claims["email_verified"] = account.emailVerified
-                }
-                claims.putAll(kit.profileClaims(row.scope, account))
-                claims["role"] = account.role.wire
+                claims.putAll(kit.accountClaims(row.scope, account, kit.profileClaims(row.scope, account)))
                 Outcome(Reply.json(200, claims))
             }
             AccountResult.Refused.UNAVAILABLE -> kit.unavailable(client)

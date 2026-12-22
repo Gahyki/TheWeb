@@ -59,6 +59,16 @@ class TokenTest {
 
     private fun claimsOf(tokens: OidcHarness.Tokens) = OidcHarness.readJwt(tokens.idToken!!, key).claims
 
+    /** Runs `work` while `column` of `table` is renamed, so a read of it fails, then renames it back. */
+    private fun withColumnRenamed(table: String, column: String, work: () -> Unit) {
+        database.jdbc.sql("""alter table "$table" rename column "$column" to "${column}Gone"""").update()
+        try {
+            work()
+        } finally {
+            database.jdbc.sql("""alter table "$table" rename column "${column}Gone" to "$column"""").update()
+        }
+    }
+
     @Test
     fun `the code grant answers Bearer tokens and an ID token signed with the JWKS key, with no-store and Pragma`() {
         val who = harness.signedIn("premium")
@@ -400,15 +410,12 @@ class TokenTest {
         val withoutProfile = harness.code(who)
         val live = harness.issue(who, scope = "openid email profile")
         val plain = harness.issue(who)
-        database.jdbc.sql("""alter table "user" rename column "firstName" to "firstNameGone"""").update()
-        try {
+        withColumnRenamed("user", "firstName") {
             assertRefused(harness.exchange(withProfile), 503, OidcKit.UNAVAILABLE)
             assertRefused(harness.userinfo(live.access), 503, OidcKit.UNAVAILABLE)
             // Without it the names are never read.
             assertThat(harness.exchange(withoutProfile).status).isEqualTo(200)
             assertThat(harness.userinfo(plain.access).status).isEqualTo(200)
-        } finally {
-            database.jdbc.sql("""alter table "user" rename column "firstNameGone" to "firstName"""").update()
         }
         assertThat(claimsOf(harness.tokensOf(harness.exchange(withProfile)))["given_name"]).isEqualTo(JsonString("Ada"))
         assertThat(harness.userinfo(live.access).text).contains(""""given_name":"Ada","family_name":"Lovelace",""")
@@ -422,12 +429,9 @@ class TokenTest {
         val live = harness.issue(who, scope = "openid email profile")
         setRole(who, "owner")
         // A name read now would fail, and answer 503.
-        database.jdbc.sql("""alter table "user" rename column "firstName" to "firstNameGone"""").update()
-        try {
+        withColumnRenamed("user", "firstName") {
             assertRefused(harness.exchange(started), 400, "invalid_grant")
             assertThat(harness.userinfo(live.access).status).isEqualTo(401)
-        } finally {
-            database.jdbc.sql("""alter table "user" rename column "firstNameGone" to "firstName"""").update()
         }
     }
 
@@ -574,13 +578,10 @@ class TokenTest {
         val started = harness.code(who)
         val tokens = harness.issue(who)
         // The session check alone fails: the code, the token and the family are read and locked as usual.
-        database.jdbc.sql("""alter table "session" rename column "createdAt" to "createdAtGone"""").update()
-        try {
+        withColumnRenamed("session", "createdAt") {
             assertRefused(harness.exchange(started), 503, OidcKit.UNAVAILABLE)
             assertRefused(harness.refresh(tokens.refresh), 503, OidcKit.UNAVAILABLE)
             assertRefused(harness.userinfo(tokens.access), 503, OidcKit.UNAVAILABLE)
-        } finally {
-            database.jdbc.sql("""alter table "session" rename column "createdAtGone" to "createdAt"""").update()
         }
         assertThat(harness.exchange(started).status).isEqualTo(200)
         assertThat(harness.refresh(tokens.refresh).status).isEqualTo(200)

@@ -24,9 +24,16 @@ COPY --from=spa /spa-built /tmp/spa-built
 WORKDIR /src
 # The build's own files first, so the Gradle distribution and the plugins stay cached until one of them or the builder image
 # changes. help's backend/.gradle holds the hashes it checked; it goes, so nativeCompile verifies every artifact again, as on main.
+# help makes the build's first fetch from Maven Central, which fails now and then: three tries, and the step fails if all three fail.
 COPY backend/gradlew backend/build.gradle.kts backend/settings.gradle.kts backend/gradle.properties ./backend/
 COPY backend/gradle ./backend/gradle
-RUN backend/gradlew -p backend --no-daemon --console=plain help && rm -rf backend/.gradle backend/build
+RUN for attempt in 1 2 3; do \
+      backend/gradlew -p backend --no-daemon --console=plain help && break; \
+      [ "$attempt" -lt 3 ] || exit 1; \
+      echo "help failed (try $attempt of 3); trying again in 20 s"; \
+      sleep 20; \
+    done \
+  && rm -rf backend/.gradle backend/build
 COPY contract ./contract
 COPY db/migrations ./db/migrations
 COPY backend ./backend

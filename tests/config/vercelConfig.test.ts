@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
-import { readdir, readFile } from "node:fs/promises";
-import { resolve } from "node:path";
+import { spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { resolveConfig } from "vite";
@@ -292,6 +295,9 @@ async function dockerStages() {
   return stages;
 }
 
+/** Whether a native-stage instruction is the RUN of Gradle's help on the build's own files. */
+const isHelpStep = (line: string) => line.startsWith("RUN ") && line.includes(" backend/gradlew -p backend --no-daemon --console=plain help ");
+
 test("on Vercel, where only PORT comes from the project, the image itself runs as nonroot on every interface", async () => {
   const final = (await dockerStages()).at(-1);
   assert.equal(final?.name, "");
@@ -316,7 +322,7 @@ test("native-image runs under a UTF-8 locale, which fixes how the executable dec
 test("the native stage runs Gradle on its own files before it copies the sources, so a source change keeps that layer", async () => {
   const native = (await dockerStages()).find((stage) => stage.name === "native");
   assert.ok(native);
-  const help = native.lines.findIndex((line) => /^RUN backend\/gradlew -p backend --no-daemon --console=plain help(?: |$)/.test(line));
+  const help = native.lines.findIndex(isHelpStep);
   const sources = native.lines.indexOf("COPY backend ./backend");
   assert.ok(help > 0 && sources > help, native.lines.join("\n"));
   // Any step that reads the checkout (ADD, a bind mount) before help would tie that layer to the sources.
@@ -332,11 +338,41 @@ test("nativeCompile starts with no project cache, so it hashes and verifies ever
   const native = (await dockerStages()).find((stage) => stage.name === "native");
   assert.ok(native);
   // help's backend/.gradle keeps the hashes it checked, reused for a file whose size and mtime stay; it goes in help's own step.
-  const help = native.lines.filter((line) => /^RUN backend\/gradlew -p backend --no-daemon --console=plain help(?: |$)/.test(line));
-  assert.deepEqual(help, ["RUN backend/gradlew -p backend --no-daemon --console=plain help && rm -rf backend/.gradle backend/build"]);
+  const help = native.lines.filter(isHelpStep);
+  assert.equal(help.length, 1, help.join("\n"));
+  assert.ok(help[0].endsWith(" && rm -rf backend/.gradle backend/build"), help[0]);
   // And COPY backend ./backend can't bring the checkout's in.
   const ignored = (await read(".dockerignore")).split("\n");
   assert.ok(ignored.includes("**/.gradle") && ignored.includes("backend/build"), ignored.join("\n"));
+});
+
+test("help, the build's first fetch from Maven Central, gets three tries, and its step fails if all three fail", async () => {
+  const native = (await dockerStages()).find((stage) => stage.name === "native");
+  const step = native?.lines.find(isHelpStep);
+  assert.ok(step);
+  const script = step.slice("RUN ".length);
+  for (const failures of [0, 2, 3]) {
+    const dir = await mkdtemp(join(tmpdir(), "help-step-"));
+    try {
+      await mkdir(join(dir, "backend"));
+      await mkdir(join(dir, "bin"));
+      // A gradlew that fails its first runs and leaves a project cache each time, as Gradle does; sleep returns at once.
+      const gradlew = '#!/bin/sh\nmkdir -p backend/.gradle\necho run >> runs\nleft=$(cat left)\n[ "$left" -eq 0 ] && exit 0\necho $((left - 1)) > left\nexit 1\n';
+      await writeFile(join(dir, "backend/gradlew"), gradlew, { mode: 0o755 });
+      await writeFile(join(dir, "bin/sleep"), "#!/bin/sh\n", { mode: 0o755 });
+      await writeFile(join(dir, "left"), `${failures}\n`);
+      const { status } = spawnSync("sh", ["-c", script], {
+        cwd: dir,
+        env: { ...process.env, PATH: `${join(dir, "bin")}:${process.env.PATH}` },
+      });
+      const runs = (await readFile(join(dir, "runs"), "utf8")).split("\n").filter(Boolean).length;
+      const cacheLeft = existsSync(join(dir, "backend/.gradle"));
+      const expected = failures < 3 ? { status: 0, runs: failures + 1, cacheLeft: false } : { status: 1, runs: 3, cacheLeft: true };
+      assert.deepEqual({ status, runs, cacheLeft }, expected, `${failures} failures`);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  }
 });
 
 test("web's build command writes the files the build directory names", async () => {

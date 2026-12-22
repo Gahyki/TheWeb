@@ -155,12 +155,13 @@ test("the UI jobs copy a cached .deb into apt's archive folder only if apt's ind
     await mkdir(join(work, "bin"));
     await mkdir(join(work, "mirror"));
     const sha256 = (body: string) => createHash("sha256").update(body).digest("hex");
-    // The mirror's files under the names apt gives them (an epoch's colon as %3a), each listed in apt's index with its sha256.
+    // The mirror's files under the names apt gives them (an epoch's colon as %3a, an amd64v3 file listed as amd64), each in apt's index with its sha256.
     const mirror = {
-      "fonts-kept_1%3a2.0-1_all.deb": ["fonts-kept:all=1:2.0-1", "kept\n"],
-      "libchanged_3.1-2_amd64.deb": ["libchanged:amd64=3.1-2", "changed\n"],
-      "libnew_1.4-1_amd64.deb": ["libnew:amd64=1.4-1", "new 1.4-1\n"],
-      "libold_1.0-2_amd64.deb": ["libold:amd64=1.0-2", "old 1.0-2\n"],
+      "fonts-kept_1%3a2.0-1_all.deb": ["fonts-kept=1:2.0-1", "kept\n"],
+      "libvariant_2.0-1_amd64v3.deb": ["libvariant=2.0-1", "variant\n"],
+      "libchanged_3.1-2_amd64.deb": ["libchanged=3.1-2", "changed\n"],
+      "libnew_1.4-1_amd64.deb": ["libnew=1.4-1", "new 1.4-1\n"],
+      "libold_1.0-2_amd64.deb": ["libold=1.0-2", "old 1.0-2\n"],
     };
     for (const [name, [, body]] of Object.entries(mirror)) await writeFile(join(work, "mirror", name), body);
     await writeFile(join(work, "index"), Object.values(mirror).map(([id, body]) => `${id} ${sha256(body)}\n`).join(""));
@@ -195,9 +196,10 @@ test("the UI jobs copy a cached .deb into apt's archive folder only if apt's ind
     };
     // The cache ends up with what apt held after the install: the kept file and the mirror's copies, nothing restored that it dropped.
     const fetched = Object.fromEntries(Object.entries(mirror).map(([name, [, body]]) => [name, body]));
-    // Restored: an intact file, one changed in place with its size kept, and a version the index no longer lists.
+    // Restored: intact files (one named amd64v3), one changed in place with its size kept, and a version the index no longer lists.
     const warm = await install("warm", {
       "fonts-kept_1%3a2.0-1_all.deb": "kept\n",
+      "libvariant_2.0-1_amd64v3.deb": "variant\n",
       "libchanged_3.1-2_amd64.deb": "chanGed\n",
       "libold_1.0-1_amd64.deb": "old 1.0-1\n",
     });
@@ -205,11 +207,11 @@ test("the UI jobs copy a cached .deb into apt's archive folder only if apt's ind
     const checks = warm.calls.flatMap((call, at) => (call.startsWith("apt-cache show ") ? [at] : []));
     const npxAt = warm.calls.indexOf("npx playwright install chromium --with-deps");
     // The index is fresh before the check, and each file is checked before the install.
-    assert.ok(update >= 0 && checks.length === 3 && checks.every((at) => update < at && at < npxAt), warm.calls.join("\n"));
+    assert.ok(update >= 0 && checks.length === 4 && checks.every((at) => update < at && at < npxAt), warm.calls.join("\n"));
     assert.deepEqual(
       { reused: warm.reused, dropped: warm.dropped, saved: warm.saved },
       {
-        reused: ["fonts-kept_1%3a2.0-1_all.deb"],
+        reused: ["fonts-kept_1%3a2.0-1_all.deb", "libvariant_2.0-1_amd64v3.deb"],
         dropped: ["Dropped libchanged_3.1-2_amd64.deb: not the file apt's index lists", "Dropped libold_1.0-1_amd64.deb: not the file apt's index lists"],
         saved: fetched,
       },

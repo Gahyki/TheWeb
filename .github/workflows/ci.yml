@@ -192,16 +192,17 @@ jobs:
           key: playwright-debs-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
           restore-keys: playwright-debs-${{ runner.os }}-
       # apt takes a file of the right size in its archive folder as downloaded, so a restored one goes in only if its sha256 is the one
-      # apt's index lists for the package, version and architecture its name gives. What apt then holds is what the cache saves.
+      # apt's index lists for the package and version its name gives (the runner's amd64v3 files are amd64 in the index). What apt
+      # then holds is what the cache saves.
       - name: Install Chromium and its system packages
         run: |
           mkdir -p ~/.cache/playwright-debs
           sudo apt-get update -qq
           for deb in ~/.cache/playwright-debs/*.deb; do
             [ -f "$deb" ] || continue
-            IFS=_ read -r package version arch <<< "$(basename "$deb" .deb)"
+            IFS=_ read -r package version _ <<< "$(basename "$deb" .deb)"
             sha=$(sha256sum "$deb" | cut -d ' ' -f 1)
-            if apt-cache show "$package:$arch=${version//%3a/:}" 2>/dev/null | grep -qx "SHA256: $sha"; then
+            if apt-cache show "$package=${version//%3a/:}" 2>/dev/null | grep -qx "SHA256: $sha"; then
               sudo cp "$deb" /var/cache/apt/archives/
             else
               echo "Dropped $(basename "$deb"): not the file apt's index lists"

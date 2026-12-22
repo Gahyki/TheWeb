@@ -124,10 +124,11 @@ test("each Start Postgres step pulls the image it runs with three tries, 20 s ap
           { status: passed ? 0 : 1, pulls: passed ? failures + 1 : 3, sleeps: Array(Math.min(failures, 2)).fill("20"), ran: passed },
           `${failures} failures`,
         );
-        // The pulls come first and fetch the very image the run starts.
+        // The pulls come first and fetch the very image the run starts, and the run doesn't ask the registry again.
         if (passed) {
           assert.equal(calls[pulls.length], run, calls.join("\n"));
           assert.equal(run?.split(" ").at(-1), pulls[0].split(" ").at(-1));
+          assert.match(run ?? "", /^run --pull=never /);
         }
       } finally {
         await rm(work, { recursive: true, force: true });

@@ -352,23 +352,36 @@ test("help, the build's first fetch from Maven Central, gets three tries, and it
   const step = native?.lines.find(isHelpStep);
   assert.ok(step);
   const script = step.slice("RUN ".length);
-  const cause = "Failed to get resource: GET. [HTTP 503: https://repo.maven.apache.org/maven2/marker.pom)]";
-  for (const failures of [0, 2, 3]) {
+  // --info lines: a 404, as each plugin marker's jar gives on every try; the causes a failed try has; and those a retried fetch leaves.
+  const missing = "Resource missing. [HTTP GET: https://repo.maven.apache.org/maven2/marker.jar]\n";
+  const causes = [
+    "Failed to get resource: GET. [HTTP 503: https://repo.maven.apache.org/maven2/marker.pom)]",
+    "I/O exception (java.net.SocketException) caught when processing request to {s}->https://repo.maven.apache.org:443: Connection reset",
+    'Exception in thread "main" java.net.SocketTimeoutException: Read timed out',
+    "",
+  ].join("\n");
+  const retried = [
+    "I/O exception (java.net.SocketException) caught when processing request to {s}->https://repo.maven.apache.org:443: Connection reset",
+    "Failed to get resource: GET. [HTTP 429: https://repo.maven.apache.org/maven2/marker.pom)]",
+    "",
+  ].join("\n");
+  for (const [failures, rescued] of [[0, ""], [0, retried], [2, retried], [3, ""]] as const) {
     const dir = await mkdtemp(join(tmpdir(), "help-step-"));
     try {
       await mkdir(join(dir, "backend"));
       await mkdir(join(dir, "bin"));
-      // A gradlew that fails its first runs and leaves a project cache each time, as Gradle does, with a cause among its other --info
+      // A gradlew that fails its first runs and leaves a project cache each time, as Gradle does, with those lines among its other --info
       // lines; sleep notes its wait and returns.
       const gradlew = [
         "#!/bin/sh",
         "mkdir -p backend/.gradle",
         'echo "$*" >> runs',
         "echo 'Caching disabled for task'",
+        "cat missing",
         "left=$(cat left)",
-        '[ "$left" -eq 0 ] && echo "BUILD SUCCESSFUL" && exit 0',
+        '[ "$left" -eq 0 ] && cat rescued && echo "BUILD SUCCESSFUL" && exit 0',
         "echo $((left - 1)) > left",
-        `echo '${cause}'`,
+        "cat causes",
         "printf '* What went wrong:\\nPlugin was not found\\n\\n* Try:\\n> Run with --stacktrace\\n\\nBUILD FAILED\\n'",
         "exit 1",
         "",
@@ -376,6 +389,9 @@ test("help, the build's first fetch from Maven Central, gets three tries, and it
       await writeFile(join(dir, "backend/gradlew"), gradlew, { mode: 0o755 });
       await writeFile(join(dir, "bin/sleep"), '#!/bin/sh\necho "$1" >> sleeps\n', { mode: 0o755 });
       await writeFile(join(dir, "left"), `${failures}\n`);
+      await writeFile(join(dir, "missing"), missing);
+      await writeFile(join(dir, "causes"), causes);
+      await writeFile(join(dir, "rescued"), rescued);
       const { status, stdout } = spawnSync("sh", ["-c", script], {
         cwd: dir,
         encoding: "utf8",
@@ -386,8 +402,9 @@ test("help, the build's first fetch from Maven Central, gets three tries, and it
       const sleeps = existsSync(join(dir, "sleeps")) ? (await readFile(join(dir, "sleeps"), "utf8")).split("\n").filter(Boolean) : [];
       const cacheLeft = existsSync(join(dir, "backend/.gradle"));
       const logLeft = existsSync(join(dir, "help.log"));
-      // Each failed try prints its cause and Gradle's error, and no other line of its log; a passing try prints none of it.
-      const failed = `${cause}\n* What went wrong:\nPlugin was not found\n\n* Try:\n`;
+      // Each failed try prints its 404s, its causes and Gradle's error, and no other line of its log; the passing try prints only what
+      // Gradle's retries rescued.
+      const failed = `${missing}${causes}* What went wrong:\nPlugin was not found\n\n* Try:\n`;
       const retry = (attempt: number) => `help failed (try ${attempt} of 3); trying again in 20 s\n`;
       const expected =
         failures < 3
@@ -397,10 +414,10 @@ test("help, the build's first fetch from Maven Central, gets three tries, and it
               sleeps: Array(failures).fill("20"),
               cacheLeft: false,
               logLeft: false,
-              stdout: [1, 2].slice(0, failures).map((attempt) => failed + retry(attempt)).join(""),
+              stdout: [1, 2].slice(0, failures).map((attempt) => failed + retry(attempt)).join("") + rescued,
             }
           : { status: 1, runs: 3, sleeps: ["20", "20"], cacheLeft: true, logLeft: true, stdout: failed + retry(1) + failed + retry(2) + failed };
-      assert.deepEqual({ status, runs: runs.length, sleeps, cacheLeft, logLeft, stdout }, expected, `${failures} failures`);
+      assert.deepEqual({ status, runs: runs.length, sleeps, cacheLeft, logLeft, stdout }, expected, `${failures} failures, ${rescued ? "a" : "no"} rescued fetch`);
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

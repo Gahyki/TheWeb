@@ -26,6 +26,7 @@ WORKDIR /src
 # changes. help's backend/.gradle holds the hashes it checked; it goes, so nativeCompile verifies every artifact again, as on main.
 # help makes the build's first fetch from Maven Central, which fails now and then: three tries, and the step fails if all three fail.
 # Gradle's plugin check drops why a fetch failed, so a failed try prints the HTTP status or I/O error lines its --info log keeps.
+# The passing try prints them too, less its usual 404s, so a fetch that passed only on Gradle's retries shows.
 COPY backend/gradlew backend/build.gradle.kts backend/settings.gradle.kts backend/gradle.properties ./backend/
 COPY backend/gradle ./backend/gradle
 RUN for attempt in 1 2 3; do \
@@ -35,6 +36,7 @@ RUN for attempt in 1 2 3; do \
       echo "help failed (try $attempt of 3); trying again in 20 s"; \
       sleep 20; \
     done \
+  && sed -E -n '/Failed to get resource|I\/O exception/p' help.log | tail -n 40 \
   && rm -rf backend/.gradle backend/build help.log
 COPY contract ./contract
 COPY db/migrations ./db/migrations

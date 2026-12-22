@@ -64,6 +64,13 @@ jobs:
       - name: Start Postgres
         timeout-minutes: 3
         run: |
+          # Docker Hub has failed a single request (a 502 on 12-13): the pull gets three tries, 20 s apart.
+          for attempt in 1 2 3; do
+            docker pull -q postgres:17-alpine && break
+            [ "$attempt" -lt 3 ] || exit 1
+            echo "docker pull failed (try $attempt of 3); trying again in 20 s"
+            sleep 20
+          done
           POSTGRES_PASSWORD=$(openssl rand -hex 16)
           export POSTGRES_PASSWORD
           echo "::add-mask::$POSTGRES_PASSWORD"
@@ -159,6 +166,13 @@ jobs:
         if: matrix.group == 'app-host'
         timeout-minutes: 3
         run: |
+          # Docker Hub has failed a single request (a 502 on 12-13): the pull gets three tries, 20 s apart.
+          for attempt in 1 2 3; do
+            docker pull -q postgres:17-alpine && break
+            [ "$attempt" -lt 3 ] || exit 1
+            echo "docker pull failed (try $attempt of 3); trying again in 20 s"
+            sleep 20
+          done
           POSTGRES_PASSWORD=$(openssl rand -hex 16)
           export POSTGRES_PASSWORD
           echo "::add-mask::$POSTGRES_PASSWORD"
@@ -278,6 +292,13 @@ jobs:
       - name: Start Postgres
         timeout-minutes: 3
         run: |
+          # Docker Hub has failed a single request (a 502 on 12-13): the pull gets three tries, 20 s apart.
+          for attempt in 1 2 3; do
+            docker pull -q postgres:17-alpine && break
+            [ "$attempt" -lt 3 ] || exit 1
+            echo "docker pull failed (try $attempt of 3); trying again in 20 s"
+            sleep 20
+          done
           POSTGRES_PASSWORD=$(openssl rand -hex 16)
           export POSTGRES_PASSWORD
           echo "::add-mask::$POSTGRES_PASSWORD"

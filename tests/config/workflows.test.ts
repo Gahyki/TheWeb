@@ -1,5 +1,9 @@
 import assert from "node:assert/strict";
-import { readdir, readFile } from "node:fs/promises";
+import { spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
+import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 
 const dir = new URL("../../.github/workflows/", import.meta.url);
@@ -83,6 +87,51 @@ test("the backend jobs keep Gradle's dependency-verification report when they fa
     assert.match(inputs, /^ {10}if-no-files-found: ignore$/m, name);
     // 0 means the repository's default, up to 90 days.
     assert.match(inputs, /^ {10}retention-days: [1-7]$/m, name);
+  }
+});
+
+test("each Start Postgres step pulls the image it runs with three tries, 20 s apart, and fails if all three fail", async () => {
+  const ci = await readFile(new URL("ci.yml", dir), "utf8");
+  const steps = ["backend-tests", "ui-tests-group", "native-smoke"].flatMap((name) =>
+    stepsOf(jobOf(ci, name)).filter((step) => step.startsWith("name: Start Postgres\n")),
+  );
+  assert.equal(steps.length, 3);
+  for (const step of steps) {
+    const script = step.match(/^ {8}run: \|\n((?: {10}.*\n)+)/m)?.[1].replace(/^ {10}/gm, "") ?? "";
+    assert.ok(script, step);
+    for (const failures of [0, 2, 3]) {
+      const work = await mkdtemp(join(tmpdir(), "start-postgres-"));
+      try {
+        // docker notes each call and fails its first pulls; sleep notes its wait; openssl stands in for the password.
+        const docker = '#!/bin/sh\necho "$*" >> calls\n[ "$1" = pull ] || exit 0\nleft=$(cat left)\n[ "$left" -eq 0 ] && exit 0\necho $((left - 1)) > left\nexit 1\n';
+        await writeFile(join(work, "docker"), docker, { mode: 0o755 });
+        await writeFile(join(work, "sleep"), '#!/bin/sh\necho "$1" >> sleeps\n', { mode: 0o755 });
+        await writeFile(join(work, "openssl"), "#!/bin/sh\necho stub\n", { mode: 0o755 });
+        await writeFile(join(work, "left"), `${failures}\n`);
+        // As GitHub runs a step's script.
+        const { status } = spawnSync("bash", ["-e", "-c", script], {
+          cwd: work,
+          env: { ...process.env, PATH: `${work}:${process.env.PATH}`, GITHUB_ENV: join(work, "env") },
+        });
+        const lines = async (file: string) => (existsSync(join(work, file)) ? (await readFile(join(work, file), "utf8")).split("\n").filter(Boolean) : []);
+        const calls = await lines("calls");
+        const pulls = calls.filter((call) => call.startsWith("pull "));
+        const run = calls.find((call) => call.startsWith("run "));
+        const passed = failures < 3;
+        assert.deepEqual(
+          { status, pulls: pulls.length, sleeps: await lines("sleeps"), ran: run !== undefined },
+          { status: passed ? 0 : 1, pulls: passed ? failures + 1 : 3, sleeps: Array(Math.min(failures, 2)).fill("20"), ran: passed },
+          `${failures} failures`,
+        );
+        // The pulls come first and fetch the very image the run starts.
+        if (passed) {
+          assert.equal(calls[pulls.length], run, calls.join("\n"));
+          assert.equal(run?.split(" ").at(-1), pulls[0].split(" ").at(-1));
+        }
+      } finally {
+        await rm(work, { recursive: true, force: true });
+      }
+    }
   }
 });
 

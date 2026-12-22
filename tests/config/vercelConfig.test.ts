@@ -407,7 +407,7 @@ test("help, the build's first fetch from Maven Central, gets three tries, and it
   }
 });
 
-test("every backend build, the image's help included, retries a fetch's network failure for about a minute, not Gradle's 3 s", async () => {
+test("every backend build, the image's help included, retries a fetch's connection failure for about a minute, not Gradle's 3 s", async () => {
   // Internal names Gradle 9.9.4 reads; no test runs Gradle, so a Gradle update needs them checked by hand.
   const properties = (await read("backend/gradle.properties")).split("\n");
   for (const setting of ["systemProp.org.gradle.internal.repository.max.tentatives=6", "systemProp.org.gradle.internal.repository.initial.backoff=2000"]) {

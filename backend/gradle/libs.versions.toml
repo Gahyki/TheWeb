@@ -6,7 +6,7 @@ spring-boot = "4.2.1"
 graalvm-native = "1.1.21"
 bouncycastle = "1.87"
 java-otp = "1.0.0"
-zxing = "3.5.4"
+zxing = "3.6.0"
 
 [libraries]
 # The platform BOM: Spring, Tomcat, Jackson, HikariCP, pgjdbc, Angus Mail, JUnit and Kotlin versions.
